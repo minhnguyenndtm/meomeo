@@ -8,7 +8,7 @@ use tiny_skia::{Pixmap, Transform};
 
 fn unpremultiply(rgba: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(rgba.len());
-    for px in rgba.chunks_exact(4) {
+    for px in rgba.as_chunks::<4>().0 {
         let a = px[3];
         if a == 0 {
             out.extend_from_slice(&[0, 0, 0, 0]);
@@ -75,7 +75,15 @@ fn main() {
 
     let mut kb = KeyboardState::default();
     let idle_pose = Pose::default();
-    if let Some(pm) = render_desk(&idle_pose, &kb, SkinId::Black, true, BubbleKind::None, 0.0, 2.0) {
+    if let Some(pm) = render_desk(
+        &idle_pose,
+        &kb,
+        SkinId::Black,
+        true,
+        BubbleKind::None,
+        0.0,
+        2.0,
+    ) {
         save_pixmap(&pm, &out_dir.join("desk_idle.png"));
     }
 
@@ -94,7 +102,15 @@ fn main() {
         desk_kb_paw_press: 1.0,
         ..Pose::default()
     };
-    if let Some(pm) = render_desk(&typing_pose, &kb, SkinId::Black, true, BubbleKind::None, 0.0, 2.0) {
+    if let Some(pm) = render_desk(
+        &typing_pose,
+        &kb,
+        SkinId::Black,
+        true,
+        BubbleKind::None,
+        0.0,
+        2.0,
+    ) {
         save_pixmap(&pm, &out_dir.join("desk_typing.png"));
     }
 
@@ -112,7 +128,15 @@ fn main() {
         tail_phase: 1.2,
         ..Pose::default()
     };
-    if let Some(pm) = render_desk(&hunt_pose, &kb_empty, SkinId::Black, true, BubbleKind::None, 0.0, 2.0) {
+    if let Some(pm) = render_desk(
+        &hunt_pose,
+        &kb_empty,
+        SkinId::Black,
+        true,
+        BubbleKind::None,
+        0.0,
+        2.0,
+    ) {
         save_pixmap(&pm, &out_dir.join("desk_hunting.png"));
     }
 

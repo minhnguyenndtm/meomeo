@@ -107,13 +107,21 @@ pub fn t(lang: Lang, key: Key) -> &'static str {
         (Lang::Vi, Key::UpdateAvailableTitle) => "Có bản cập nhật mới",
         (Lang::En, Key::UpdateAvailableTitle) => "Update available",
         (Lang::Vi, Key::UpdateAvailableBody) => "Đã có phiên bản mới. Tải và cài đặt ngay?",
-        (Lang::En, Key::UpdateAvailableBody) => "A new version is available. Download and install now?",
+        (Lang::En, Key::UpdateAvailableBody) => {
+            "A new version is available. Download and install now?"
+        }
         (Lang::Vi, Key::UpdateFailed) => "Không thể kiểm tra hoặc tải cập nhật.",
         (Lang::En, Key::UpdateFailed) => "Could not check or download update.",
-        (Lang::Vi, Key::UpdateHashMismatch) => "Cảnh báo: Mã kiểm tra SHA-256 không khớp. Đã hủy cập nhật.",
-        (Lang::En, Key::UpdateHashMismatch) => "Warning: SHA-256 checksum mismatch. Update aborted.",
+        (Lang::Vi, Key::UpdateHashMismatch) => {
+            "Cảnh báo: Mã kiểm tra SHA-256 không khớp. Đã hủy cập nhật."
+        }
+        (Lang::En, Key::UpdateHashMismatch) => {
+            "Warning: SHA-256 checksum mismatch. Update aborted."
+        }
         (Lang::Vi, Key::SmartScreenTip) => "Mẹo: Mọi tín hiệu phím chỉ xử lý trong bộ nhớ.",
-        (Lang::En, Key::SmartScreenTip) => "Tip: All keyboard input is processed strictly in memory.",
+        (Lang::En, Key::SmartScreenTip) => {
+            "Tip: All keyboard input is processed strictly in memory."
+        }
         (Lang::Vi, Key::ClickThroughRestored) => "Đã tắt chế độ click xuyên hoàn toàn.",
         (Lang::En, Key::ClickThroughRestored) => "Full Click-Through disabled.",
     }

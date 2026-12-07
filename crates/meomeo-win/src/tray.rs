@@ -1,0 +1,211 @@
+use meomeo_core::{t, Config, Key, Lang, SkinId};
+use windows::core::PCWSTR;
+use windows::Win32::Foundation::{HINSTANCE, HWND, POINT};
+use windows::Win32::UI::Shell::{
+    Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY,
+    NOTIFYICONDATAW,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, LoadIconW, SetForegroundWindow,
+    TrackPopupMenu, HICON, HMENU, MF_CHECKED, MF_POPUP, MF_SEPARATOR, MF_STRING, MF_UNCHECKED,
+    TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_RIGHTBUTTON, WM_APP,
+};
+
+pub const WM_TRAYICON: u32 = WM_APP + 1;
+pub const TRAY_ICON_ID: u32 = 1;
+
+pub const CMD_TOGGLE_ROAM: u16 = 1001;
+pub const CMD_SIZE_60: u16 = 1010;
+pub const CMD_SIZE_80: u16 = 1011;
+pub const CMD_SIZE_100: u16 = 1012;
+pub const CMD_SIZE_125: u16 = 1013;
+pub const CMD_SIZE_150: u16 = 1014;
+pub const CMD_IDLE_1: u16 = 1020;
+pub const CMD_IDLE_3: u16 = 1021;
+pub const CMD_IDLE_5: u16 = 1022;
+pub const CMD_IDLE_10: u16 = 1023;
+pub const CMD_IDLE_NEVER: u16 = 1024;
+pub const CMD_SKIN_BLACK: u16 = 1030;
+pub const CMD_SKIN_ORANGE: u16 = 1031;
+pub const CMD_SKIN_WHITE: u16 = 1032;
+pub const CMD_SKIN_GREY: u16 = 1033;
+pub const CMD_LANG_VI: u16 = 1040;
+pub const CMD_LANG_EN: u16 = 1041;
+pub const CMD_FULL_CLICK_THROUGH: u16 = 1050;
+pub const CMD_LAUNCH_AT_LOGIN: u16 = 1051;
+pub const CMD_CHECK_UPDATES: u16 = 1052;
+pub const CMD_QUIT: u16 = 1099;
+
+fn to_wide_null(s: &str) -> Vec<u16> {
+    let mut v: Vec<u16> = s.encode_utf16().collect();
+    v.push(0);
+    v
+}
+
+unsafe fn load_app_icon(hinst: HINSTANCE) -> HICON {
+    // Resource ID 1 in resource.rc / resource_gnu.rc
+    LoadIconW(hinst, PCWSTR(std::ptr::without_provenance(1))).unwrap_or_default()
+}
+
+pub unsafe fn add_tray_icon(hwnd: HWND, hinst: HINSTANCE, tip: &str) {
+    let mut nid = NOTIFYICONDATAW {
+        cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
+        hWnd: hwnd,
+        uID: TRAY_ICON_ID,
+        uFlags: NIF_ICON | NIF_MESSAGE | NIF_TIP,
+        uCallbackMessage: WM_TRAYICON,
+        hIcon: load_app_icon(hinst),
+        ..Default::default()
+    };
+    let wide = to_wide_null(tip);
+    let len = wide.len().min(nid.szTip.len());
+    nid.szTip[..len].copy_from_slice(&wide[..len]);
+    let _ = Shell_NotifyIconW(NIM_ADD, &nid);
+}
+
+pub unsafe fn update_tray_tip(hwnd: HWND, tip: &str) {
+    let mut nid = NOTIFYICONDATAW {
+        cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
+        hWnd: hwnd,
+        uID: TRAY_ICON_ID,
+        uFlags: NIF_TIP,
+        ..Default::default()
+    };
+    let wide = to_wide_null(tip);
+    let len = wide.len().min(nid.szTip.len());
+    nid.szTip[..len].copy_from_slice(&wide[..len]);
+    let _ = Shell_NotifyIconW(NIM_MODIFY, &nid);
+}
+
+pub unsafe fn remove_tray_icon(hwnd: HWND) {
+    let nid = NOTIFYICONDATAW {
+        cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
+        hWnd: hwnd,
+        uID: TRAY_ICON_ID,
+        ..Default::default()
+    };
+    let _ = Shell_NotifyIconW(NIM_DELETE, &nid);
+}
+
+unsafe fn add_item(menu: HMENU, id: u16, label: &str, checked: bool) {
+    let w = to_wide_null(label);
+    let flags = MF_STRING | if checked { MF_CHECKED } else { MF_UNCHECKED };
+    let _ = AppendMenuW(menu, flags, id as usize, PCWSTR(w.as_ptr()));
+}
+
+unsafe fn add_submenu(parent: HMENU, sub: HMENU, label: &str) {
+    let w = to_wide_null(label);
+    let _ = AppendMenuW(parent, MF_POPUP, sub.0 as usize, PCWSTR(w.as_ptr()));
+}
+
+pub unsafe fn show_context_menu(hwnd: HWND, cfg: &Config, is_roaming: bool) {
+    let lang = cfg.lang;
+    let Ok(menu) = CreatePopupMenu() else {
+        return;
+    };
+
+    let roam_label = if is_roaming {
+        t(lang, Key::CallCatBack)
+    } else {
+        t(lang, Key::SendCatRoaming)
+    };
+    add_item(menu, CMD_TOGGLE_ROAM, roam_label, false);
+    let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
+
+    // Size submenu
+    if let Ok(sub_size) = CreatePopupMenu() {
+        let sizes = [
+            (CMD_SIZE_60, "60%", 0.60f32),
+            (CMD_SIZE_80, "80%", 0.80),
+            (CMD_SIZE_100, "100%", 1.00),
+            (CMD_SIZE_125, "125%", 1.25),
+            (CMD_SIZE_150, "150%", 1.50),
+        ];
+        for (id, label, val) in sizes {
+            add_item(sub_size, id, label, (cfg.scale - val).abs() < 0.04);
+        }
+        add_submenu(menu, sub_size, t(lang, Key::Size));
+    }
+
+    // Idle time submenu
+    if let Ok(sub_idle) = CreatePopupMenu() {
+        let idles = [
+            (CMD_IDLE_1, Key::Idle1Min, 1u32),
+            (CMD_IDLE_3, Key::Idle3Min, 3),
+            (CMD_IDLE_5, Key::Idle5Min, 5),
+            (CMD_IDLE_10, Key::Idle10Min, 10),
+            (CMD_IDLE_NEVER, Key::IdleNever, 0),
+        ];
+        for (id, k, mins) in idles {
+            add_item(sub_idle, id, t(lang, k), cfg.idle_minutes == mins);
+        }
+        add_submenu(menu, sub_idle, t(lang, Key::IdleTime));
+    }
+
+    // Skin submenu
+    if let Ok(sub_skin) = CreatePopupMenu() {
+        let skins = [
+            (CMD_SKIN_BLACK, Key::SkinBlack, SkinId::Black),
+            (CMD_SKIN_ORANGE, Key::SkinOrange, SkinId::Orange),
+            (CMD_SKIN_WHITE, Key::SkinWhite, SkinId::White),
+            (CMD_SKIN_GREY, Key::SkinGrey, SkinId::Grey),
+        ];
+        for (id, k, sk) in skins {
+            add_item(sub_skin, id, t(lang, k), cfg.skin == sk);
+        }
+        add_submenu(menu, sub_skin, t(lang, Key::Skin));
+    }
+
+    // Language submenu
+    if let Ok(sub_lang) = CreatePopupMenu() {
+        add_item(
+            sub_lang,
+            CMD_LANG_VI,
+            t(lang, Key::LangVi),
+            lang == Lang::Vi,
+        );
+        add_item(
+            sub_lang,
+            CMD_LANG_EN,
+            t(lang, Key::LangEn),
+            lang == Lang::En,
+        );
+        add_submenu(menu, sub_lang, t(lang, Key::Language));
+    }
+
+    let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
+    add_item(
+        menu,
+        CMD_FULL_CLICK_THROUGH,
+        t(lang, Key::FullClickThrough),
+        cfg.full_click_through,
+    );
+    add_item(
+        menu,
+        CMD_LAUNCH_AT_LOGIN,
+        t(lang, Key::LaunchAtLogin),
+        cfg.launch_at_login,
+    );
+    add_item(
+        menu,
+        CMD_CHECK_UPDATES,
+        t(lang, Key::CheckForUpdates),
+        false,
+    );
+    let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
+    add_item(menu, CMD_QUIT, t(lang, Key::Quit), false);
+
+    let mut pt = POINT::default();
+    let _ = GetCursorPos(&mut pt);
+    let _ = SetForegroundWindow(hwnd);
+    let _ = TrackPopupMenu(
+        menu,
+        TPM_LEFTALIGN | TPM_BOTTOMALIGN | TPM_RIGHTBUTTON,
+        pt.x,
+        pt.y,
+        0,
+        hwnd,
+        None,
+    );
+    let _ = DestroyMenu(menu);
+}

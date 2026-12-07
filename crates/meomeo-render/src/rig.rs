@@ -42,6 +42,7 @@ fn stroke_solid(pixmap: &mut Pixmap, path: &Path, color: Color, width: f32, tf: 
     pixmap.stroke_path(path, &paint, &stroke, tf, None);
 }
 
+#[allow(clippy::too_many_arguments)]
 fn fill_vertical_grad(
     pixmap: &mut Pixmap,
     path: &Path,
@@ -52,8 +53,10 @@ fn fill_vertical_grad(
     c1: Color,
     tf: Transform,
 ) {
-    let mut paint = Paint::default();
-    paint.anti_alias = true;
+    let mut paint = Paint {
+        anti_alias: true,
+        ..Default::default()
+    };
     if let Some(sh) = LinearGradient::new(
         Point::from_xy(x, y0),
         Point::from_xy(x, y1),
@@ -69,7 +72,13 @@ fn fill_vertical_grad(
 }
 
 /// Projects a local point `(lx, ly)` on the cat's head dome into rotated 2.5D offset `(ox, oy, depth_scale)`.
-fn project_head(lx: f32, ly: f32, yaw_rad: f32, pitch_rad: f32, surface_z: Option<f32>) -> (f32, f32, f32) {
+fn project_head(
+    lx: f32,
+    ly: f32,
+    yaw_rad: f32,
+    pitch_rad: f32,
+    surface_z: Option<f32>,
+) -> (f32, f32, f32) {
     let z = surface_z.unwrap_or_else(|| {
         let norm = (lx * lx) / (DOME_RX * DOME_RX) + (ly * ly) / (DOME_RY * DOME_RY);
         if norm < 1.0 {
@@ -93,17 +102,20 @@ fn project_head(lx: f32, ly: f32, yaw_rad: f32, pitch_rad: f32, surface_z: Optio
 }
 
 /// Analytical 2-bone IK solver for a paw arm `(shoulder -> elbow -> target)`.
-fn solve_2bone_ik(shoulder: (f32, f32), target: (f32, f32), l1: f32, l2: f32, bend_sign: f32) -> ((f32, f32), (f32, f32)) {
+fn solve_2bone_ik(
+    shoulder: (f32, f32),
+    target: (f32, f32),
+    l1: f32,
+    l2: f32,
+    bend_sign: f32,
+) -> ((f32, f32), (f32, f32)) {
     let dx = target.0 - shoulder.0;
     let dy = target.1 - shoulder.1;
     let max_reach = (l1 + l2 - 0.5).max(1.0);
     let min_reach = (l1 - l2).abs() + 0.5;
     let d_raw = (dx * dx + dy * dy).sqrt().max(0.001);
     let d = d_raw.clamp(min_reach, max_reach);
-    let clamped_target = (
-        shoulder.0 + (dx / d_raw) * d,
-        shoulder.1 + (dy / d_raw) * d,
-    );
+    let clamped_target = (shoulder.0 + (dx / d_raw) * d, shoulder.1 + (dy / d_raw) * d);
     let cos_a = ((l1 * l1 + d * d - l2 * l2) / (2.0 * l1 * d)).clamp(-1.0, 1.0);
     let angle_base = dy.atan2(dx);
     let angle_elbow = angle_base + bend_sign * cos_a.acos();
@@ -219,7 +231,14 @@ pub fn draw_cat_desk_paws(pixmap: &mut Pixmap, pose: &Pose, skin: SkinId, tf: Tr
     draw_limb_tube(pixmap, &pal, sh_r, el_r, paw_r, 13.5, tf);
 }
 
-fn draw_desk_tail(pixmap: &mut Pixmap, pal: &SkinPalette, root: (f32, f32), phase: f32, amp: f32, tf: Transform) {
+fn draw_desk_tail(
+    pixmap: &mut Pixmap,
+    pal: &SkinPalette,
+    root: (f32, f32),
+    phase: f32,
+    amp: f32,
+    tf: Transform,
+) {
     let wag = phase.sin() * 14.0 * amp;
     let wag2 = (phase + 0.8).cos() * 18.0 * amp;
     let c1 = (root.0 + 36.0, root.1 + 10.0 + wag * 0.4);
@@ -262,6 +281,7 @@ fn draw_limb_tube(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_head_25d(
     pixmap: &mut Pixmap,
     pal: &SkinPalette,
@@ -277,16 +297,17 @@ fn draw_head_25d(
     for side in [-1.0f32, 1.0f32] {
         let base_in = project_head(side * 15.0, -34.0, yaw_rad, pitch_rad, Some(8.0));
         let base_out = project_head(side * 38.0, -14.0, yaw_rad, pitch_rad, Some(2.0));
-        let tip = project_head(side * 34.0, -58.0 + ear_perk_y, yaw_rad, pitch_rad, Some(4.0));
+        let tip = project_head(
+            side * 34.0,
+            -58.0 + ear_perk_y,
+            yaw_rad,
+            pitch_rad,
+            Some(4.0),
+        );
 
         let mut pb = PathBuilder::new();
         pb.move_to(cx + base_in.0, cy + base_in.1);
-        pb.quad_to(
-            cx + tip.0 * 0.92,
-            cy + tip.1 * 1.02,
-            cx + tip.0,
-            cy + tip.1,
-        );
+        pb.quad_to(cx + tip.0 * 0.92, cy + tip.1 * 1.02, cx + tip.0, cy + tip.1);
         pb.quad_to(
             cx + base_out.0 * 1.03,
             cy + (tip.1 + base_out.1) * 0.48,
@@ -302,7 +323,13 @@ fn draw_head_25d(
         // Inner pink ear
         let in_in = project_head(side * 19.0, -31.0, yaw_rad, pitch_rad, Some(10.0));
         let in_out = project_head(side * 33.0, -17.0, yaw_rad, pitch_rad, Some(5.0));
-        let in_tip = project_head(side * 30.0, -49.0 + ear_perk_y, yaw_rad, pitch_rad, Some(6.0));
+        let in_tip = project_head(
+            side * 30.0,
+            -49.0 + ear_perk_y,
+            yaw_rad,
+            pitch_rad,
+            Some(6.0),
+        );
         let mut ipb = PathBuilder::new();
         ipb.move_to(cx + in_in.0, cy + in_in.1);
         ipb.line_to(cx + in_tip.0, cy + in_tip.1);
@@ -318,14 +345,44 @@ fn draw_head_25d(
     let ry = DOME_RY;
     let mut hpb = PathBuilder::new();
     hpb.move_to(cx, cy - ry);
-    hpb.cubic_to(cx + rx * 0.72, cy - ry, cx + rx * 1.06, cy - ry * 0.3, cx + rx * 1.02, cy + ry * 0.25);
-    hpb.cubic_to(cx + rx * 0.98, cy + ry * 0.85, cx + rx * 0.48, cy + ry, cx, cy + ry * 0.96);
-    hpb.cubic_to(cx - rx * 0.48, cy + ry, cx - rx * 0.98, cy + ry * 0.85, cx - rx * 1.02, cy + ry * 0.25);
-    hpb.cubic_to(cx - rx * 1.06, cy - ry * 0.3, cx - rx * 0.72, cy - ry, cx, cy - ry);
+    hpb.cubic_to(
+        cx + rx * 0.72,
+        cy - ry,
+        cx + rx * 1.06,
+        cy - ry * 0.3,
+        cx + rx * 1.02,
+        cy + ry * 0.25,
+    );
+    hpb.cubic_to(
+        cx + rx * 0.98,
+        cy + ry * 0.85,
+        cx + rx * 0.48,
+        cy + ry,
+        cx,
+        cy + ry * 0.96,
+    );
+    hpb.cubic_to(
+        cx - rx * 0.48,
+        cy + ry,
+        cx - rx * 0.98,
+        cy + ry * 0.85,
+        cx - rx * 1.02,
+        cy + ry * 0.25,
+    );
+    hpb.cubic_to(
+        cx - rx * 1.06,
+        cy - ry * 0.3,
+        cx - rx * 0.72,
+        cy - ry,
+        cx,
+        cy - ry,
+    );
     hpb.close();
     if let Some(head_path) = hpb.finish() {
-        let mut paint = Paint::default();
-        paint.anti_alias = true;
+        let mut paint = Paint {
+            anti_alias: true,
+            ..Default::default()
+        };
         if let Some(grad) = RadialGradient::new(
             Point::from_xy(cx - 10.0, cy - 16.0),
             Point::from_xy(cx - 10.0, cy - 16.0),
@@ -379,7 +436,16 @@ fn draw_head_25d(
         let e = project_head(side * 19.0, -3.5, yaw_rad, pitch_rad, None);
         let ex = cx + e.0;
         let ey = cy + e.1;
-        draw_eye(pixmap, &pal, ex, ey, pose.eye_open, pose.pupil_scale, 1.0, tf);
+        draw_eye(
+            pixmap,
+            pal,
+            ex,
+            ey,
+            pose.eye_open,
+            pose.pupil_scale,
+            1.0,
+            tf,
+        );
     }
 
     // Cute nose
@@ -402,9 +468,19 @@ fn draw_head_25d(
     let mut mpb = PathBuilder::new();
     mpb.move_to(cx + n.0, cy + n.1 + 2.2);
     mpb.line_to(cx + m_c.0, cy + m_c.1);
-    mpb.quad_to(cx + (m_c.0 + m_l.0) * 0.5, cy + m_c.1 + 4.5, cx + m_l.0, cy + m_l.1);
+    mpb.quad_to(
+        cx + (m_c.0 + m_l.0) * 0.5,
+        cy + m_c.1 + 4.5,
+        cx + m_l.0,
+        cy + m_l.1,
+    );
     mpb.move_to(cx + m_c.0, cy + m_c.1);
-    mpb.quad_to(cx + (m_c.0 + m_r.0) * 0.5, cy + m_c.1 + 4.5, cx + m_r.0, cy + m_r.1);
+    mpb.quad_to(
+        cx + (m_c.0 + m_r.0) * 0.5,
+        cy + m_c.1 + 4.5,
+        cx + m_r.0,
+        cy + m_r.1,
+    );
     if let Some(mouth) = mpb.finish() {
         stroke_solid(pixmap, &mouth, pal.outline, 1.6, tf);
     }
@@ -413,7 +489,13 @@ fn draw_head_25d(
     for side in [-1.0f32, 1.0f32] {
         for (idx, dy) in [-2.0f32, 2.5, 7.0].iter().enumerate() {
             let w0 = project_head(side * 28.0, 6.0 + dy, yaw_rad, pitch_rad, None);
-            let w1 = project_head(side * 49.0, 3.0 + dy * 1.4 + idx as f32 * 1.5, yaw_rad, pitch_rad, Some(-6.0));
+            let w1 = project_head(
+                side * 49.0,
+                3.0 + dy * 1.4 + idx as f32 * 1.5,
+                yaw_rad,
+                pitch_rad,
+                Some(-6.0),
+            );
             let mut wpb = PathBuilder::new();
             wpb.move_to(cx + w0.0, cy + w0.1);
             wpb.line_to(cx + w1.0, cy + w1.1);
@@ -424,6 +506,7 @@ fn draw_head_25d(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_eye(
     pixmap: &mut Pixmap,
     pal: &SkinPalette,
@@ -451,7 +534,16 @@ fn draw_eye(
 
     // Iris
     if let Some(iris) = oval_path(ex, ey, rx, ry) {
-        fill_vertical_grad(pixmap, &iris, ex, ey - ry, ey + ry, pal.iris, pal.iris_highlight, tf);
+        fill_vertical_grad(
+            pixmap,
+            &iris,
+            ex,
+            ey - ry,
+            ey + ry,
+            pal.iris,
+            pal.iris_highlight,
+            tf,
+        );
         stroke_solid(pixmap, &iris, pal.outline, (1.6 * scale).max(1.2), tf);
     }
 
@@ -544,7 +636,16 @@ fn draw_side_head(
 
     // Head oval
     if let Some(head) = oval_path(cx, cy, 27.0, 23.0) {
-        fill_vertical_grad(pixmap, &head, cx, cy - 23.0, cy + 23.0, pal.fur_highlight, pal.fur_main, tf);
+        fill_vertical_grad(
+            pixmap,
+            &head,
+            cx,
+            cy - 23.0,
+            cy + 23.0,
+            pal.fur_highlight,
+            pal.fur_main,
+            tf,
+        );
         stroke_solid(pixmap, &head, pal.outline, 2.2, tf);
     }
 
@@ -599,8 +700,26 @@ fn draw_side_head(
     }
 
     // Eyes (3/4 side view, nicely spaced and proportioned)
-    draw_eye(pixmap, pal, cx + 18.5, cy - 2.5, eye_open, pupil_scale, 0.70, tf);
-    draw_eye(pixmap, pal, cx + 3.5, cy - 2.0, eye_open, pupil_scale, 0.74, tf);
+    draw_eye(
+        pixmap,
+        pal,
+        cx + 18.5,
+        cy - 2.5,
+        eye_open,
+        pupil_scale,
+        0.70,
+        tf,
+    );
+    draw_eye(
+        pixmap,
+        pal,
+        cx + 3.5,
+        cy - 2.0,
+        eye_open,
+        pupil_scale,
+        0.74,
+        tf,
+    );
 
     // Whiskers
     for dy in [-1.0f32, 3.0] {
@@ -613,7 +732,14 @@ fn draw_side_head(
     }
 }
 
-fn draw_side_leg(pixmap: &mut Pixmap, pal: &SkinPalette, hip: (f32, f32), paw: (f32, f32), far: bool, tf: Transform) {
+fn draw_side_leg(
+    pixmap: &mut Pixmap,
+    pal: &SkinPalette,
+    hip: (f32, f32),
+    paw: (f32, f32),
+    far: bool,
+    tf: Transform,
+) {
     let mid = ((hip.0 + paw.0) * 0.5 - 2.0, (hip.1 + paw.1) * 0.5);
     let mut pb = PathBuilder::new();
     pb.move_to(hip.0, hip.1);
@@ -645,7 +771,14 @@ fn draw_roam_walk_or_jump(pixmap: &mut Pixmap, pal: &SkinPalette, pose: &Pose, t
     let wag = pose.tail_phase.sin() * 12.0 * pose.tail_amp;
     let mut tpb = PathBuilder::new();
     tpb.move_to(body_cx - 30.0, body_cy - 2.0);
-    tpb.cubic_to(body_cx - 48.0, body_cy - 14.0 + wag * 0.3, body_cx - 56.0, body_cy - 34.0 + wag, body_cx - 42.0, body_cy - 44.0 + wag);
+    tpb.cubic_to(
+        body_cx - 48.0,
+        body_cy - 14.0 + wag * 0.3,
+        body_cx - 56.0,
+        body_cy - 34.0 + wag,
+        body_cx - 42.0,
+        body_cy - 44.0 + wag,
+    );
     if let Some(tp) = tpb.finish() {
         stroke_solid(pixmap, &tp, pal.outline, 12.5, tf);
         stroke_solid(pixmap, &tp, pal.fur_main, 8.8, tf);
@@ -655,14 +788,42 @@ fn draw_roam_walk_or_jump(pixmap: &mut Pixmap, pal: &SkinPalette, pose: &Pose, t
     let (fl_dx, fl_dy, bl_dx, bl_dy) = if is_jump {
         (16.0, -4.0, -16.0, -2.0)
     } else {
-        (ph.sin() * 11.0, ph.cos().max(0.0) * -6.0, (ph + 3.14).sin() * 11.0, (ph + 3.14).cos().max(0.0) * -6.0)
+        (
+            ph.sin() * 11.0,
+            ph.cos().max(0.0) * -6.0,
+            (ph + std::f32::consts::PI).sin() * 11.0,
+            (ph + std::f32::consts::PI).cos().max(0.0) * -6.0,
+        )
     };
-    draw_side_leg(pixmap, pal, (body_cx + 18.0, body_cy + 8.0), (body_cx + 22.0 + fl_dx, 141.0 + fl_dy), true, tf);
-    draw_side_leg(pixmap, pal, (body_cx - 20.0, body_cy + 8.0), (body_cx - 22.0 + bl_dx, 141.0 + bl_dy), true, tf);
+    draw_side_leg(
+        pixmap,
+        pal,
+        (body_cx + 18.0, body_cy + 8.0),
+        (body_cx + 22.0 + fl_dx, 141.0 + fl_dy),
+        true,
+        tf,
+    );
+    draw_side_leg(
+        pixmap,
+        pal,
+        (body_cx - 20.0, body_cy + 8.0),
+        (body_cx - 22.0 + bl_dx, 141.0 + bl_dy),
+        true,
+        tf,
+    );
 
     // Body
     if let Some(body) = oval_path(body_cx, body_cy, 33.0, 19.0) {
-        fill_vertical_grad(pixmap, &body, body_cx, body_cy - 19.0, body_cy + 19.0, pal.fur_highlight, pal.fur_shade, tf);
+        fill_vertical_grad(
+            pixmap,
+            &body,
+            body_cx,
+            body_cy - 19.0,
+            body_cy + 19.0,
+            pal.fur_highlight,
+            pal.fur_shade,
+            tf,
+        );
         stroke_solid(pixmap, &body, pal.outline, 2.2, tf);
     }
 
@@ -670,13 +831,40 @@ fn draw_roam_walk_or_jump(pixmap: &mut Pixmap, pal: &SkinPalette, pose: &Pose, t
     let (nr_dx, nr_dy, br_dx, br_dy) = if is_jump {
         (22.0, -8.0, -22.0, -6.0)
     } else {
-        ((ph + 3.14).sin() * 11.0, (ph + 3.14).cos().max(0.0) * -6.0, ph.sin() * 11.0, ph.cos().max(0.0) * -6.0)
+        (
+            (ph + std::f32::consts::PI).sin() * 11.0,
+            (ph + std::f32::consts::PI).cos().max(0.0) * -6.0,
+            ph.sin() * 11.0,
+            ph.cos().max(0.0) * -6.0,
+        )
     };
-    draw_side_leg(pixmap, pal, (body_cx + 14.0, body_cy + 10.0), (body_cx + 16.0 + nr_dx, 142.0 + nr_dy), false, tf);
-    draw_side_leg(pixmap, pal, (body_cx - 16.0, body_cy + 10.0), (body_cx - 18.0 + br_dx, 142.0 + br_dy), false, tf);
+    draw_side_leg(
+        pixmap,
+        pal,
+        (body_cx + 14.0, body_cy + 10.0),
+        (body_cx + 16.0 + nr_dx, 142.0 + nr_dy),
+        false,
+        tf,
+    );
+    draw_side_leg(
+        pixmap,
+        pal,
+        (body_cx - 16.0, body_cy + 10.0),
+        (body_cx - 18.0 + br_dx, 142.0 + br_dy),
+        false,
+        tf,
+    );
 
     // Head
-    draw_side_head(pixmap, pal, body_cx + 28.0, body_cy - 22.0, pose.eye_open, pose.pupil_scale, tf);
+    draw_side_head(
+        pixmap,
+        pal,
+        body_cx + 28.0,
+        body_cy - 22.0,
+        pose.eye_open,
+        pose.pupil_scale,
+        tf,
+    );
 }
 
 fn draw_roam_sit(pixmap: &mut Pixmap, pal: &SkinPalette, pose: &Pose, tf: Transform) {
@@ -686,7 +874,14 @@ fn draw_roam_sit(pixmap: &mut Pixmap, pal: &SkinPalette, pose: &Pose, tf: Transf
     let wag = pose.tail_phase.sin() * 10.0 * pose.tail_amp;
     let mut tpb = PathBuilder::new();
     tpb.move_to(cx - 20.0, cy + 20.0);
-    tpb.cubic_to(cx - 46.0, cy + 22.0, cx - 50.0, cy - 6.0 + wag, cx - 36.0, cy - 16.0 + wag);
+    tpb.cubic_to(
+        cx - 46.0,
+        cy + 22.0,
+        cx - 50.0,
+        cy - 6.0 + wag,
+        cx - 36.0,
+        cy - 16.0 + wag,
+    );
     if let Some(tp) = tpb.finish() {
         stroke_solid(pixmap, &tp, pal.outline, 12.5, tf);
         stroke_solid(pixmap, &tp, pal.fur_main, 8.8, tf);
@@ -694,15 +889,39 @@ fn draw_roam_sit(pixmap: &mut Pixmap, pal: &SkinPalette, pose: &Pose, tf: Transf
 
     // Seated pear body
     if let Some(body) = oval_path(cx - 2.0, cy + 4.0, 25.0, 26.0) {
-        fill_vertical_grad(pixmap, &body, cx, cy - 22.0, cy + 30.0, pal.fur_highlight, pal.fur_shade, tf);
+        fill_vertical_grad(
+            pixmap,
+            &body,
+            cx,
+            cy - 22.0,
+            cy + 30.0,
+            pal.fur_highlight,
+            pal.fur_shade,
+            tf,
+        );
         stroke_solid(pixmap, &body, pal.outline, 2.2, tf);
     }
     if let Some(belly) = oval_path(cx + 8.0, cy + 7.0, 12.0, 16.0) {
         fill_solid(pixmap, &belly, pal.belly, tf);
     }
 
-    draw_side_leg(pixmap, pal, (cx + 12.0, cy + 4.0), (cx + 16.0, 142.0), false, tf);
-    draw_side_head(pixmap, pal, cx + 10.0, cy - 28.0, pose.eye_open, pose.pupil_scale, tf);
+    draw_side_leg(
+        pixmap,
+        pal,
+        (cx + 12.0, cy + 4.0),
+        (cx + 16.0, 142.0),
+        false,
+        tf,
+    );
+    draw_side_head(
+        pixmap,
+        pal,
+        cx + 10.0,
+        cy - 28.0,
+        pose.eye_open,
+        pose.pupil_scale,
+        tf,
+    );
 }
 
 fn draw_roam_loaf(pixmap: &mut Pixmap, pal: &SkinPalette, pose: &Pose, tf: Transform) {
@@ -719,23 +938,56 @@ fn draw_roam_loaf(pixmap: &mut Pixmap, pal: &SkinPalette, pose: &Pose, tf: Trans
     }
 
     if let Some(loaf) = oval_path(cx - 4.0, cy + 2.0, 36.0, 20.0) {
-        fill_vertical_grad(pixmap, &loaf, cx, cy - 18.0, cy + 22.0, pal.fur_highlight, pal.fur_shade, tf);
+        fill_vertical_grad(
+            pixmap,
+            &loaf,
+            cx,
+            cy - 18.0,
+            cy + 22.0,
+            pal.fur_highlight,
+            pal.fur_shade,
+            tf,
+        );
         stroke_solid(pixmap, &loaf, pal.outline, 2.2, tf);
     }
 
-    draw_side_head(pixmap, pal, cx + 22.0, cy - 12.0, pose.eye_open, pose.pupil_scale, tf);
+    draw_side_head(
+        pixmap,
+        pal,
+        cx + 22.0,
+        cy - 12.0,
+        pose.eye_open,
+        pose.pupil_scale,
+        tf,
+    );
 }
 
 fn draw_roam_groom(pixmap: &mut Pixmap, pal: &SkinPalette, pose: &Pose, tf: Transform) {
     let cx = 96.0;
     let cy = 116.0;
     if let Some(body) = oval_path(cx - 2.0, cy + 4.0, 25.0, 26.0) {
-        fill_vertical_grad(pixmap, &body, cx, cy - 22.0, cy + 30.0, pal.fur_highlight, pal.fur_shade, tf);
+        fill_vertical_grad(
+            pixmap,
+            &body,
+            cx,
+            cy - 22.0,
+            cy + 30.0,
+            pal.fur_highlight,
+            pal.fur_shade,
+            tf,
+        );
         stroke_solid(pixmap, &body, pal.outline, 2.2, tf);
     }
     draw_side_head(pixmap, pal, cx + 10.0, cy - 28.0, 0.0, 1.0, tf);
     let lick = pose.groom_phase.sin() * 6.0;
-    draw_side_leg(pixmap, pal, (cx + 12.0, cy + 4.0), (cx + 22.0, cy - 14.0 + lick), false, tf);
+    draw_side_leg(
+        pixmap,
+        pal,
+        (cx + 12.0, cy + 4.0),
+        (cx + 22.0, cy - 14.0 + lick),
+        false,
+        tf,
+    );
 }
 
 fn draw_roam_sleep(pixmap: &mut Pixmap, pal: &SkinPalette, pose: &Pose, tf: Transform) {
@@ -744,18 +996,42 @@ fn draw_roam_sleep(pixmap: &mut Pixmap, pal: &SkinPalette, pose: &Pose, tf: Tran
     let breathe = (pose.tail_phase * 1.4).sin() * 1.2;
 
     if let Some(ball) = oval_path(cx, cy, 36.0, 19.0 + breathe) {
-        fill_vertical_grad(pixmap, &ball, cx, cy - 20.0, cy + 20.0, pal.fur_highlight, pal.fur_shade, tf);
+        fill_vertical_grad(
+            pixmap,
+            &ball,
+            cx,
+            cy - 20.0,
+            cy + 20.0,
+            pal.fur_highlight,
+            pal.fur_shade,
+            tf,
+        );
         stroke_solid(pixmap, &ball, pal.outline, 2.2, tf);
     }
     // Tail wrapped smoothly around front
     let mut tpb = PathBuilder::new();
     tpb.move_to(cx - 28.0, cy + 6.0);
-    tpb.cubic_to(cx - 10.0, cy + 22.0, cx + 24.0, cy + 20.0, cx + 32.0, cy + 6.0);
+    tpb.cubic_to(
+        cx - 10.0,
+        cy + 22.0,
+        cx + 24.0,
+        cy + 20.0,
+        cx + 32.0,
+        cy + 6.0,
+    );
     if let Some(tp) = tpb.finish() {
         stroke_solid(pixmap, &tp, pal.outline, 12.0, tf);
         stroke_solid(pixmap, &tp, pal.fur_main, 8.5, tf);
     }
-    draw_side_head(pixmap, pal, cx + 16.0, cy - 7.0 + breathe * 0.5, 0.0, 1.0, tf);
+    draw_side_head(
+        pixmap,
+        pal,
+        cx + 16.0,
+        cy - 7.0 + breathe * 0.5,
+        0.0,
+        1.0,
+        tf,
+    );
 }
 
 fn draw_roam_dragged(pixmap: &mut Pixmap, pal: &SkinPalette, pose: &Pose, tf: Transform) {
@@ -765,17 +1041,47 @@ fn draw_roam_dragged(pixmap: &mut Pixmap, pal: &SkinPalette, pose: &Pose, tf: Tr
 
     // Stretched long-cat torso
     if let Some(body) = oval_path(cx, cy + 8.0, 21.0, 36.0) {
-        fill_vertical_grad(pixmap, &body, cx, cy - 28.0, cy + 44.0, pal.fur_highlight, pal.fur_shade, tf);
+        fill_vertical_grad(
+            pixmap,
+            &body,
+            cx,
+            cy - 28.0,
+            cy + 44.0,
+            pal.fur_highlight,
+            pal.fur_shade,
+            tf,
+        );
         stroke_solid(pixmap, &body, pal.outline, 2.2, tf);
     }
     if let Some(belly) = oval_path(cx + 5.0, cy + 12.0, 11.0, 24.0) {
         fill_solid(pixmap, &belly, pal.belly, tf);
     }
     // Dangling hind legs
-    draw_side_leg(pixmap, pal, (cx - 8.0, cy + 38.0), (cx - 10.0 + sway, cy + 64.0), true, tf);
-    draw_side_leg(pixmap, pal, (cx + 6.0, cy + 38.0), (cx + 8.0 + sway, cy + 65.0), false, tf);
+    draw_side_leg(
+        pixmap,
+        pal,
+        (cx - 8.0, cy + 38.0),
+        (cx - 10.0 + sway, cy + 64.0),
+        true,
+        tf,
+    );
+    draw_side_leg(
+        pixmap,
+        pal,
+        (cx + 6.0, cy + 38.0),
+        (cx + 8.0 + sway, cy + 65.0),
+        false,
+        tf,
+    );
     // Dangling front legs
-    draw_side_leg(pixmap, pal, (cx + 12.0, cy - 6.0), (cx + 16.0 - sway * 0.7, cy + 20.0), false, tf);
+    draw_side_leg(
+        pixmap,
+        pal,
+        (cx + 12.0, cy - 6.0),
+        (cx + 16.0 - sway * 0.7, cy + 20.0),
+        false,
+        tf,
+    );
 
     draw_side_head(pixmap, pal, cx + 4.0, cy - 30.0, 1.0, 1.7, tf);
 }

@@ -487,24 +487,10 @@ pub enum MouseButton {
 
 #[derive(Debug, Clone, Copy)]
 pub enum InputEvent {
-    KeyDown {
-        scan: u16,
-        vk: u16,
-        extended: bool,
-    },
-    KeyUp {
-        scan: u16,
-        vk: u16,
-        extended: bool,
-    },
-    MouseMove {
-        dx: f32,
-        dy: f32,
-    },
-    MouseButton {
-        btn: MouseButton,
-        down: bool,
-    },
+    KeyDown { scan: u16, vk: u16, extended: bool },
+    KeyUp { scan: u16, vk: u16, extended: bool },
+    MouseMove { dx: f32, dy: f32 },
+    MouseButton { btn: MouseButton, down: bool },
     Wheel,
 }
 

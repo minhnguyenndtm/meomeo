@@ -71,7 +71,12 @@ pub fn oval_path(cx: f32, cy: f32, rx: f32, ry: f32) -> Option<Path> {
     pb.finish()
 }
 
-pub fn draw_desk_props(pixmap: &mut Pixmap, kb: &KeyboardState, mouse_paw_pos: (f32, f32), tf: Transform) {
+pub fn draw_desk_props(
+    pixmap: &mut Pixmap,
+    kb: &KeyboardState,
+    mouse_paw_pos: (f32, f32),
+    tf: Transform,
+) {
     // Soft ambient desk shadow under mouse & keyboard
     if let Some(p) = oval_path(168.0, 278.0, 140.0, 32.0) {
         fill_solid(pixmap, &p, rgba(16, 18, 26, 52), tf);
@@ -99,19 +104,22 @@ fn draw_mouse(pixmap: &mut Pixmap, kb: &KeyboardState, paw_pos: (f32, f32), tf: 
 
     // Shell with gradient
     if let Some(body) = oval_path(mx, my, 17.5, 13.5) {
-        let mut paint = Paint::default();
-        paint.anti_alias = true;
-        paint.shader = LinearGradient::new(
-            Point::from_xy(mx, my - 13.5),
-            Point::from_xy(mx, my + 13.5),
-            vec![
-                GradientStop::new(0.0, rgba(238, 241, 248, 255)),
-                GradientStop::new(1.0, rgba(182, 188, 204, 255)),
-            ],
-            SpreadMode::Pad,
-            Transform::identity(),
-        )
-        .unwrap();
+        let mut paint = Paint {
+            anti_alias: true,
+            shader: LinearGradient::new(
+                Point::from_xy(mx, my - 13.5),
+                Point::from_xy(mx, my + 13.5),
+                vec![
+                    GradientStop::new(0.0, rgba(238, 241, 248, 255)),
+                    GradientStop::new(1.0, rgba(182, 188, 204, 255)),
+                ],
+                SpreadMode::Pad,
+                Transform::identity(),
+            )
+            .unwrap(),
+            ..Default::default()
+        };
+        let _ = &mut paint;
         pixmap.fill_path(&body, &paint, FillRule::Winding, tf, None);
         stroke_solid(pixmap, &body, rgba(36, 40, 50, 255), 1.8, tf);
     }
@@ -142,30 +150,44 @@ fn draw_mouse(pixmap: &mut Pixmap, kb: &KeyboardState, paw_pos: (f32, f32), tf: 
 
 fn draw_keyboard(pixmap: &mut Pixmap, kb: &KeyboardState, tf: Transform) {
     // 3D beveled case
-    if let Some(base_side) = quad_path([(99.0, 286.0), (291.0, 286.0), (291.0, 297.0), (99.0, 297.0)]) {
+    if let Some(base_side) =
+        quad_path([(99.0, 286.0), (291.0, 286.0), (291.0, 297.0), (99.0, 297.0)])
+    {
         fill_solid(pixmap, &base_side, rgba(60, 64, 78, 255), tf);
         stroke_solid(pixmap, &base_side, rgba(22, 24, 32, 255), 1.6, tf);
     }
-    if let Some(case_top) = quad_path([(105.0, 237.0), (285.0, 237.0), (292.0, 291.0), (98.0, 291.0)]) {
-        let mut paint = Paint::default();
-        paint.anti_alias = true;
-        paint.shader = LinearGradient::new(
-            Point::from_xy(195.0, 237.0),
-            Point::from_xy(195.0, 291.0),
-            vec![
-                GradientStop::new(0.0, rgba(226, 230, 240, 255)),
-                GradientStop::new(1.0, rgba(190, 196, 210, 255)),
-            ],
-            SpreadMode::Pad,
-            Transform::identity(),
-        )
-        .unwrap();
+    if let Some(case_top) = quad_path([
+        (105.0, 237.0),
+        (285.0, 237.0),
+        (292.0, 291.0),
+        (98.0, 291.0),
+    ]) {
+        let paint = Paint {
+            anti_alias: true,
+            shader: LinearGradient::new(
+                Point::from_xy(195.0, 237.0),
+                Point::from_xy(195.0, 291.0),
+                vec![
+                    GradientStop::new(0.0, rgba(226, 230, 240, 255)),
+                    GradientStop::new(1.0, rgba(190, 196, 210, 255)),
+                ],
+                SpreadMode::Pad,
+                Transform::identity(),
+            )
+            .unwrap(),
+            ..Default::default()
+        };
         pixmap.fill_path(&case_top, &paint, FillRule::Winding, tf, None);
         stroke_solid(pixmap, &case_top, rgba(26, 28, 36, 255), 1.8, tf);
     }
 
     // Recessed dark switch well
-    if let Some(well) = quad_path([(108.0, 241.0), (282.0, 241.0), (288.0, 288.0), (102.0, 288.0)]) {
+    if let Some(well) = quad_path([
+        (108.0, 241.0),
+        (282.0, 241.0),
+        (288.0, 288.0),
+        (102.0, 288.0),
+    ]) {
         fill_solid(pixmap, &well, rgba(44, 48, 58, 255), tf);
     }
 
@@ -257,7 +279,13 @@ pub fn draw_key_popups(pixmap: &mut Pixmap, kb: &KeyboardState, tf: Transform) {
     }
 }
 
-pub fn draw_bubble(pixmap: &mut Pixmap, kind: BubbleKind, phase: f32, anchor: (f32, f32), tf: Transform) {
+pub fn draw_bubble(
+    pixmap: &mut Pixmap,
+    kind: BubbleKind,
+    phase: f32,
+    anchor: (f32, f32),
+    tf: Transform,
+) {
     match kind {
         BubbleKind::None => {}
         BubbleKind::Heart => {
@@ -283,7 +311,7 @@ pub fn draw_bubble(pixmap: &mut Pixmap, kind: BubbleKind, phase: f32, anchor: (f
         BubbleKind::Zzz => {
             for i in 0..3 {
                 let p = ((phase * 0.45 + i as f32 * 0.33) % 1.0 + 1.0) % 1.0;
-                let zx = anchor.0 + i as f32 * 9.0 + (p * 3.14).sin() * 3.0;
+                let zx = anchor.0 + i as f32 * 9.0 + (p * std::f32::consts::PI).sin() * 3.0;
                 let zy = anchor.1 - p * 26.0;
                 let a = ((1.0 - p) * 235.0).clamp(0.0, 255.0) as u8;
                 let sz = 0.9 + p * 0.6;

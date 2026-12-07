@@ -59,7 +59,9 @@ pub fn render_roam(
 
 /// Converts premultiplied RGBA bytes from `tiny_skia::Pixmap` to premultiplied BGRA for Windows GDI DIBs.
 pub fn rgba_to_bgra(src_rgba: &[u8], dst_bgra: &mut [u8]) {
-    for (s, d) in src_rgba.chunks_exact(4).zip(dst_bgra.chunks_exact_mut(4)) {
+    let (src_chunks, _) = src_rgba.as_chunks::<4>();
+    let (dst_chunks, _) = dst_bgra.as_chunks_mut::<4>();
+    for (s, d) in src_chunks.iter().zip(dst_chunks.iter_mut()) {
         d[0] = s[2];
         d[1] = s[1];
         d[2] = s[0];

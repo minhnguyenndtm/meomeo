@@ -1,40 +1,377 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 #[cfg(target_os = "windows")]
-mod win_app {
-    use std::ptr::null_mut;
+mod config_io;
+#[cfg(target_os = "windows")]
+mod layered;
+#[cfg(target_os = "windows")]
+mod raw_input;
+#[cfg(target_os = "windows")]
+mod tray;
 
-    use meomeo_core::{BubbleKind, KeyboardState, Pose, SkinId};
-    use meomeo_render::{render_desk, rgba_to_bgra};
+#[cfg(target_os = "windows")]
+mod win_app {
+    use std::cell::RefCell;
+    use std::time::Instant;
+
+    use meomeo_core::brain::{DESK_CANVAS_H, DESK_CANVAS_W, ROAM_CANVAS_H, ROAM_CANVAS_W};
+    use meomeo_core::{
+        t, ActiveWindow, CatBrain, Config, Env, Key, KeyboardState, Lang, Rect, Rng, ScreenPos,
+        SkinId,
+    };
+    use meomeo_render::{render_desk, render_roam};
     use windows::core::{w, PCWSTR};
-    use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, SIZE, WPARAM};
-    use windows::Win32::Graphics::Gdi::{
-        CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, SelectObject, AC_SRC_ALPHA,
-        AC_SRC_OVER, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, BLENDFUNCTION, DIB_RGB_COLORS,
+    use windows::Win32::Foundation::{
+        GetLastError, ERROR_ALREADY_EXISTS, HWND, LPARAM, LRESULT, POINT, WPARAM,
     };
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows::Win32::System::Threading::CreateMutexW;
     use windows::Win32::UI::HiDpi::{
         SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
     };
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        RegisterHotKey, ReleaseCapture, SetCapture, UnregisterHotKey, MOD_ALT, MOD_CONTROL,
+        MOD_NOREPEAT, MOD_SHIFT,
+    };
     use windows::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, PostQuitMessage,
-        RegisterClassExW, SetTimer, TranslateMessage, UpdateLayeredWindow, CS_HREDRAW, CS_VREDRAW,
-        MSG, ULW_ALPHA, WM_DESTROY, WM_RBUTTONUP, WM_TIMER, WNDCLASSEXW, WS_EX_LAYERED,
+        CreateWindowExW, DefWindowProcW, DispatchMessageW, FindWindowW, GetCursorPos, GetMessageW,
+        KillTimer, PostMessageW, PostQuitMessage, RegisterClassExW, RegisterWindowMessageW,
+        SetTimer, ShowWindow, TranslateMessage, CS_HREDRAW, CS_VREDRAW, MSG, SW_HIDE,
+        SW_SHOWNOACTIVATE, WM_COMMAND, WM_DESTROY, WM_HOTKEY, WM_INPUT, WM_LBUTTONDOWN,
+        WM_LBUTTONUP, WM_MOUSEMOVE, WM_RBUTTONUP, WM_TIMER, WNDCLASSEXW, WS_EX_LAYERED,
         WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
     };
 
-    unsafe extern "system" fn wnd_proc(
+    use crate::config_io::{cleanup_old_exe, load_config, save_config, set_launch_at_login};
+    use crate::layered::{
+        set_click_through, update_layered_pixmap, window_dpi_scale, work_area_at_point,
+    };
+    use crate::raw_input::{handle_raw_input, register_raw_input};
+    use crate::tray::{
+        add_tray_icon, remove_tray_icon, show_context_menu, update_tray_tip, CMD_CHECK_UPDATES,
+        CMD_FULL_CLICK_THROUGH, CMD_IDLE_1, CMD_IDLE_10, CMD_IDLE_3, CMD_IDLE_5, CMD_IDLE_NEVER,
+        CMD_LANG_EN, CMD_LANG_VI, CMD_LAUNCH_AT_LOGIN, CMD_QUIT, CMD_SIZE_100, CMD_SIZE_125,
+        CMD_SIZE_150, CMD_SIZE_60, CMD_SIZE_80, CMD_SKIN_BLACK, CMD_SKIN_GREY, CMD_SKIN_ORANGE,
+        CMD_SKIN_WHITE, CMD_TOGGLE_ROAM, WM_TRAYICON,
+    };
+
+    const DESK_CLASS: PCWSTR = w!("MeoMeoDeskWindow");
+    const ROAM_CLASS: PCWSTR = w!("MeoMeoRoamWindow");
+    const HOTKEY_ID: i32 = 1;
+    const TIMER_ID: usize = 1;
+
+    struct AppState {
+        cfg: Config,
+        brain: CatBrain,
+        kb: KeyboardState,
+        rng: Rng,
+        desk_hwnd: HWND,
+        roam_hwnd: HWND,
+        wake_msg: u32,
+        desk_x: i32,
+        desk_y: i32,
+        last_tick: Instant,
+        timer_ms: u32,
+        roam_visible: bool,
+
+        // Drag tracking
+        dragging_desk: bool,
+        drag_offset: (i32, i32),
+        dragging_roam: bool,
+        roam_drag_moved: bool,
+        roam_drag_start_cursor: (i32, i32),
+    }
+
+    thread_local! {
+        static APP: RefCell<Option<AppState>> = const { RefCell::new(None) };
+    }
+
+    fn with_app<R>(f: impl FnOnce(&mut AppState) -> R) -> Option<R> {
+        APP.with(|cell| cell.borrow_mut().as_mut().map(f))
+    }
+
+    unsafe fn desk_pixel_scale(hwnd: HWND, cfg: &Config) -> f32 {
+        cfg.scale * window_dpi_scale(hwnd)
+    }
+
+    unsafe fn tick_and_render(app: &mut AppState) {
+        let now = Instant::now();
+        let dt = (now - app.last_tick).as_secs_f32().clamp(0.005, 0.1);
+        app.last_tick = now;
+
+        app.kb.advance_popups(dt);
+        let snap = app.kb.take_snapshot();
+
+        let pscale = desk_pixel_scale(app.desk_hwnd, &app.cfg);
+        let desk_w = DESK_CANVAS_W * pscale;
+        let desk_h = DESK_CANVAS_H * pscale;
+
+        let mut cursor = POINT::default();
+        let _ = GetCursorPos(&mut cursor);
+
+        let wa = work_area_at_point(
+            app.desk_x + (desk_w * 0.5) as i32,
+            app.desk_y + (desk_h * 0.5) as i32,
+        );
+
+        let mut env = Env {
+            desk_rect: Rect {
+                x: app.desk_x as f32,
+                y: app.desk_y as f32,
+                w: desk_w,
+                h: desk_h,
+            },
+            work_area: wa,
+            cursor_pos: (cursor.x as f32, cursor.y as f32),
+            idle_minutes: app.cfg.idle_minutes,
+            scale: pscale,
+            rng: &mut app.rng,
+        };
+
+        let frame = app.brain.tick(dt, &snap, &mut env);
+
+        let draw_cat_on_desk = frame.active_window == ActiveWindow::Desk;
+        if let Some(pm) = render_desk(
+            &frame.pose,
+            &app.kb,
+            app.cfg.skin,
+            draw_cat_on_desk,
+            frame.bubble,
+            frame.bubble_phase,
+            pscale,
+        ) {
+            update_layered_pixmap(app.desk_hwnd, &pm, Some((app.desk_x, app.desk_y)));
+        }
+
+        if frame.active_window == ActiveWindow::Roam {
+            let rx = frame.roam_pos.0.round() as i32;
+            let ry = frame.roam_pos.1.round() as i32;
+            if let Some(rpm) = render_roam(
+                &frame.pose,
+                app.cfg.skin,
+                frame.bubble,
+                frame.bubble_phase,
+                pscale,
+            ) {
+                update_layered_pixmap(app.roam_hwnd, &rpm, Some((rx, ry)));
+            }
+            if !app.roam_visible {
+                let _ = ShowWindow(app.roam_hwnd, SW_SHOWNOACTIVATE);
+                app.roam_visible = true;
+            }
+        } else if app.roam_visible {
+            let _ = ShowWindow(app.roam_hwnd, SW_HIDE);
+            app.roam_visible = false;
+        }
+
+        // Adaptive timer throttling: 16ms active, 33ms calm, 100ms dozing/sleeping
+        let desired_ms = if frame.high_activity {
+            16
+        } else if frame.pose.eye_open < 0.25 {
+            100
+        } else {
+            33
+        };
+        if desired_ms != app.timer_ms {
+            app.timer_ms = desired_ms;
+            SetTimer(app.desk_hwnd, TIMER_ID, desired_ms, None);
+        }
+    }
+
+    unsafe fn handle_command(app: &mut AppState, cmd: u16) {
+        match cmd {
+            CMD_TOGGLE_ROAM => {
+                if app.brain.is_roaming_or_transitioning() {
+                    app.brain.call_back();
+                } else {
+                    let pscale = desk_pixel_scale(app.desk_hwnd, &app.cfg);
+                    let wa = work_area_at_point(app.desk_x, app.desk_y);
+                    let mut cursor = POINT::default();
+                    let _ = GetCursorPos(&mut cursor);
+                    let mut env = Env {
+                        desk_rect: Rect {
+                            x: app.desk_x as f32,
+                            y: app.desk_y as f32,
+                            w: DESK_CANVAS_W * pscale,
+                            h: DESK_CANVAS_H * pscale,
+                        },
+                        work_area: wa,
+                        cursor_pos: (cursor.x as f32, cursor.y as f32),
+                        idle_minutes: app.cfg.idle_minutes,
+                        scale: pscale,
+                        rng: &mut app.rng,
+                    };
+                    app.brain.send_roaming(&mut env);
+                }
+            }
+            CMD_SIZE_60 => app.cfg.scale = 0.60,
+            CMD_SIZE_80 => app.cfg.scale = 0.80,
+            CMD_SIZE_100 => app.cfg.scale = 1.00,
+            CMD_SIZE_125 => app.cfg.scale = 1.25,
+            CMD_SIZE_150 => app.cfg.scale = 1.50,
+            CMD_IDLE_1 => app.cfg.idle_minutes = 1,
+            CMD_IDLE_3 => app.cfg.idle_minutes = 3,
+            CMD_IDLE_5 => app.cfg.idle_minutes = 5,
+            CMD_IDLE_10 => app.cfg.idle_minutes = 10,
+            CMD_IDLE_NEVER => app.cfg.idle_minutes = 0,
+            CMD_SKIN_BLACK => app.cfg.skin = SkinId::Black,
+            CMD_SKIN_ORANGE => app.cfg.skin = SkinId::Orange,
+            CMD_SKIN_WHITE => app.cfg.skin = SkinId::White,
+            CMD_SKIN_GREY => app.cfg.skin = SkinId::Grey,
+            CMD_LANG_VI => {
+                app.cfg.lang = Lang::Vi;
+                update_tray_tip(app.desk_hwnd, t(app.cfg.lang, Key::AppTitle));
+            }
+            CMD_LANG_EN => {
+                app.cfg.lang = Lang::En;
+                update_tray_tip(app.desk_hwnd, t(app.cfg.lang, Key::AppTitle));
+            }
+            CMD_FULL_CLICK_THROUGH => {
+                app.cfg.full_click_through = !app.cfg.full_click_through;
+                set_click_through(app.desk_hwnd, app.cfg.full_click_through);
+                set_click_through(app.roam_hwnd, app.cfg.full_click_through);
+            }
+            CMD_LAUNCH_AT_LOGIN => {
+                let target = !app.cfg.launch_at_login;
+                if set_launch_at_login(target) {
+                    app.cfg.launch_at_login = target;
+                }
+            }
+            CMD_CHECK_UPDATES => {
+                // Implemented in Step 7.
+            }
+            CMD_QUIT => {
+                save_config(&app.cfg);
+                PostQuitMessage(0);
+                return;
+            }
+            _ => return,
+        }
+        app.cfg.clamp();
+        save_config(&app.cfg);
+        tick_and_render(app);
+    }
+
+    unsafe extern "system" fn desk_wnd_proc(
         hwnd: HWND,
         msg: u32,
         wparam: WPARAM,
         lparam: LPARAM,
     ) -> LRESULT {
+        let wake_msg = with_app(|a| a.wake_msg).unwrap_or(0);
+        if wake_msg != 0 && msg == wake_msg {
+            let menu_info = with_app(|app| {
+                app.cfg.full_click_through = false;
+                set_click_through(app.desk_hwnd, false);
+                set_click_through(app.roam_hwnd, false);
+                save_config(&app.cfg);
+                (app.cfg.clone(), app.brain.is_roaming_or_transitioning())
+            });
+            if let Some((cfg, roaming)) = menu_info {
+                show_context_menu(hwnd, &cfg, roaming);
+            }
+            return LRESULT(0);
+        }
+
         match msg {
-            WM_TIMER => {
-                paint_layered(hwnd);
+            WM_INPUT => {
+                with_app(|app| {
+                    handle_raw_input(lparam, &mut app.kb);
+                });
                 LRESULT(0)
             }
-            WM_RBUTTONUP | WM_DESTROY => {
+            WM_TIMER => {
+                with_app(|app| {
+                    tick_and_render(app);
+                });
+                LRESULT(0)
+            }
+            WM_HOTKEY => {
+                if wparam.0 as i32 == HOTKEY_ID {
+                    let menu_info = with_app(|app| {
+                        app.cfg.full_click_through = !app.cfg.full_click_through;
+                        set_click_through(app.desk_hwnd, app.cfg.full_click_through);
+                        set_click_through(app.roam_hwnd, app.cfg.full_click_through);
+                        save_config(&app.cfg);
+                        (app.cfg.clone(), app.brain.is_roaming_or_transitioning())
+                    });
+                    if let Some((cfg, roaming)) = menu_info {
+                        show_context_menu(hwnd, &cfg, roaming);
+                    }
+                }
+                LRESULT(0)
+            }
+            WM_TRAYICON => {
+                let mouse_msg = (lparam.0 & 0xFFFF) as u32;
+                if mouse_msg == WM_RBUTTONUP || mouse_msg == WM_LBUTTONUP {
+                    let menu_info =
+                        with_app(|app| (app.cfg.clone(), app.brain.is_roaming_or_transitioning()));
+                    if let Some((cfg, roaming)) = menu_info {
+                        show_context_menu(hwnd, &cfg, roaming);
+                    }
+                }
+                LRESULT(0)
+            }
+            WM_LBUTTONDOWN => {
+                let mut pt = POINT::default();
+                let _ = GetCursorPos(&mut pt);
+                with_app(|app| {
+                    app.dragging_desk = true;
+                    app.drag_offset = (pt.x - app.desk_x, pt.y - app.desk_y);
+                });
+                SetCapture(hwnd);
+                LRESULT(0)
+            }
+            WM_MOUSEMOVE => {
+                let mut pt = POINT::default();
+                let _ = GetCursorPos(&mut pt);
+                with_app(|app| {
+                    if app.dragging_desk {
+                        app.desk_x = pt.x - app.drag_offset.0;
+                        app.desk_y = pt.y - app.drag_offset.1;
+                        tick_and_render(app);
+                    }
+                });
+                LRESULT(0)
+            }
+            WM_LBUTTONUP => {
+                let was_dragging = with_app(|app| {
+                    let d = app.dragging_desk;
+                    if d {
+                        app.dragging_desk = false;
+                        app.cfg.desk_pos = Some(ScreenPos {
+                            x: app.desk_x,
+                            y: app.desk_y,
+                        });
+                        save_config(&app.cfg);
+                    }
+                    d
+                })
+                .unwrap_or(false);
+                if was_dragging {
+                    let _ = ReleaseCapture();
+                }
+                LRESULT(0)
+            }
+            WM_RBUTTONUP => {
+                let menu_info =
+                    with_app(|app| (app.cfg.clone(), app.brain.is_roaming_or_transitioning()));
+                if let Some((cfg, roaming)) = menu_info {
+                    show_context_menu(hwnd, &cfg, roaming);
+                }
+                LRESULT(0)
+            }
+            WM_COMMAND => {
+                let cmd = (wparam.0 & 0xFFFF) as u16;
+                with_app(|app| {
+                    handle_command(app, cmd);
+                });
+                LRESULT(0)
+            }
+            WM_DESTROY => {
+                let _ = KillTimer(hwnd, TIMER_ID);
+                let _ = UnregisterHotKey(hwnd, HOTKEY_ID);
+                remove_tray_icon(hwnd);
                 PostQuitMessage(0);
                 LRESULT(0)
             }
@@ -42,107 +379,257 @@ mod win_app {
         }
     }
 
-    unsafe fn paint_layered(hwnd: HWND) {
-        let pose = Pose::default();
-        let kb = KeyboardState::default();
-        let Some(pixmap) = render_desk(&pose, &kb, SkinId::Black, true, BubbleKind::None, 0.0, 1.0)
-        else {
-            return;
-        };
-        let w = pixmap.width() as i32;
-        let h = pixmap.height() as i32;
-
-        let bmi = BITMAPINFO {
-            bmiHeader: BITMAPINFOHEADER {
-                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-                biWidth: w,
-                biHeight: -h,
-                biPlanes: 1,
-                biBitCount: 32,
-                biCompression: BI_RGB.0,
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-
-        let mut bits: *mut core::ffi::c_void = null_mut();
-        let mem_dc = CreateCompatibleDC(None);
-        let Ok(hbmp) = CreateDIBSection(mem_dc, &bmi, DIB_RGB_COLORS, &mut bits, None, 0)
-        else {
-            let _ = DeleteDC(mem_dc);
-            return;
-        };
-        if bits.is_null() {
-            let _ = DeleteObject(hbmp);
-            let _ = DeleteDC(mem_dc);
-            return;
+    unsafe extern "system" fn roam_wnd_proc(
+        hwnd: HWND,
+        msg: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        match msg {
+            WM_LBUTTONDOWN => {
+                let mut pt = POINT::default();
+                let _ = GetCursorPos(&mut pt);
+                with_app(|app| {
+                    app.dragging_roam = true;
+                    app.roam_drag_moved = false;
+                    app.roam_drag_start_cursor = (pt.x, pt.y);
+                    let pscale = desk_pixel_scale(app.desk_hwnd, &app.cfg);
+                    let wa = work_area_at_point(pt.x, pt.y);
+                    let mut env = Env {
+                        desk_rect: Rect {
+                            x: app.desk_x as f32,
+                            y: app.desk_y as f32,
+                            w: DESK_CANVAS_W * pscale,
+                            h: DESK_CANVAS_H * pscale,
+                        },
+                        work_area: wa,
+                        cursor_pos: (pt.x as f32, pt.y as f32),
+                        idle_minutes: app.cfg.idle_minutes,
+                        scale: pscale,
+                        rng: &mut app.rng,
+                    };
+                    let snap = app.kb.take_snapshot();
+                    let cur_frame = app.brain.tick(0.001, &snap, &mut env);
+                    app.drag_offset = (
+                        pt.x - cur_frame.roam_pos.0.round() as i32,
+                        pt.y - cur_frame.roam_pos.1.round() as i32,
+                    );
+                });
+                SetCapture(hwnd);
+                LRESULT(0)
+            }
+            WM_MOUSEMOVE => {
+                let mut pt = POINT::default();
+                let _ = GetCursorPos(&mut pt);
+                with_app(|app| {
+                    if app.dragging_roam {
+                        let dist = (pt.x - app.roam_drag_start_cursor.0).abs()
+                            + (pt.y - app.roam_drag_start_cursor.1).abs();
+                        if dist > 4 {
+                            if !app.roam_drag_moved {
+                                app.roam_drag_moved = true;
+                                app.brain.start_drag_roam();
+                            }
+                            let pscale = desk_pixel_scale(app.desk_hwnd, &app.cfg);
+                            let wa = work_area_at_point(pt.x, pt.y);
+                            let env = Env {
+                                desk_rect: Rect {
+                                    x: app.desk_x as f32,
+                                    y: app.desk_y as f32,
+                                    w: DESK_CANVAS_W * pscale,
+                                    h: DESK_CANVAS_H * pscale,
+                                },
+                                work_area: wa,
+                                cursor_pos: (pt.x as f32, pt.y as f32),
+                                idle_minutes: app.cfg.idle_minutes,
+                                scale: pscale,
+                                rng: &mut app.rng,
+                            };
+                            app.brain.move_drag_roam(
+                                (pt.x - app.drag_offset.0) as f32,
+                                (pt.y - app.drag_offset.1) as f32,
+                                &env,
+                            );
+                            tick_and_render(app);
+                        }
+                    }
+                });
+                LRESULT(0)
+            }
+            WM_LBUTTONUP => {
+                let was_dragging = with_app(|app| {
+                    let d = app.dragging_roam;
+                    if d {
+                        app.dragging_roam = false;
+                        if app.roam_drag_moved {
+                            let mut pt = POINT::default();
+                            let _ = GetCursorPos(&mut pt);
+                            let pscale = desk_pixel_scale(app.desk_hwnd, &app.cfg);
+                            let wa = work_area_at_point(pt.x, pt.y);
+                            let mut env = Env {
+                                desk_rect: Rect {
+                                    x: app.desk_x as f32,
+                                    y: app.desk_y as f32,
+                                    w: DESK_CANVAS_W * pscale,
+                                    h: DESK_CANVAS_H * pscale,
+                                },
+                                work_area: wa,
+                                cursor_pos: (pt.x as f32, pt.y as f32),
+                                idle_minutes: app.cfg.idle_minutes,
+                                scale: pscale,
+                                rng: &mut app.rng,
+                            };
+                            app.brain.end_drag_roam(&mut env);
+                        } else {
+                            app.brain.on_roam_clicked();
+                        }
+                        tick_and_render(app);
+                    }
+                    d
+                })
+                .unwrap_or(false);
+                if was_dragging {
+                    let _ = ReleaseCapture();
+                }
+                LRESULT(0)
+            }
+            WM_RBUTTONUP => {
+                let menu_info = with_app(|app| {
+                    (
+                        app.desk_hwnd,
+                        app.cfg.clone(),
+                        app.brain.is_roaming_or_transitioning(),
+                    )
+                });
+                if let Some((desk_hwnd, cfg, roaming)) = menu_info {
+                    show_context_menu(desk_hwnd, &cfg, roaming);
+                }
+                LRESULT(0)
+            }
+            _ => DefWindowProcW(hwnd, msg, wparam, lparam),
         }
-        let dst = std::slice::from_raw_parts_mut(bits as *mut u8, (w * h * 4) as usize);
-        rgba_to_bgra(pixmap.data(), dst);
-
-        let old = SelectObject(mem_dc, hbmp);
-        let src_pt = POINT { x: 0, y: 0 };
-        let dst_size = SIZE { cx: w, cy: h };
-        let blend = BLENDFUNCTION {
-            BlendOp: AC_SRC_OVER as u8,
-            BlendFlags: 0,
-            SourceConstantAlpha: 255,
-            AlphaFormat: AC_SRC_ALPHA as u8,
-        };
-        let _ = UpdateLayeredWindow(
-            hwnd,
-            None,
-            None,
-            Some(&dst_size),
-            mem_dc,
-            Some(&src_pt),
-            None,
-            Some(&blend),
-            ULW_ALPHA,
-        );
-
-        SelectObject(mem_dc, old);
-        let _ = DeleteObject(hbmp);
-        let _ = DeleteDC(mem_dc);
     }
 
     pub fn run() {
         unsafe {
             let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+            cleanup_old_exe();
+
+            let wake_msg = RegisterWindowMessageW(w!("MeoMeo.WakeMenu"));
+            let _mutex = CreateMutexW(None, false, w!("Local\\MeoMeo.SingleInstance"));
+            if GetLastError() == ERROR_ALREADY_EXISTS {
+                if let Ok(existing) = FindWindowW(DESK_CLASS, None) {
+                    if !existing.0.is_null() {
+                        let _ = PostMessageW(existing, wake_msg, WPARAM(0), LPARAM(0));
+                    }
+                }
+                return;
+            }
+
+            let cfg = load_config();
             let hinst = GetModuleHandleW(None).expect("hinstance");
-            let class_name: PCWSTR = w!("MeoMeoDeskWindow");
-            let wc = WNDCLASSEXW {
+
+            let wc_desk = WNDCLASSEXW {
                 cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
                 style: CS_HREDRAW | CS_VREDRAW,
-                lpfnWndProc: Some(wnd_proc),
+                lpfnWndProc: Some(desk_wnd_proc),
                 hInstance: hinst.into(),
-                lpszClassName: class_name,
+                lpszClassName: DESK_CLASS,
                 ..Default::default()
             };
-            RegisterClassExW(&wc);
+            RegisterClassExW(&wc_desk);
 
-            let hwnd = CreateWindowExW(
+            let wc_roam = WNDCLASSEXW {
+                cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
+                style: CS_HREDRAW | CS_VREDRAW,
+                lpfnWndProc: Some(roam_wnd_proc),
+                hInstance: hinst.into(),
+                lpszClassName: ROAM_CLASS,
+                ..Default::default()
+            };
+            RegisterClassExW(&wc_roam);
+
+            let wa = work_area_at_point(0, 0);
+            let default_x = (wa.x + wa.w - DESK_CANVAS_W - 32.0).max(wa.x) as i32;
+            let default_y = (wa.y + wa.h - DESK_CANVAS_H - 8.0).max(wa.y) as i32;
+            let (desk_x, desk_y) = cfg
+                .desk_pos
+                .map(|p| (p.x, p.y))
+                .unwrap_or((default_x, default_y));
+
+            let desk_hwnd = CreateWindowExW(
                 WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
-                class_name,
+                DESK_CLASS,
                 w!("MeoMeo"),
                 WS_POPUP,
-                200,
-                200,
-                360,
-                320,
+                desk_x,
+                desk_y,
+                DESK_CANVAS_W as i32,
+                DESK_CANVAS_H as i32,
                 None,
                 None,
                 hinst,
                 None,
             )
-            .expect("create window");
+            .expect("create desk window");
 
-            paint_layered(hwnd);
-            let _ = windows::Win32::UI::WindowsAndMessaging::ShowWindow(
-                hwnd,
-                windows::Win32::UI::WindowsAndMessaging::SW_SHOWNOACTIVATE,
+            let roam_hwnd = CreateWindowExW(
+                WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                ROAM_CLASS,
+                w!("MeoMeo Roam"),
+                WS_POPUP,
+                desk_x,
+                desk_y,
+                ROAM_CANVAS_W as i32,
+                ROAM_CANVAS_H as i32,
+                None,
+                None,
+                hinst,
+                None,
+            )
+            .expect("create roam window");
+
+            if cfg.full_click_through {
+                set_click_through(desk_hwnd, true);
+                set_click_through(roam_hwnd, true);
+            }
+
+            let _ = register_raw_input(desk_hwnd);
+            let _ = RegisterHotKey(
+                desk_hwnd,
+                HOTKEY_ID,
+                MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_NOREPEAT,
+                b'M' as u32,
             );
-            SetTimer(hwnd, 1, 33, None);
+            add_tray_icon(desk_hwnd, hinst.into(), t(cfg.lang, Key::AppTitle));
+
+            APP.with(|cell| {
+                *cell.borrow_mut() = Some(AppState {
+                    cfg,
+                    brain: CatBrain::new(),
+                    kb: KeyboardState::default(),
+                    rng: Rng::new(0x5EED_CAFE_BABE_1234),
+                    desk_hwnd,
+                    roam_hwnd,
+                    wake_msg,
+                    desk_x,
+                    desk_y,
+                    last_tick: Instant::now(),
+                    timer_ms: 33,
+                    roam_visible: false,
+                    dragging_desk: false,
+                    drag_offset: (0, 0),
+                    dragging_roam: false,
+                    roam_drag_moved: false,
+                    roam_drag_start_cursor: (0, 0),
+                });
+            });
+
+            with_app(|app| {
+                tick_and_render(app);
+            });
+            let _ = ShowWindow(desk_hwnd, SW_SHOWNOACTIVATE);
+            SetTimer(desk_hwnd, TIMER_ID, 33, None);
 
             let mut msg = MSG::default();
             while GetMessageW(&mut msg, None, 0, 0).as_bool() {

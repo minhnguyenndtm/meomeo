@@ -689,7 +689,11 @@ impl CatBrain {
                     desk_hind_paw: hind_paw,
                     walk_phase: 0.0,
                     tail_phase: self.tail_phase,
-                    tail_amp: if mode == DeskMode::Hunting { 1.35 } else { 0.45 },
+                    tail_amp: if mode == DeskMode::Hunting {
+                        1.35
+                    } else {
+                        0.45
+                    },
                     groom_phase: 0.0,
                     roam_sub: RoamSubPose::Sit,
                     desk_sub,
