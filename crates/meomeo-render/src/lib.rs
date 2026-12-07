@@ -7,7 +7,7 @@ pub mod sprites;
 use meomeo_core::brain::{DESK_CANVAS_H, DESK_CANVAS_W, ROAM_CANVAS_H, ROAM_CANVAS_W};
 use meomeo_core::pose::{DeskSubPose, Facing, RoamSubPose, ViewMode};
 use meomeo_core::{BubbleKind, KeyboardState, Pose, SkinId};
-use tiny_skia::{Color, Paint, PathBuilder, Pixmap, Transform};
+use tiny_skia::{Color, Paint, Pixmap, Transform};
 
 use props::{draw_bubble, rounded_rect_path};
 use sprites::{
@@ -15,7 +15,7 @@ use sprites::{
     ROAM_CELL_H, ROAM_CELL_W,
 };
 
-/// Renders the DeskWindow using crisp pixel art sprites + keycap pop-ups + bubbles.
+/// Renders the DeskWindow using crisp 3x integer-scaled pixel art sprites + keycap pop-ups.
 /// Output `Pixmap` is premultiplied RGBA; call `rgba_to_bgra` before `UpdateLayeredWindow`.
 pub fn render_desk(
     pose: &Pose,
@@ -31,8 +31,7 @@ pub fn render_desk(
     let mut pixmap = Pixmap::new(w, h)?;
     let tf = Transform::from_scale(pixel_scale, pixel_scale);
 
-    // Choose desk sprite cell on the 3x2 grid:
-    // (0,0) empty desk, (1,0) idle, (2,0) typing paw, (0,1) mouse click, (1,1) hunting, (2,1) dozing
+    // 3x2 grid: (0,0) empty desk, (1,0) idle, (2,0) typing, (0,1) click, (1,1) hunting, (2,1) dozing
     let (col, row) = if !draw_cat {
         (0, 0)
     } else {
@@ -58,7 +57,7 @@ pub fn render_desk(
         }
     };
 
-    // 104x84 drawn at 3x -> 312x252, centered on 360x320 at (24, 52)
+    // 100x80 at exact 3x zoom -> 300x240 centered on 360x320 at (30, 64)
     blit_cell_nearest(
         &mut pixmap,
         desk_sheet(),
@@ -66,12 +65,11 @@ pub fn render_desk(
         row,
         DESK_CELL_W,
         DESK_CELL_H,
-        24.0,
-        52.0,
+        30.0,
+        64.0,
         3.0,
         false,
         skin,
-        true,
         tf,
     );
 
@@ -95,12 +93,11 @@ fn draw_desk_key_popups(pixmap: &mut Pixmap, kb: &KeyboardState, tf: Transform) 
         if a < 8 {
             continue;
         }
-        // Align popup horizontally above the pixel keyboard (right half of desk sprite: ~172..324)
-        let px = 172.0 + ((pop.x - 103.0) / 184.0).clamp(0.0, 1.0) * 148.0;
-        let py = 236.0 - t * 26.0;
+        let px = 172.0 + ((pop.x - 103.0) / 184.0).clamp(0.0, 1.0) * 144.0;
+        let py = 240.0 - t * 26.0;
         let w = (pop.label.len() as f32 * 7.5 + 12.0).max(22.0);
         let h = 16.0;
-        if let Some(pill) = rounded_rect_path(px - w * 0.5, py - h * 0.5, w, h, 4.0) {
+        if let Some(pill) = rounded_rect_path(px - w * 0.5, py - h * 0.5, w, h, 3.0) {
             let mut p = Paint {
                 anti_alias: false,
                 ..Default::default()
@@ -130,7 +127,7 @@ fn draw_desk_key_popups(pixmap: &mut Pixmap, kb: &KeyboardState, tf: Transform) 
     }
 }
 
-/// Renders the RoamWindow (`200x160` logical units * `pixel_scale`) using pixel art sprites.
+/// Renders the RoamWindow (`200x200` logical units * `pixel_scale`) using exact 3x pixel sprites.
 pub fn render_roam(
     pose: &Pose,
     skin: SkinId,
@@ -167,20 +164,20 @@ pub fn render_roam(
 
     if !matches!(pose.roam_sub, RoamSubPose::Dragged) {
         let sw = if matches!(pose.roam_sub, RoamSubPose::Jump) {
-            52.0
+            66.0
         } else {
-            76.0
+            96.0
         };
-        draw_pixel_ground_shadow(&mut pixmap, 100.0, 149.0, sw, tf);
+        draw_pixel_ground_shadow(&mut pixmap, 100.0, 186.0, sw, tf);
     }
 
     let dy = if matches!(pose.roam_sub, RoamSubPose::Jump) {
-        -10.0
+        -12.0
     } else {
         0.0
     };
 
-    // 64x80 drawn at 2x -> 128x160 centered on 200x160 at (36, 0)
+    // 56x64 at exact 3x zoom -> 168x192 centered on 200x200 at (16, 4)
     blit_cell_nearest(
         &mut pixmap,
         roam_sheet(),
@@ -188,23 +185,21 @@ pub fn render_roam(
         row,
         ROAM_CELL_W,
         ROAM_CELL_H,
-        36.0,
-        dy,
-        2.0,
+        16.0,
+        4.0 + dy,
+        3.0,
         flip_x,
         skin,
-        false,
         tf,
     );
 
-    let bx = if flip_x { 74.0 } else { 126.0 };
+    let bx = if flip_x { 68.0 } else { 132.0 };
     let by = if matches!(pose.roam_sub, RoamSubPose::Loaf | RoamSubPose::Sleep) {
-        76.0
+        84.0
     } else {
-        38.0
+        42.0
     };
     draw_bubble(&mut pixmap, bubble, bubble_phase, (bx, by), tf);
-    let _ = PathBuilder::new();
     Some(pixmap)
 }
 

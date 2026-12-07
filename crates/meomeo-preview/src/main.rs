@@ -39,11 +39,11 @@ fn generate_app_icon(out_ico: &Path) {
     let mut dir = ico::IconDir::new(ico::ResourceType::Icon);
     for size in [16u32, 32, 48, 64, 256] {
         let mut icon_pm = Pixmap::new(size, size).expect("icon pixmap");
-        // Crop region centered on the pixel cat head at (196, 132) with 132x132 logical size
-        let crop_logical = 132.0f32;
+        // Crop region centered on the pixel cat head at (196, 138) with 118x118 logical size
+        let crop_logical = 118.0f32;
         let scale = size as f32 / (crop_logical * 2.0);
         let cx = 196.0 * 2.0;
-        let cy = 132.0 * 2.0;
+        let cy = 138.0 * 2.0;
         let tf = Transform::from_translate(
             (size as f32 * 0.5) - cx * scale,
             (size as f32 * 0.5) - cy * scale,

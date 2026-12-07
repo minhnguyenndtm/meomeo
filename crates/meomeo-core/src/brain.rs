@@ -5,7 +5,7 @@ use crate::pose::{BubbleKind, DeskSubPose, Facing, Pose, RoamSubPose, ViewMode};
 pub const DESK_CANVAS_W: f32 = 360.0;
 pub const DESK_CANVAS_H: f32 = 320.0;
 pub const ROAM_CANVAS_W: f32 = 200.0;
-pub const ROAM_CANVAS_H: f32 = 160.0;
+pub const ROAM_CANVAS_H: f32 = 200.0;
 
 const HUNT_ENTER_SPEED_PX_S: f32 = 2500.0;
 const HUNT_ENTER_HOLD_S: f32 = 0.25;
