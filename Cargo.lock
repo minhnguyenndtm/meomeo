@@ -176,6 +176,7 @@ name = "meomeo-render"
 version = "0.1.0"
 dependencies = [
  "meomeo-core",
+ "png",
  "tiny-skia",
 ]
 

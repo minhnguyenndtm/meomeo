@@ -30,7 +30,7 @@ fn save_pixmap(pixmap: &Pixmap, path: &Path) {
 }
 
 fn generate_app_icon(out_ico: &Path) {
-    // Render desk idle at 1x, crop centered around the cat head (around x=184, y=144)
+    // Render desk idle at 2x and crop centered around the pixel cat head
     let pose = Pose::default();
     let kb = KeyboardState::default();
     let full = render_desk(&pose, &kb, SkinId::Black, true, BubbleKind::None, 0.0, 2.0)
@@ -39,24 +39,21 @@ fn generate_app_icon(out_ico: &Path) {
     let mut dir = ico::IconDir::new(ico::ResourceType::Icon);
     for size in [16u32, 32, 48, 64, 256] {
         let mut icon_pm = Pixmap::new(size, size).expect("icon pixmap");
-        // Crop region centered at (184, 146) with logical width ~136x136 (at 2x = 272x272)
-        let crop_logical = 136.0f32;
+        // Crop region centered on the pixel cat head at (196, 132) with 132x132 logical size
+        let crop_logical = 132.0f32;
         let scale = size as f32 / (crop_logical * 2.0);
-        let cx = 184.0 * 2.0;
-        let cy = 146.0 * 2.0;
+        let cx = 196.0 * 2.0;
+        let cy = 132.0 * 2.0;
         let tf = Transform::from_translate(
             (size as f32 * 0.5) - cx * scale,
             (size as f32 * 0.5) - cy * scale,
         )
         .pre_scale(scale, scale);
-        icon_pm.draw_pixmap(
-            0,
-            0,
-            full.as_ref(),
-            &tiny_skia::PixmapPaint::default(),
-            tf,
-            None,
-        );
+        let paint = tiny_skia::PixmapPaint {
+            quality: tiny_skia::FilterQuality::Nearest,
+            ..Default::default()
+        };
+        icon_pm.draw_pixmap(0, 0, full.as_ref(), &paint, tf, None);
         let rgba = unpremultiply(icon_pm.data());
         let img = ico::IconImage::from_rgba_data(size, size, rgba);
         dir.add_entry(ico::IconDirEntry::encode(&img).expect("encode icon entry"));
@@ -158,6 +155,12 @@ fn main() {
         ("roam_loaf.png", RoamSubPose::Loaf, BubbleKind::None, 1.0),
         ("roam_groom.png", RoamSubPose::Groom, BubbleKind::None, 0.0),
         ("roam_sleep.png", RoamSubPose::Sleep, BubbleKind::Zzz, 0.0),
+        (
+            "roam_dragged.png",
+            RoamSubPose::Dragged,
+            BubbleKind::None,
+            1.0,
+        ),
     ];
     for (name, sub, bubble, eye_open) in roam_cases {
         let p = Pose {
@@ -167,6 +170,24 @@ fn main() {
             ..Pose::default()
         };
         if let Some(pm) = render_roam(&p, SkinId::Orange, bubble, 0.4, 2.0) {
+            save_pixmap(&pm, &out_dir.join(name));
+        }
+    }
+
+    for (name, skin) in [
+        ("desk_orange.png", SkinId::Orange),
+        ("desk_white.png", SkinId::White),
+        ("desk_grey.png", SkinId::Grey),
+    ] {
+        if let Some(pm) = render_desk(
+            &idle_pose,
+            &kb_empty,
+            skin,
+            true,
+            BubbleKind::None,
+            0.0,
+            2.0,
+        ) {
             save_pixmap(&pm, &out_dir.join(name));
         }
     }

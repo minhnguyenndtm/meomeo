@@ -6,4 +6,5 @@ license = "MIT"
 
 [dependencies]
 meomeo-core = { path = "../meomeo-core" }
+png = "0.17"
 tiny-skia = "0.11"
