@@ -8,6 +8,8 @@ mod layered;
 mod raw_input;
 #[cfg(target_os = "windows")]
 mod tray;
+#[cfg(target_os = "windows")]
+mod updater;
 
 #[cfg(target_os = "windows")]
 mod win_app {
@@ -22,7 +24,7 @@ mod win_app {
     use meomeo_render::{render_desk, render_roam};
     use windows::core::{w, PCWSTR};
     use windows::Win32::Foundation::{
-        GetLastError, ERROR_ALREADY_EXISTS, HWND, LPARAM, LRESULT, POINT, WPARAM,
+        CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HWND, LPARAM, LRESULT, POINT, WPARAM,
     };
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::System::Threading::CreateMutexW;
@@ -54,6 +56,7 @@ mod win_app {
         CMD_SIZE_150, CMD_SIZE_60, CMD_SIZE_80, CMD_SKIN_BLACK, CMD_SKIN_GREY, CMD_SKIN_ORANGE,
         CMD_SKIN_WHITE, CMD_TOGGLE_ROAM, WM_TRAYICON,
     };
+    use crate::updater;
 
     const DESK_CLASS: PCWSTR = w!("MeoMeoDeskWindow");
     const ROAM_CLASS: PCWSTR = w!("MeoMeoRoamWindow");
@@ -238,7 +241,7 @@ mod win_app {
                 }
             }
             CMD_CHECK_UPDATES => {
-                // Implemented in Step 7.
+                updater::spawn_update_check(app.desk_hwnd.0 as isize, app.cfg.lang, true);
             }
             CMD_QUIT => {
                 save_config(&app.cfg);
@@ -516,17 +519,32 @@ mod win_app {
             cleanup_old_exe();
 
             let wake_msg = RegisterWindowMessageW(w!("MeoMeo.WakeMenu"));
-            let _mutex = CreateMutexW(None, false, w!("Local\\MeoMeo.SingleInstance"));
-            if GetLastError() == ERROR_ALREADY_EXISTS {
-                if let Ok(existing) = FindWindowW(DESK_CLASS, None) {
-                    if !existing.0.is_null() {
-                        let _ = PostMessageW(existing, wake_msg, WPARAM(0), LPARAM(0));
+            let is_updated = std::env::args().any(|a| a == "--updated");
+            let max_tries = if is_updated { 50 } else { 1 };
+            let mut mutex_handle = None;
+            for attempt in 0..max_tries {
+                let h = CreateMutexW(None, false, w!("Local\\MeoMeo.SingleInstance"));
+                if GetLastError() == ERROR_ALREADY_EXISTS {
+                    if let Ok(existing_h) = h {
+                        let _ = CloseHandle(existing_h);
                     }
+                    if attempt + 1 < max_tries {
+                        std::thread::sleep(std::time::Duration::from_millis(100));
+                        continue;
+                    }
+                    if let Ok(existing) = FindWindowW(DESK_CLASS, None) {
+                        if !existing.0.is_null() {
+                            let _ = PostMessageW(existing, wake_msg, WPARAM(0), LPARAM(0));
+                        }
+                    }
+                    return;
                 }
-                return;
+                mutex_handle = h.ok();
+                break;
             }
+            let _mutex = mutex_handle;
 
-            let cfg = load_config();
+            let mut cfg = load_config();
             let hinst = GetModuleHandleW(None).expect("hinstance");
 
             let wc_desk = WNDCLASSEXW {
@@ -603,6 +621,16 @@ mod win_app {
             );
             add_tray_icon(desk_hwnd, hinst.into(), t(cfg.lang, Key::AppTitle));
 
+            let today = updater::today_epoch_days();
+            let auto_check_lang =
+                if cfg.auto_update_check && today > cfg.last_update_check_epoch_days {
+                    cfg.last_update_check_epoch_days = today;
+                    save_config(&cfg);
+                    Some(cfg.lang)
+                } else {
+                    None
+                };
+
             APP.with(|cell| {
                 *cell.borrow_mut() = Some(AppState {
                     cfg,
@@ -630,6 +658,9 @@ mod win_app {
             });
             let _ = ShowWindow(desk_hwnd, SW_SHOWNOACTIVATE);
             SetTimer(desk_hwnd, TIMER_ID, 33, None);
+            if let Some(lang) = auto_check_lang {
+                updater::spawn_update_check(desk_hwnd.0 as isize, lang, false);
+            }
 
             let mut msg = MSG::default();
             while GetMessageW(&mut msg, None, 0, 0).as_bool() {

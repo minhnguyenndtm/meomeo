@@ -1,7 +1,5 @@
 pub mod font;
 pub mod props;
-pub mod rig;
-pub mod skin;
 pub mod sprites;
 
 use meomeo_core::brain::{DESK_CANVAS_H, DESK_CANVAS_W, ROAM_CANVAS_H, ROAM_CANVAS_W};

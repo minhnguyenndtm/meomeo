@@ -1,0 +1,281 @@
+use std::env;
+use std::fs;
+use std::io::{Read, Write};
+use std::process::Command;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use meomeo_core::{t, Key, Lang};
+use semver::Version;
+use serde::Deserialize;
+use sha2::{Digest, Sha256};
+use windows::core::PCWSTR;
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::UI::WindowsAndMessaging::{
+    MessageBoxW, PostMessageW, IDYES, MB_ICONERROR, MB_ICONINFORMATION, MB_ICONQUESTION,
+    MB_ICONWARNING, MB_OK, MB_TOPMOST, MB_YESNO, MESSAGEBOX_STYLE, WM_CLOSE,
+};
+
+const OWNER: &str = "minhnguyenndtm";
+const REPO: &str = "meomeo";
+const ASSET: &str = "MeoMeo-Windows-x64.exe";
+
+#[derive(Debug, Deserialize)]
+struct ReleaseDto {
+    tag_name: String,
+    #[serde(default)]
+    assets: Vec<AssetDto>,
+}
+
+#[derive(Debug, Deserialize)]
+struct AssetDto {
+    name: String,
+    browser_download_url: String,
+    digest: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct UpdateInfo {
+    pub version: Version,
+    pub download_url: String,
+    pub expected_sha256: String,
+}
+
+#[derive(Debug)]
+enum InstallError {
+    HashMismatch,
+    Other(String),
+}
+
+pub fn today_epoch_days() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() / 86_400)
+        .unwrap_or(0)
+}
+
+fn user_agent() -> String {
+    format!("MeoMeo/{}", env!("CARGO_PKG_VERSION"))
+}
+
+fn show_msg(lang: Lang, title_key: Key, body: &str, style: MESSAGEBOX_STYLE) -> i32 {
+    let mut title_w: Vec<u16> = t(lang, title_key).encode_utf16().collect();
+    title_w.push(0);
+    let mut body_w: Vec<u16> = body.encode_utf16().collect();
+    body_w.push(0);
+    unsafe {
+        MessageBoxW(
+            HWND::default(),
+            PCWSTR(body_w.as_ptr()),
+            PCWSTR(title_w.as_ptr()),
+            style | MB_TOPMOST,
+        )
+        .0
+    }
+}
+
+fn fetch_sha256_asset(url: &str) -> Result<String, String> {
+    let mut resp = ureq::get(url)
+        .header("User-Agent", &user_agent())
+        .call()
+        .map_err(|e| e.to_string())?;
+    let text = resp
+        .body_mut()
+        .read_to_string()
+        .map_err(|e| e.to_string())?;
+    let hex = text
+        .split_whitespace()
+        .next()
+        .ok_or_else(|| "empty sha256 file".to_string())?;
+    if hex.len() != 64 || !hex.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err("invalid sha256 format".to_string());
+    }
+    Ok(hex.to_ascii_lowercase())
+}
+
+pub fn check_latest() -> Result<Option<UpdateInfo>, String> {
+    let url = format!("https://api.github.com/repos/{OWNER}/{REPO}/releases/latest");
+    let resp = ureq::get(&url)
+        .header("User-Agent", &user_agent())
+        .header("Accept", "application/vnd.github+json")
+        .call();
+
+    let mut resp = match resp {
+        Ok(r) => r,
+        Err(ureq::Error::StatusCode(404)) => return Ok(None),
+        Err(e) => return Err(e.to_string()),
+    };
+
+    let body = resp
+        .body_mut()
+        .read_to_string()
+        .map_err(|e| e.to_string())?;
+    let release: ReleaseDto = serde_json::from_str(&body).map_err(|e| e.to_string())?;
+
+    let ver_str = release
+        .tag_name
+        .strip_prefix('v')
+        .unwrap_or(&release.tag_name);
+    let remote_ver = Version::parse(ver_str).map_err(|e| e.to_string())?;
+    let current_ver = Version::parse(env!("CARGO_PKG_VERSION")).map_err(|e| e.to_string())?;
+
+    if remote_ver <= current_ver {
+        return Ok(None);
+    }
+
+    let exe_asset = release
+        .assets
+        .iter()
+        .find(|a| a.name == ASSET)
+        .ok_or_else(|| format!("missing asset {ASSET}"))?;
+
+    let expected_sha256 = if let Some(hex) = exe_asset
+        .digest
+        .as_deref()
+        .and_then(|d| d.strip_prefix("sha256:"))
+    {
+        hex.to_ascii_lowercase()
+    } else {
+        let sha_name = format!("{ASSET}.sha256");
+        let sha_asset = release
+            .assets
+            .iter()
+            .find(|a| a.name == sha_name)
+            .ok_or_else(|| format!("missing checksum for {ASSET}"))?;
+        fetch_sha256_asset(&sha_asset.browser_download_url)?
+    };
+
+    if expected_sha256.len() != 64 || !expected_sha256.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err("invalid checksum digest".to_string());
+    }
+
+    Ok(Some(UpdateInfo {
+        version: remote_ver,
+        download_url: exe_asset.browser_download_url.clone(),
+        expected_sha256,
+    }))
+}
+
+fn hex_lower(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for b in bytes {
+        use std::fmt::Write;
+        let _ = write!(&mut out, "{b:02x}");
+    }
+    out
+}
+
+fn download_and_install(info: &UpdateInfo) -> Result<(), InstallError> {
+    let temp_path = env::temp_dir().join("MeoMeo-update.exe");
+    let _ = fs::remove_file(&temp_path);
+
+    let mut resp = ureq::get(&info.download_url)
+        .header("User-Agent", &user_agent())
+        .call()
+        .map_err(|e| InstallError::Other(e.to_string()))?;
+
+    let mut hasher = Sha256::new();
+    {
+        let mut reader = resp.body_mut().as_reader();
+        let mut file =
+            fs::File::create(&temp_path).map_err(|e| InstallError::Other(e.to_string()))?;
+        let mut buf = [0u8; 64 * 1024];
+        loop {
+            let n = reader
+                .read(&mut buf)
+                .map_err(|e| InstallError::Other(e.to_string()))?;
+            if n == 0 {
+                break;
+            }
+            hasher.update(&buf[..n]);
+            file.write_all(&buf[..n])
+                .map_err(|e| InstallError::Other(e.to_string()))?;
+        }
+        file.flush()
+            .map_err(|e| InstallError::Other(e.to_string()))?;
+    }
+
+    let actual_hex = hex_lower(&hasher.finalize());
+    if !actual_hex.eq_ignore_ascii_case(&info.expected_sha256) {
+        let _ = fs::remove_file(&temp_path);
+        return Err(InstallError::HashMismatch);
+    }
+
+    let current_exe = env::current_exe().map_err(|e| InstallError::Other(e.to_string()))?;
+    let old_exe = current_exe.with_extension("exe.old");
+    let _ = fs::remove_file(&old_exe);
+
+    fs::rename(&current_exe, &old_exe).map_err(|e| InstallError::Other(e.to_string()))?;
+
+    // Prefer rename if same volume, otherwise copy + delete temp
+    let place_res = fs::rename(&temp_path, &current_exe).or_else(|_| {
+        fs::copy(&temp_path, &current_exe)?;
+        let _ = fs::remove_file(&temp_path);
+        Ok::<(), std::io::Error>(())
+    });
+
+    if let Err(e) = place_res {
+        let _ = fs::rename(&old_exe, &current_exe);
+        return Err(InstallError::Other(e.to_string()));
+    }
+
+    Command::new(&current_exe)
+        .arg("--updated")
+        .spawn()
+        .map_err(|e| InstallError::Other(e.to_string()))?;
+
+    Ok(())
+}
+
+pub fn spawn_update_check(hwnd_raw: isize, lang: Lang, manual: bool) {
+    std::thread::spawn(move || match check_latest() {
+        Ok(None) => {
+            if manual {
+                show_msg(
+                    lang,
+                    Key::AppTitle,
+                    t(lang, Key::UpdateUpToDate),
+                    MB_OK | MB_ICONINFORMATION,
+                );
+            }
+        }
+        Ok(Some(info)) => {
+            let prompt = format!("{}\n(v{})", t(lang, Key::UpdateAvailableBody), info.version);
+            let res = show_msg(
+                lang,
+                Key::UpdateAvailableTitle,
+                &prompt,
+                MB_YESNO | MB_ICONQUESTION,
+            );
+            if res == IDYES.0 {
+                match download_and_install(&info) {
+                    Ok(()) => unsafe {
+                        let hwnd = HWND(hwnd_raw as *mut core::ffi::c_void);
+                        let _ = PostMessageW(hwnd, WM_CLOSE, WPARAM(0), LPARAM(0));
+                    },
+                    Err(InstallError::HashMismatch) => {
+                        show_msg(
+                            lang,
+                            Key::AppTitle,
+                            t(lang, Key::UpdateHashMismatch),
+                            MB_OK | MB_ICONWARNING,
+                        );
+                    }
+                    Err(InstallError::Other(msg)) => {
+                        let detail = format!("{}\n({msg})", t(lang, Key::UpdateFailed));
+                        show_msg(lang, Key::AppTitle, &detail, MB_OK | MB_ICONERROR);
+                    }
+                }
+            }
+        }
+        Err(_) => {
+            if manual {
+                show_msg(
+                    lang,
+                    Key::AppTitle,
+                    t(lang, Key::UpdateFailed),
+                    MB_OK | MB_ICONERROR,
+                );
+            }
+        }
+    });
+}
