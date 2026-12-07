@@ -1,0 +1,120 @@
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Lang {
+    #[default]
+    Vi,
+    En,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Key {
+    AppTitle,
+    CallCatBack,
+    SendCatRoaming,
+    Size,
+    IdleTime,
+    Idle1Min,
+    Idle3Min,
+    Idle5Min,
+    Idle10Min,
+    IdleNever,
+    Skin,
+    SkinBlack,
+    SkinOrange,
+    SkinWhite,
+    SkinGrey,
+    Language,
+    LangVi,
+    LangEn,
+    FullClickThrough,
+    LaunchAtLogin,
+    CheckForUpdates,
+    Quit,
+    UpdateChecking,
+    UpdateUpToDate,
+    UpdateAvailableTitle,
+    UpdateAvailableBody,
+    UpdateFailed,
+    UpdateHashMismatch,
+    SmartScreenTip,
+    ClickThroughRestored,
+}
+
+pub fn t(lang: Lang, key: Key) -> &'static str {
+    match (lang, key) {
+        (Lang::Vi, Key::AppTitle) => "MeoMeo",
+        (Lang::En, Key::AppTitle) => "MeoMeo",
+
+        (Lang::Vi, Key::CallCatBack) => "Gọi mèo về bàn phím",
+        (Lang::En, Key::CallCatBack) => "Call cat back to desk",
+
+        (Lang::Vi, Key::SendCatRoaming) => "Cho mèo đi dạo",
+        (Lang::En, Key::SendCatRoaming) => "Send cat roaming",
+
+        (Lang::Vi, Key::Size) => "Kích thước",
+        (Lang::En, Key::Size) => "Size",
+
+        (Lang::Vi, Key::IdleTime) => "Thời gian rảnh đi dạo",
+        (Lang::En, Key::IdleTime) => "Idle before roaming",
+
+        (Lang::Vi, Key::Idle1Min) => "1 phút",
+        (Lang::En, Key::Idle1Min) => "1 minute",
+        (Lang::Vi, Key::Idle3Min) => "3 phút",
+        (Lang::En, Key::Idle3Min) => "3 minutes",
+        (Lang::Vi, Key::Idle5Min) => "5 phút",
+        (Lang::En, Key::Idle5Min) => "5 minutes",
+        (Lang::Vi, Key::Idle10Min) => "10 phút",
+        (Lang::En, Key::Idle10Min) => "10 minutes",
+        (Lang::Vi, Key::IdleNever) => "Không bao giờ",
+        (Lang::En, Key::IdleNever) => "Never",
+
+        (Lang::Vi, Key::Skin) => "Bộ lông (Skin)",
+        (Lang::En, Key::Skin) => "Coat (Skin)",
+        (Lang::Vi, Key::SkinBlack) => "Mèo đen cổ điển",
+        (Lang::En, Key::SkinBlack) => "Classic Black",
+        (Lang::Vi, Key::SkinOrange) => "Mèo cam",
+        (Lang::En, Key::SkinOrange) => "Orange",
+        (Lang::Vi, Key::SkinWhite) => "Mèo trắng",
+        (Lang::En, Key::SkinWhite) => "White",
+        (Lang::Vi, Key::SkinGrey) => "Mèo mướp xám",
+        (Lang::En, Key::SkinGrey) => "Grey Tabby",
+
+        (Lang::Vi, Key::Language) => "Ngôn ngữ",
+        (Lang::En, Key::Language) => "Language",
+        (Lang::Vi, Key::LangVi) => "Tiếng Việt",
+        (Lang::En, Key::LangVi) => "Tiếng Việt",
+        (Lang::Vi, Key::LangEn) => "English",
+        (Lang::En, Key::LangEn) => "English",
+
+        (Lang::Vi, Key::FullClickThrough) => "Click xuyên hoàn toàn (Ctrl+Alt+Shift+M)",
+        (Lang::En, Key::FullClickThrough) => "Full Click-Through (Ctrl+Alt+Shift+M)",
+
+        (Lang::Vi, Key::LaunchAtLogin) => "Khởi động cùng Windows",
+        (Lang::En, Key::LaunchAtLogin) => "Launch at login",
+
+        (Lang::Vi, Key::CheckForUpdates) => "Kiểm tra cập nhật",
+        (Lang::En, Key::CheckForUpdates) => "Check for updates",
+
+        (Lang::Vi, Key::Quit) => "Thoát",
+        (Lang::En, Key::Quit) => "Quit",
+
+        (Lang::Vi, Key::UpdateChecking) => "Đang kiểm tra cập nhật...",
+        (Lang::En, Key::UpdateChecking) => "Checking for updates...",
+        (Lang::Vi, Key::UpdateUpToDate) => "Bạn đang dùng phiên bản mới nhất.",
+        (Lang::En, Key::UpdateUpToDate) => "You are running the latest version.",
+        (Lang::Vi, Key::UpdateAvailableTitle) => "Có bản cập nhật mới",
+        (Lang::En, Key::UpdateAvailableTitle) => "Update available",
+        (Lang::Vi, Key::UpdateAvailableBody) => "Đã có phiên bản mới. Tải và cài đặt ngay?",
+        (Lang::En, Key::UpdateAvailableBody) => "A new version is available. Download and install now?",
+        (Lang::Vi, Key::UpdateFailed) => "Không thể kiểm tra hoặc tải cập nhật.",
+        (Lang::En, Key::UpdateFailed) => "Could not check or download update.",
+        (Lang::Vi, Key::UpdateHashMismatch) => "Cảnh báo: Mã kiểm tra SHA-256 không khớp. Đã hủy cập nhật.",
+        (Lang::En, Key::UpdateHashMismatch) => "Warning: SHA-256 checksum mismatch. Update aborted.",
+        (Lang::Vi, Key::SmartScreenTip) => "Mẹo: Mọi tín hiệu phím chỉ xử lý trong bộ nhớ.",
+        (Lang::En, Key::SmartScreenTip) => "Tip: All keyboard input is processed strictly in memory.",
+        (Lang::Vi, Key::ClickThroughRestored) => "Đã tắt chế độ click xuyên hoàn toàn.",
+        (Lang::En, Key::ClickThroughRestored) => "Full Click-Through disabled.",
+    }
+}

@@ -1,0 +1,11 @@
+[package]
+name = "meomeo-preview"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[dependencies]
+meomeo-core = { path = "../meomeo-core" }
+meomeo-render = { path = "../meomeo-render" }
+tiny-skia = "0.11"
+ico = "0.4"

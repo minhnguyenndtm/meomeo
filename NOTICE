@@ -1,0 +1,15 @@
+MeoMeo
+Copyright (c) 2026 MeoMeo contributors
+
+This project references and adapts design ideas and rig geometry parameters
+(360x320 canvas layout, spherical 2.5D head projection constants) from:
+
+  KuroCat (https://github.com/chanke17/KuroCat)
+  Copyright (c) chanke17
+  Licensed under the MIT License.
+
+Desktop roaming behaviour concepts (walking, sitting, loafing, grooming,
+curled sleeping, heart/zzz bubbles) were inspired by:
+
+  Catppuccino (https://github.com/DongH-Chen/Catppuccino)
+  No code or artwork from Catppuccino is included in this repository.

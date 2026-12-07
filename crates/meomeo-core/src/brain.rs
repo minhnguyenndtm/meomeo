@@ -1,0 +1,926 @@
+use crate::input::InputSnapshot;
+use crate::math::{lerp, smoothstep, Rng, Spring};
+use crate::pose::{BubbleKind, DeskSubPose, Facing, Pose, RoamSubPose, ViewMode};
+
+pub const DESK_CANVAS_W: f32 = 360.0;
+pub const DESK_CANVAS_H: f32 = 320.0;
+pub const ROAM_CANVAS_W: f32 = 200.0;
+pub const ROAM_CANVAS_H: f32 = 160.0;
+
+const HUNT_ENTER_SPEED_PX_S: f32 = 2500.0;
+const HUNT_ENTER_HOLD_S: f32 = 0.25;
+const HUNT_EXIT_HOLD_S: f32 = 1.2;
+
+const ROAM_WALK_SPEED_PX_S: f32 = 95.0;
+const RETURN_RUN_SPEED_PX_S: f32 = 210.0;
+
+#[derive(Debug, Clone, Copy)]
+pub struct Rect {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+}
+
+impl Rect {
+    pub fn center(&self) -> (f32, f32) {
+        (self.x + self.w * 0.5, self.y + self.h * 0.5)
+    }
+}
+
+pub struct Env<'a> {
+    /// Home DeskWindow bounding rect in screen pixels (already scaled).
+    pub desk_rect: Rect,
+    /// Work area of the monitor containing the cat (screen pixels).
+    pub work_area: Rect,
+    /// Current cursor position in screen pixels.
+    pub cursor_pos: (f32, f32),
+    /// Configured idle minutes before roaming (0 = never roam automatically).
+    pub idle_minutes: u32,
+    /// Current UI scale (0.6..=1.5).
+    pub scale: f32,
+    pub rng: &'a mut Rng,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum DeskMode {
+    Typing,
+    Idle,
+    Hunting,
+    Dozing,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum RoamAction {
+    Walk { target_x: f32, target_y: f32 },
+    Sit,
+    Loaf,
+    Groom,
+    Sleep,
+    Dragged,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum BrainState {
+    Desk(DeskMode),
+    Leaving {
+        t: f32,
+        start_x: f32,
+        start_y: f32,
+        end_x: f32,
+        end_y: f32,
+    },
+    Roam {
+        action: RoamAction,
+        remaining: f32,
+    },
+    Returning {
+        phase: ReturnPhase,
+        t: f32,
+        start_x: f32,
+        start_y: f32,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReturnPhase {
+    RunningHome,
+    JumpingUp,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ActiveWindow {
+    Desk,
+    Roam,
+}
+
+#[derive(Debug, Clone)]
+pub struct CatFrame {
+    pub active_window: ActiveWindow,
+    /// Top-left of RoamWindow in screen pixels (aligned so handoff is seamless).
+    pub roam_pos: (f32, f32),
+    pub pose: Pose,
+    pub bubble: BubbleKind,
+    pub bubble_phase: f32,
+    /// True when the cat is actively animating and needs ~60fps updates.
+    pub high_activity: bool,
+}
+
+pub struct CatBrain {
+    pub state: BrainState,
+    idle_s: f32,
+    mouse_speed_ema: f32,
+    hunt_above_s: f32,
+    hunt_below_s: f32,
+    hunting: bool,
+
+    // Smooth springs
+    head_yaw: Spring,
+    head_pitch: Spring,
+    kb_paw_x: Spring,
+    kb_paw_y: Spring,
+    kb_paw_press: Spring,
+    mouse_paw_x: Spring,
+    mouse_paw_y: Spring,
+    body_squash: Spring,
+    lie_intensity: Spring,
+    pupil_scale: Spring,
+    eye_open: Spring,
+
+    // Phases
+    time_s: f32,
+    blink_timer_s: f32,
+    blink_progress_s: f32,
+    tail_phase: f32,
+    walk_phase: f32,
+    groom_phase: f32,
+    mouse_offset_x: f32,
+    mouse_offset_y: f32,
+
+    // Roam position (top-left of RoamWindow in screen coords)
+    roam_x: f32,
+    roam_y: f32,
+    facing: Facing,
+
+    // Bubble state
+    heart_remaining_s: f32,
+    bubble_phase: f32,
+}
+
+impl CatBrain {
+    pub fn new() -> Self {
+        Self {
+            state: BrainState::Desk(DeskMode::Idle),
+            idle_s: 0.0,
+            mouse_speed_ema: 0.0,
+            hunt_above_s: 0.0,
+            hunt_below_s: 0.0,
+            hunting: false,
+            head_yaw: Spring::new(0.0),
+            head_pitch: Spring::new(0.0),
+            kb_paw_x: Spring::new(212.0),
+            kb_paw_y: Spring::new(232.0),
+            kb_paw_press: Spring::new(0.0),
+            mouse_paw_x: Spring::new(76.0),
+            mouse_paw_y: Spring::new(252.0),
+            body_squash: Spring::new(1.0),
+            lie_intensity: Spring::new(0.0),
+            pupil_scale: Spring::new(1.0),
+            eye_open: Spring::new(1.0),
+            time_s: 0.0,
+            blink_timer_s: 3.2,
+            blink_progress_s: -1.0,
+            tail_phase: 0.0,
+            walk_phase: 0.0,
+            groom_phase: 0.0,
+            mouse_offset_x: 0.0,
+            mouse_offset_y: 0.0,
+            roam_x: 0.0,
+            roam_y: 0.0,
+            facing: Facing::Right,
+            heart_remaining_s: 0.0,
+            bubble_phase: 0.0,
+        }
+    }
+
+    pub fn is_roaming_or_transitioning(&self) -> bool {
+        !matches!(self.state, BrainState::Desk(_))
+    }
+
+    pub fn send_roaming(&mut self, env: &mut Env<'_>) {
+        if matches!(self.state, BrainState::Desk(_)) {
+            self.begin_leaving(env);
+        }
+    }
+
+    pub fn call_back(&mut self) {
+        match self.state {
+            BrainState::Roam { .. } | BrainState::Leaving { .. } => {
+                self.begin_returning();
+            }
+            BrainState::Desk(_) | BrainState::Returning { .. } => {}
+        }
+    }
+
+    pub fn on_roam_clicked(&mut self) {
+        if matches!(self.state, BrainState::Roam { .. }) {
+            self.heart_remaining_s = 1.6;
+            self.bubble_phase = 0.0;
+        }
+    }
+
+    pub fn start_drag_roam(&mut self) {
+        if matches!(self.state, BrainState::Roam { .. }) {
+            self.state = BrainState::Roam {
+                action: RoamAction::Dragged,
+                remaining: 999.0,
+            };
+        }
+    }
+
+    pub fn move_drag_roam(&mut self, x: f32, y: f32, env: &Env<'_>) {
+        let rw = ROAM_CANVAS_W * env.scale;
+        let rh = ROAM_CANVAS_H * env.scale;
+        self.roam_x = x.clamp(
+            env.work_area.x,
+            (env.work_area.x + env.work_area.w - rw).max(env.work_area.x),
+        );
+        self.roam_y = y.clamp(
+            env.work_area.y,
+            (env.work_area.y + env.work_area.h - rh).max(env.work_area.y),
+        );
+    }
+
+    pub fn end_drag_roam(&mut self, env: &mut Env<'_>) {
+        if matches!(
+            self.state,
+            BrainState::Roam {
+                action: RoamAction::Dragged,
+                ..
+            }
+        ) {
+            self.pick_next_roam_action(env);
+        }
+    }
+
+    /// Computes the screen-space RoamWindow position whose cat center aligns with the DeskWindow seat.
+    fn home_roam_pos(env: &Env<'_>) -> (f32, f32) {
+        let seat_screen_x = env.desk_rect.x + 184.0 * env.scale;
+        let seat_screen_y = env.desk_rect.y + 188.0 * env.scale;
+        let rx = seat_screen_x - (ROAM_CANVAS_W * 0.5) * env.scale;
+        let ry = seat_screen_y - (ROAM_CANVAS_H * 0.65) * env.scale;
+        (rx, ry)
+    }
+
+    fn jump_land_pos(env: &mut Env<'_>) -> (f32, f32) {
+        let (hx, hy) = Self::home_roam_pos(env);
+        let rw = ROAM_CANVAS_W * env.scale;
+        let rh = ROAM_CANVAS_H * env.scale;
+        let min_x = env.work_area.x;
+        let max_x = (env.work_area.x + env.work_area.w - rw).max(min_x);
+        let min_y = env.work_area.y;
+        let max_y = (env.work_area.y + env.work_area.h - rh).max(min_y);
+
+        // Prefer landing near the bottom-side of the desk or slightly to the side.
+        let dir = if hx + rw * 0.5 > env.work_area.x + env.work_area.w * 0.5 {
+            -1.0
+        } else {
+            1.0
+        };
+        let lx = (hx + dir * 72.0 * env.scale).clamp(min_x, max_x);
+        let ly = (hy + 54.0 * env.scale).clamp(min_y, max_y);
+        (lx, ly)
+    }
+
+    fn facing_from_dx(&mut self, dx: f32) {
+        if dx > 1.0 {
+            self.facing = Facing::Right;
+        } else if dx < -1.0 {
+            self.facing = Facing::Left;
+        }
+    }
+
+    fn begin_leaving(&mut self, env: &mut Env<'_>) {
+        let (sx, sy) = Self::home_roam_pos(env);
+        let (ex, ey) = Self::jump_land_pos(env);
+        self.roam_x = sx;
+        self.roam_y = sy;
+        self.facing = if ex >= sx {
+            Facing::Right
+        } else {
+            Facing::Left
+        };
+        self.hunting = false;
+        self.hunt_above_s = 0.0;
+        self.hunt_below_s = 0.0;
+        self.state = BrainState::Leaving {
+            t: 0.0,
+            start_x: sx,
+            start_y: sy,
+            end_x: ex,
+            end_y: ey,
+        };
+    }
+
+    fn begin_returning(&mut self) {
+        self.heart_remaining_s = 0.0;
+        self.state = BrainState::Returning {
+            phase: ReturnPhase::RunningHome,
+            t: 0.0,
+            start_x: self.roam_x,
+            start_y: self.roam_y,
+        };
+    }
+
+    fn pick_next_roam_action(&mut self, env: &mut Env<'_>) {
+        let roll = env.rng.next_f32();
+        let (action, duration) = if roll < 0.40 {
+            let rw = ROAM_CANVAS_W * env.scale;
+            let rh = ROAM_CANVAS_H * env.scale;
+            let min_x = env.work_area.x;
+            let max_x = (env.work_area.x + env.work_area.w - rw).max(min_x);
+            let min_y = env.work_area.y;
+            let max_y = (env.work_area.y + env.work_area.h - rh).max(min_y);
+
+            // Walk around work area, slightly favouring the lower/outer bands like a desktop pet.
+            let tx = env.rng.range_f32(min_x, max_x.max(min_x + 1.0));
+            let ty = if env.rng.next_f32() < 0.65 {
+                let low_min = min_y + (max_y - min_y) * 0.55;
+                env.rng.range_f32(low_min, max_y.max(low_min + 1.0))
+            } else {
+                env.rng.range_f32(min_y, max_y.max(min_y + 1.0))
+            };
+            let tx = tx.clamp(min_x, max_x);
+            let ty = ty.clamp(min_y, max_y);
+            self.facing_from_dx(tx - self.roam_x);
+            (
+                RoamAction::Walk {
+                    target_x: tx,
+                    target_y: ty,
+                },
+                env.rng.range_f32(4.0, 9.0),
+            )
+        } else if roll < 0.58 {
+            (RoamAction::Sit, env.rng.range_f32(3.5, 7.0))
+        } else if roll < 0.74 {
+            (RoamAction::Loaf, env.rng.range_f32(4.5, 9.0))
+        } else if roll < 0.88 {
+            (RoamAction::Groom, env.rng.range_f32(3.0, 5.5))
+        } else {
+            (RoamAction::Sleep, env.rng.range_f32(6.0, 12.0))
+        };
+        self.state = BrainState::Roam {
+            action,
+            remaining: duration,
+        };
+    }
+
+    pub fn tick(&mut self, dt: f32, snap: &InputSnapshot, env: &mut Env<'_>) -> CatFrame {
+        let dt = dt.clamp(0.001, 0.1);
+        self.time_s += dt;
+        self.bubble_phase += dt * 2.2;
+        if self.heart_remaining_s > 0.0 {
+            self.heart_remaining_s = (self.heart_remaining_s - dt).max(0.0);
+        }
+
+        // Update idle timer
+        if snap.any_activity {
+            self.idle_s = 0.0;
+        } else {
+            self.idle_s += dt;
+        }
+
+        // Update mouse speed EMA for hunting detection
+        let dist = (snap.mouse_dx * snap.mouse_dx + snap.mouse_dy * snap.mouse_dy).sqrt();
+        let inst_speed = dist / dt;
+        let alpha = 1.0 - (-dt * 12.0).exp();
+        self.mouse_speed_ema = lerp(self.mouse_speed_ema, inst_speed, alpha);
+
+        if matches!(self.state, BrainState::Desk(_)) {
+            if self.mouse_speed_ema >= HUNT_ENTER_SPEED_PX_S {
+                self.hunt_above_s += dt;
+                self.hunt_below_s = 0.0;
+                if self.hunt_above_s >= HUNT_ENTER_HOLD_S {
+                    self.hunting = true;
+                }
+            } else {
+                self.hunt_above_s = 0.0;
+                if self.hunting {
+                    self.hunt_below_s += dt;
+                    if self.hunt_below_s >= HUNT_EXIT_HOLD_S {
+                        self.hunting = false;
+                    }
+                }
+            }
+        }
+
+        // Handle transitions
+        match self.state {
+            BrainState::Desk(_) => {
+                let threshold_s = if env.idle_minutes == 0 {
+                    f32::INFINITY
+                } else {
+                    env.idle_minutes as f32 * 60.0
+                };
+                if self.idle_s >= threshold_s {
+                    self.begin_leaving(env);
+                } else {
+                    let mode = if self.hunting {
+                        DeskMode::Hunting
+                    } else if snap.pressed_count > 0
+                        || snap.mouse_left_down
+                        || snap.mouse_right_down
+                        || dist > 1.5
+                    {
+                        DeskMode::Typing
+                    } else if self.idle_s > 25.0 {
+                        DeskMode::Dozing
+                    } else {
+                        DeskMode::Idle
+                    };
+                    self.state = BrainState::Desk(mode);
+                }
+            }
+            BrainState::Leaving {
+                mut t,
+                start_x,
+                start_y,
+                end_x,
+                end_y,
+            } => {
+                if snap.wake_action {
+                    self.begin_returning();
+                } else {
+                    t += dt / 0.55;
+                    if t >= 1.0 {
+                        self.roam_x = end_x;
+                        self.roam_y = end_y;
+                        self.pick_next_roam_action(env);
+                    } else {
+                        let s = smoothstep(t);
+                        let arc = -4.0 * t * (t - 1.0) * 34.0 * env.scale;
+                        self.roam_x = lerp(start_x, end_x, s);
+                        self.roam_y = lerp(start_y, end_y, s) - arc;
+                        self.state = BrainState::Leaving {
+                            t,
+                            start_x,
+                            start_y,
+                            end_x,
+                            end_y,
+                        };
+                    }
+                }
+            }
+            BrainState::Roam {
+                action,
+                mut remaining,
+            } => {
+                if snap.wake_action {
+                    self.begin_returning();
+                } else {
+                    remaining -= dt;
+                    match action {
+                        RoamAction::Walk { target_x, target_y } => {
+                            let dx = target_x - self.roam_x;
+                            let dy = target_y - self.roam_y;
+                            let d = (dx * dx + dy * dy).sqrt();
+                            let step = ROAM_WALK_SPEED_PX_S * env.scale * dt;
+                            if d <= step.max(2.0) {
+                                self.roam_x = target_x;
+                                self.roam_y = target_y;
+                                self.pick_next_roam_action(env);
+                            } else {
+                                self.facing_from_dx(dx);
+                                self.roam_x += (dx / d) * step;
+                                self.roam_y += (dy / d) * step;
+                                self.walk_phase += dt * 9.0;
+                                if remaining <= 0.0 {
+                                    self.pick_next_roam_action(env);
+                                } else {
+                                    self.state = BrainState::Roam { action, remaining };
+                                }
+                            }
+                        }
+                        RoamAction::Groom => {
+                            self.groom_phase += dt * 5.0;
+                            if remaining <= 0.0 {
+                                self.pick_next_roam_action(env);
+                            } else {
+                                self.state = BrainState::Roam { action, remaining };
+                            }
+                        }
+                        RoamAction::Dragged => {
+                            // Wait for end_drag_roam.
+                        }
+                        RoamAction::Sit | RoamAction::Loaf | RoamAction::Sleep => {
+                            if remaining <= 0.0 {
+                                self.pick_next_roam_action(env);
+                            } else {
+                                self.state = BrainState::Roam { action, remaining };
+                            }
+                        }
+                    }
+                }
+            }
+            BrainState::Returning {
+                phase,
+                mut t,
+                start_x,
+                start_y,
+            } => {
+                let (hx, hy) = Self::home_roam_pos(env);
+                match phase {
+                    ReturnPhase::RunningHome => {
+                        let land_x = hx;
+                        let land_y = hy + 46.0 * env.scale;
+                        let dx = land_x - self.roam_x;
+                        let dy = land_y - self.roam_y;
+                        let d = (dx * dx + dy * dy).sqrt();
+                        let step = RETURN_RUN_SPEED_PX_S * env.scale * dt;
+                        self.facing_from_dx(dx);
+                        self.walk_phase += dt * 15.0;
+                        if d <= step.max(4.0) {
+                            self.roam_x = land_x;
+                            self.roam_y = land_y;
+                            self.state = BrainState::Returning {
+                                phase: ReturnPhase::JumpingUp,
+                                t: 0.0,
+                                start_x: land_x,
+                                start_y: land_y,
+                            };
+                        } else {
+                            self.roam_x += (dx / d) * step;
+                            self.roam_y += (dy / d) * step;
+                        }
+                    }
+                    ReturnPhase::JumpingUp => {
+                        t += dt / 0.38;
+                        if t >= 1.0 {
+                            self.roam_x = hx;
+                            self.roam_y = hy;
+                            self.state = BrainState::Desk(DeskMode::Typing);
+                        } else {
+                            let s = smoothstep(t);
+                            let arc = -4.0 * t * (t - 1.0) * 28.0 * env.scale;
+                            self.roam_x = lerp(start_x, hx, s);
+                            self.roam_y = lerp(start_y, hy, s) - arc;
+                            self.state = BrainState::Returning {
+                                phase: ReturnPhase::JumpingUp,
+                                t,
+                                start_x,
+                                start_y,
+                            };
+                        }
+                    }
+                }
+            }
+        }
+
+        // Compute Pose & output frame
+        self.build_frame(dt, snap, env)
+    }
+
+    fn update_blink(&mut self, dt: f32, env: &mut Env<'_>, dozing: bool) -> f32 {
+        if dozing {
+            return 0.0;
+        }
+        if self.blink_progress_s >= 0.0 {
+            self.blink_progress_s += dt;
+            let dur = 0.16;
+            if self.blink_progress_s >= dur {
+                self.blink_progress_s = -1.0;
+                self.blink_timer_s = env.rng.range_f32(2.4, 5.5);
+                1.0
+            } else {
+                let p = self.blink_progress_s / dur;
+                if p < 0.5 {
+                    1.0 - p * 2.0
+                } else {
+                    (p - 0.5) * 2.0
+                }
+            }
+        } else {
+            self.blink_timer_s -= dt;
+            if self.blink_timer_s <= 0.0 {
+                self.blink_progress_s = 0.0;
+            }
+            1.0
+        }
+    }
+
+    fn build_frame(&mut self, dt: f32, snap: &InputSnapshot, env: &mut Env<'_>) -> CatFrame {
+        match self.state {
+            BrainState::Desk(mode) => {
+                // Head tracks cursor relative to DeskWindow head anchor
+                let head_screen_x = env.desk_rect.x + 184.0 * env.scale;
+                let head_screen_y = env.desk_rect.y + 136.0 * env.scale;
+                let norm_dx = ((env.cursor_pos.0 - head_screen_x) / 360.0).clamp(-1.0, 1.0);
+                let norm_dy = ((env.cursor_pos.1 - head_screen_y) / 280.0).clamp(-1.0, 1.0);
+
+                let (target_yaw, target_pitch) = if mode == DeskMode::Dozing {
+                    (0.0, 0.38)
+                } else {
+                    (norm_dx, norm_dy)
+                };
+                self.head_yaw.step(target_yaw, 12.0, dt);
+                self.head_pitch.step(target_pitch, 12.0, dt);
+
+                // Keyboard paw (viewer-right / cat's left)
+                let (kb_tx, kb_ty, kb_press_t) = if let Some(pt) = snap.last_key_pos {
+                    if snap.pressed_count > 0 {
+                        (pt.0, pt.1 - 3.0, 1.0)
+                    } else {
+                        (pt.0, pt.1 - 10.0, 0.0)
+                    }
+                } else {
+                    (212.0, 234.0, 0.0)
+                };
+                let kx = self.kb_paw_x.step(kb_tx, 26.0, dt);
+                let ky = self.kb_paw_y.step(kb_ty, 26.0, dt);
+                let kpress = self.kb_paw_press.step(kb_press_t, 28.0, dt);
+
+                // Optional hind paw on 3+ simultaneous keys
+                let hind_paw = if snap.active_key_positions.len() >= 3 {
+                    Some(snap.active_key_positions[snap.active_key_positions.len() - 1])
+                } else {
+                    None
+                };
+
+                // Mouse paw (viewer-left / cat's right)
+                self.mouse_offset_x =
+                    (self.mouse_offset_x + snap.mouse_dx * 0.035).clamp(-10.0, 10.0);
+                self.mouse_offset_y =
+                    (self.mouse_offset_y + snap.mouse_dy * 0.035).clamp(-7.0, 7.0);
+                // Gently decay back to mouse pad center
+                self.mouse_offset_x *= (-dt * 4.5).exp();
+                self.mouse_offset_y *= (-dt * 4.5).exp();
+                let click_dip = if snap.mouse_left_down || snap.mouse_right_down {
+                    3.0
+                } else {
+                    0.0
+                };
+                let mx = self.mouse_paw_x.step(76.0 + self.mouse_offset_x, 22.0, dt);
+                let my = self
+                    .mouse_paw_y
+                    .step(252.0 + self.mouse_offset_y + click_dip, 22.0, dt);
+
+                // Hunting & posture springs
+                let target_squash = match mode {
+                    DeskMode::Hunting => 0.80,
+                    DeskMode::Dozing => 0.88,
+                    _ => 1.0,
+                };
+                let target_pupil = if mode == DeskMode::Hunting { 2.15 } else { 1.0 };
+                let blink = self.update_blink(dt, env, mode == DeskMode::Dozing);
+                let tail_speed = match mode {
+                    DeskMode::Hunting => 7.2,
+                    DeskMode::Typing => 2.6,
+                    DeskMode::Dozing => 0.7,
+                    DeskMode::Idle => 1.5,
+                };
+                self.tail_phase += dt * tail_speed;
+
+                let squash = self.body_squash.step(target_squash, 14.0, dt);
+                let lie = self.lie_intensity.step(0.0, 10.0, dt);
+                let pupil = self.pupil_scale.step(target_pupil, 14.0, dt);
+                let eye = self.eye_open.step(blink, 24.0, dt);
+
+                let desk_sub = match mode {
+                    DeskMode::Typing => DeskSubPose::Typing,
+                    DeskMode::Idle => DeskSubPose::Idle,
+                    DeskMode::Hunting => DeskSubPose::Hunting,
+                    DeskMode::Dozing => DeskSubPose::Dozing,
+                };
+
+                let pose = Pose {
+                    view: ViewMode::Front3Q,
+                    body_dx: 0.0,
+                    body_dy: (1.0 - squash) * 18.0 + (self.time_s * 2.2).sin() * 0.8,
+                    body_squash: squash,
+                    lie_intensity: lie,
+                    head_yaw: self.head_yaw.value,
+                    head_pitch: self.head_pitch.value,
+                    ear_perk: if mode == DeskMode::Hunting { 1.0 } else { 0.0 },
+                    eye_open: eye,
+                    pupil_scale: pupil,
+                    desk_kb_paw: (kx, ky),
+                    desk_kb_paw_press: kpress,
+                    desk_mouse_paw: (mx, my),
+                    desk_hind_paw: hind_paw,
+                    walk_phase: 0.0,
+                    tail_phase: self.tail_phase,
+                    tail_amp: if mode == DeskMode::Hunting { 1.35 } else { 0.45 },
+                    groom_phase: 0.0,
+                    roam_sub: RoamSubPose::Sit,
+                    desk_sub,
+                    is_curled: false,
+                };
+
+                CatFrame {
+                    active_window: ActiveWindow::Desk,
+                    roam_pos: Self::home_roam_pos(env),
+                    pose,
+                    bubble: if mode == DeskMode::Dozing {
+                        BubbleKind::Zzz
+                    } else {
+                        BubbleKind::None
+                    },
+                    bubble_phase: self.bubble_phase,
+                    high_activity: matches!(mode, DeskMode::Typing | DeskMode::Hunting)
+                        || snap.any_activity
+                        || self.blink_progress_s >= 0.0,
+                }
+            }
+            BrainState::Leaving { .. } | BrainState::Returning { .. } => {
+                self.tail_phase += dt * 5.0;
+                let (roam_sub, body_squash) = match self.state {
+                    BrainState::Returning {
+                        phase: ReturnPhase::RunningHome,
+                        ..
+                    } => (RoamSubPose::Walk, 1.0),
+                    _ => (RoamSubPose::Jump, 1.08),
+                };
+                let pose = Pose {
+                    view: ViewMode::Side(self.facing),
+                    body_squash,
+                    eye_open: 1.0,
+                    pupil_scale: 1.2,
+                    walk_phase: self.walk_phase,
+                    tail_phase: self.tail_phase,
+                    tail_amp: 0.8,
+                    roam_sub,
+                    ..Pose::default()
+                };
+                CatFrame {
+                    active_window: ActiveWindow::Roam,
+                    roam_pos: (self.roam_x, self.roam_y),
+                    pose,
+                    bubble: BubbleKind::None,
+                    bubble_phase: self.bubble_phase,
+                    high_activity: true,
+                }
+            }
+            BrainState::Roam { action, .. } => {
+                let (roam_sub, sleeping, curled, tail_speed) = match action {
+                    RoamAction::Walk { .. } => (RoamSubPose::Walk, false, false, 3.2),
+                    RoamAction::Sit => (RoamSubPose::Sit, false, false, 1.6),
+                    RoamAction::Loaf => (RoamSubPose::Loaf, false, false, 1.1),
+                    RoamAction::Groom => (RoamSubPose::Groom, false, false, 1.4),
+                    RoamAction::Sleep => (RoamSubPose::Sleep, true, true, 0.5),
+                    RoamAction::Dragged => (RoamSubPose::Dragged, false, false, 5.5),
+                };
+                self.tail_phase += dt * tail_speed;
+                let blink = self.update_blink(dt, env, sleeping);
+                let eye = self.eye_open.step(blink, 18.0, dt);
+
+                let bubble = if self.heart_remaining_s > 0.0 {
+                    BubbleKind::Heart
+                } else if sleeping {
+                    BubbleKind::Zzz
+                } else {
+                    BubbleKind::None
+                };
+
+                let pose = Pose {
+                    view: ViewMode::Side(self.facing),
+                    body_dy: if matches!(action, RoamAction::Sleep | RoamAction::Loaf) {
+                        4.0
+                    } else {
+                        (self.time_s * 2.0).sin() * 0.6
+                    },
+                    eye_open: eye,
+                    pupil_scale: 1.0,
+                    walk_phase: self.walk_phase,
+                    tail_phase: self.tail_phase,
+                    tail_amp: if matches!(action, RoamAction::Dragged) {
+                        1.1
+                    } else {
+                        0.45
+                    },
+                    groom_phase: self.groom_phase,
+                    roam_sub,
+                    is_curled: curled,
+                    ..Pose::default()
+                };
+
+                CatFrame {
+                    active_window: ActiveWindow::Roam,
+                    roam_pos: (self.roam_x, self.roam_y),
+                    pose,
+                    bubble,
+                    bubble_phase: self.bubble_phase,
+                    high_activity: matches!(
+                        action,
+                        RoamAction::Walk { .. } | RoamAction::Groom | RoamAction::Dragged
+                    ) || self.heart_remaining_s > 0.0,
+                }
+            }
+        }
+    }
+}
+
+impl Default for CatBrain {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_env<'a>(rng: &'a mut Rng) -> Env<'a> {
+        Env {
+            desk_rect: Rect {
+                x: 1200.0,
+                y: 600.0,
+                w: 360.0,
+                h: 320.0,
+            },
+            work_area: Rect {
+                x: 0.0,
+                y: 0.0,
+                w: 1920.0,
+                h: 1040.0,
+            },
+            cursor_pos: (960.0, 540.0),
+            idle_minutes: 1,
+            scale: 1.0,
+            rng,
+        }
+    }
+
+    #[test]
+    fn idle_triggers_leaving_and_key_returns_to_desk() {
+        let mut rng = Rng::new(7);
+        let mut brain = CatBrain::new();
+        let snap_idle = InputSnapshot::default();
+
+        // Advance 61 seconds without input -> should enter Leaving then Roam
+        for _ in 0..610 {
+            let mut env = test_env(&mut rng);
+            brain.tick(0.1, &snap_idle, &mut env);
+        }
+        assert!(brain.is_roaming_or_transitioning());
+
+        // Plain mouse movement alone must NOT call cat back
+        let snap_mouse_only = InputSnapshot {
+            mouse_dx: 12.0,
+            mouse_dy: -5.0,
+            any_activity: true,
+            wake_action: false,
+            ..Default::default()
+        };
+        for _ in 0..20 {
+            let mut env = test_env(&mut rng);
+            brain.tick(0.05, &snap_mouse_only, &mut env);
+        }
+        assert!(brain.is_roaming_or_transitioning());
+
+        // A key press or click wakes the cat -> Returning -> eventually Desk
+        let snap_key = InputSnapshot {
+            wake_action: true,
+            any_activity: true,
+            pressed_count: 1,
+            ..Default::default()
+        };
+        {
+            let mut env = test_env(&mut rng);
+            brain.tick(0.016, &snap_key, &mut env);
+        }
+        assert!(matches!(brain.state, BrainState::Returning { .. }));
+
+        for _ in 0..400 {
+            let mut env = test_env(&mut rng);
+            brain.tick(0.05, &snap_idle, &mut env);
+            if matches!(brain.state, BrainState::Desk(_)) {
+                break;
+            }
+        }
+        assert!(matches!(brain.state, BrainState::Desk(_)));
+    }
+
+    #[test]
+    fn walk_targets_stay_inside_work_area() {
+        let mut rng = Rng::new(99);
+        let mut brain = CatBrain::new();
+        for _ in 0..50 {
+            let mut env = test_env(&mut rng);
+            brain.pick_next_roam_action(&mut env);
+            if let BrainState::Roam {
+                action: RoamAction::Walk { target_x, target_y },
+                ..
+            } = brain.state
+            {
+                assert!(target_x >= env.work_area.x);
+                assert!(target_x <= env.work_area.x + env.work_area.w - ROAM_CANVAS_W);
+                assert!(target_y >= env.work_area.y);
+                assert!(target_y <= env.work_area.y + env.work_area.h - ROAM_CANVAS_H);
+            }
+        }
+    }
+
+    #[test]
+    fn hunting_enters_and_exits() {
+        let mut rng = Rng::new(11);
+        let mut brain = CatBrain::new();
+        let fast = InputSnapshot {
+            mouse_dx: 90.0,
+            mouse_dy: 0.0,
+            any_activity: true,
+            ..Default::default()
+        };
+        for _ in 0..40 {
+            let mut env = test_env(&mut rng);
+            brain.tick(0.016, &fast, &mut env);
+        }
+        assert!(matches!(brain.state, BrainState::Desk(DeskMode::Hunting)));
+
+        let calm = InputSnapshot::default();
+        for _ in 0..120 {
+            let mut env = test_env(&mut rng);
+            brain.tick(0.016, &calm, &mut env);
+        }
+        assert!(!matches!(brain.state, BrainState::Desk(DeskMode::Hunting)));
+    }
+}

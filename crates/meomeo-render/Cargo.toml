@@ -1,0 +1,9 @@
+[package]
+name = "meomeo-render"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[dependencies]
+meomeo-core = { path = "../meomeo-core" }
+tiny-skia = "0.11"

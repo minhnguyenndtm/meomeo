@@ -1,0 +1,7 @@
+/target/
+/ref/
+/out/
+*.old
+*.exe
+*.pdb
+.DS_Store

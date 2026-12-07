@@ -1,0 +1,152 @@
+use std::fs;
+use std::path::Path;
+
+use meomeo_core::pose::{DeskSubPose, Facing, Pose, RoamSubPose, ViewMode};
+use meomeo_core::{BubbleKind, InputEvent, KeyboardState, SkinId};
+use meomeo_render::{render_desk, render_roam};
+use tiny_skia::{Pixmap, Transform};
+
+fn unpremultiply(rgba: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(rgba.len());
+    for px in rgba.chunks_exact(4) {
+        let a = px[3];
+        if a == 0 {
+            out.extend_from_slice(&[0, 0, 0, 0]);
+        } else if a == 255 {
+            out.extend_from_slice(px);
+        } else {
+            let af = a as f32 / 255.0;
+            let r = (px[0] as f32 / af).round().clamp(0.0, 255.0) as u8;
+            let g = (px[1] as f32 / af).round().clamp(0.0, 255.0) as u8;
+            let b = (px[2] as f32 / af).round().clamp(0.0, 255.0) as u8;
+            out.extend_from_slice(&[r, g, b, a]);
+        }
+    }
+    out
+}
+
+fn save_pixmap(pixmap: &Pixmap, path: &Path) {
+    pixmap.save_png(path).expect("failed to save png");
+}
+
+fn generate_app_icon(out_ico: &Path) {
+    // Render desk idle at 1x, crop centered around the cat head (around x=184, y=144)
+    let pose = Pose::default();
+    let kb = KeyboardState::default();
+    let full = render_desk(&pose, &kb, SkinId::Black, true, BubbleKind::None, 0.0, 2.0)
+        .expect("render head for icon");
+
+    let mut dir = ico::IconDir::new(ico::ResourceType::Icon);
+    for size in [16u32, 32, 48, 64, 256] {
+        let mut icon_pm = Pixmap::new(size, size).expect("icon pixmap");
+        // Crop region centered at (184, 146) with logical width ~136x136 (at 2x = 272x272)
+        let crop_logical = 136.0f32;
+        let scale = size as f32 / (crop_logical * 2.0);
+        let cx = 184.0 * 2.0;
+        let cy = 146.0 * 2.0;
+        let tf = Transform::from_translate(
+            (size as f32 * 0.5) - cx * scale,
+            (size as f32 * 0.5) - cy * scale,
+        )
+        .pre_scale(scale, scale);
+        icon_pm.draw_pixmap(
+            0,
+            0,
+            full.as_ref(),
+            &tiny_skia::PixmapPaint::default(),
+            tf,
+            None,
+        );
+        let rgba = unpremultiply(icon_pm.data());
+        let img = ico::IconImage::from_rgba_data(size, size, rgba);
+        dir.add_entry(ico::IconDirEntry::encode(&img).expect("encode icon entry"));
+    }
+
+    if let Some(parent) = out_ico.parent() {
+        fs::create_dir_all(parent).ok();
+    }
+    let file = fs::File::create(out_ico).expect("create icon file");
+    dir.write(file).expect("write ico");
+}
+
+fn main() {
+    let out_dir = Path::new("out");
+    fs::create_dir_all(out_dir).expect("create out dir");
+
+    let mut kb = KeyboardState::default();
+    let idle_pose = Pose::default();
+    if let Some(pm) = render_desk(&idle_pose, &kb, SkinId::Black, true, BubbleKind::None, 0.0, 2.0) {
+        save_pixmap(&pm, &out_dir.join("desk_idle.png"));
+    }
+
+    // Typing pose (pressing W & popup)
+    kb.push_event(InputEvent::KeyDown {
+        scan: 0x11,
+        vk: b'W' as u16,
+        extended: false,
+    });
+    let snap = kb.take_snapshot();
+    let typing_pose = Pose {
+        desk_sub: DeskSubPose::Typing,
+        head_yaw: -0.35,
+        head_pitch: 0.2,
+        desk_kb_paw: snap.last_key_pos.unwrap_or((220.0, 254.0)),
+        desk_kb_paw_press: 1.0,
+        ..Pose::default()
+    };
+    if let Some(pm) = render_desk(&typing_pose, &kb, SkinId::Black, true, BubbleKind::None, 0.0, 2.0) {
+        save_pixmap(&pm, &out_dir.join("desk_typing.png"));
+    }
+
+    // Hunting pose (big boba pupils, crouch)
+    let kb_empty = KeyboardState::default();
+    let hunt_pose = Pose {
+        desk_sub: DeskSubPose::Hunting,
+        body_squash: 0.80,
+        body_dy: 4.0,
+        ear_perk: 1.0,
+        pupil_scale: 2.15,
+        head_yaw: 0.3,
+        head_pitch: -0.1,
+        tail_amp: 1.35,
+        tail_phase: 1.2,
+        ..Pose::default()
+    };
+    if let Some(pm) = render_desk(&hunt_pose, &kb_empty, SkinId::Black, true, BubbleKind::None, 0.0, 2.0) {
+        save_pixmap(&pm, &out_dir.join("desk_hunting.png"));
+    }
+
+    // Roam poses
+    for i in 0..4 {
+        let p = Pose {
+            view: ViewMode::Side(Facing::Right),
+            roam_sub: RoamSubPose::Walk,
+            walk_phase: (i as f32) * std::f32::consts::FRAC_PI_2,
+            ..Pose::default()
+        };
+        if let Some(pm) = render_roam(&p, SkinId::Black, BubbleKind::None, 0.0, 2.0) {
+            save_pixmap(&pm, &out_dir.join(format!("roam_walk_{i}.png")));
+        }
+    }
+
+    let roam_cases = [
+        ("roam_sit.png", RoamSubPose::Sit, BubbleKind::Heart, 1.0),
+        ("roam_loaf.png", RoamSubPose::Loaf, BubbleKind::None, 1.0),
+        ("roam_groom.png", RoamSubPose::Groom, BubbleKind::None, 0.0),
+        ("roam_sleep.png", RoamSubPose::Sleep, BubbleKind::Zzz, 0.0),
+    ];
+    for (name, sub, bubble, eye_open) in roam_cases {
+        let p = Pose {
+            view: ViewMode::Side(Facing::Right),
+            roam_sub: sub,
+            eye_open,
+            ..Pose::default()
+        };
+        if let Some(pm) = render_roam(&p, SkinId::Orange, bubble, 0.4, 2.0) {
+            save_pixmap(&pm, &out_dir.join(name));
+        }
+    }
+
+    generate_app_icon(Path::new("assets/meomeo.ico"));
+    println!("Rendered preview PNGs to out/ and assets/meomeo.ico");
+}
