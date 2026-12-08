@@ -2,23 +2,26 @@
 
 [English](README.md) · **Tiếng Việt**
 
-Chú mèo pixel native siêu nhẹ cho Windows (~1.1 MB): ngồi trước bàn phím và chuột mini gõ theo thao tác thật của bạn khi bạn làm việc hoặc chơi game — và tự nhảy xuống đi dạo, nằm ngủ trên màn hình khi bạn nghỉ tay.
+Chú mèo pixel native siêu nhẹ cho Windows (~1.6 MB): ngồi sau bàn phím cơ RGB nằm ngang gõ bằng cả 2 tay theo thao tác thật của bạn khi làm việc hoặc chơi game — đeo tai nghe lắc lư nghe nhạc khi bạn nghỉ tay, và tự nhảy xuống đi dạo, nằm ngủ trên màn hình.
 
 <p align="center">
   <img src="docs/screenshots/desk_idle.png" width="30%" alt="MeoMeo ngồi bàn phím"/>
-  <img src="docs/screenshots/desk_hunting.png" width="30%" alt="MeoMeo chế độ săn mồi"/>
-  <img src="docs/screenshots/desk_orange.png" width="30%" alt="MeoMeo skin cam"/>
+  <img src="docs/screenshots/desk_typing.png" width="30%" alt="MeoMeo gõ phím 2 tay"/>
+  <img src="docs/screenshots/desk_music_black.png" width="30%" alt="MeoMeo đeo tai nghe nghe nhạc"/>
 </p>
 <p align="center">
-  <img src="docs/screenshots/roam_walk_0.png" width="28%" alt="MeoMeo đi dạo"/>
-  <img src="docs/screenshots/roam_sleep.png" width="28%" alt="MeoMeo ngủ cuộn tròn"/>
+  <img src="docs/screenshots/desk_hunting.png" width="23%" alt="MeoMeo chế độ săn mồi"/>
+  <img src="docs/screenshots/desk_orange.png" width="23%" alt="MeoMeo skin cam"/>
+  <img src="docs/screenshots/roam_walk_0.png" width="22%" alt="MeoMeo đi dạo"/>
+  <img src="docs/screenshots/roam_sleep.png" width="22%" alt="MeoMeo ngủ cuộn tròn"/>
 </p>
 
 ## Tính năng
 
-- **Gõ phím & rê chuột theo thời gian thực** — đọc mã phần cứng qua Windows Raw Input (`RIDEV_INPUTSINK`), hoạt động ổn định cả khi đang chơi game toàn màn hình.
-- **Hiện keycap phím vừa bấm** — hiển thị nhãn phím nổi phía trên bàn phím mini.
-- **Chế độ săn mồi** — lắc chuột nhanh để mèo cúi người, đồng tử nở to tròn long lanh.
+- **Gõ phím 2 tay theo thời gian thực** — đọc mã phần cứng qua Windows Raw Input (`RIDEV_INPUTSINK`) để mèo đập cả 2 chân lên bàn phím cơ RGB nằm ngang, hoạt động ổn định cả khi đang chơi game toàn màn hình.
+- **Hiện keycap & tổ hợp phím đầy đủ** — hiển thị nhãn phím lẻ và tổ hợp phím (`ALT+TAB`, `CTRL+SHIFT+S`, `WIN+D`, `WIN+R`, v.v.) kèm chặn lặp phím và chống kẹt modifier.
+- **Mắt nhìn theo chuột & săn mồi theo bên** — đồng tử mèo liếc mượt theo con trỏ chuột; lắc chuột nhanh để mèo nghiêng người về phía con trỏ với đôi mắt tròn long lanh.
+- **Đeo tai nghe LED nghe nhạc lắc lư** — sau 10 giây nghỉ tay (hoặc bật/tắt ngay trong menu), mèo đeo tai nghe chụp tai có LED và lắc lư theo nhịp ~110 BPM kèm nốt nhạc bay lên, thoát ngay khi gõ phím, click chuột hoặc săn mồi. Có thể tự chỉnh *Hành vi khi rảnh* giữa *Nghe nhạc rồi ngủ gật*, *Chỉ nghe nhạc* hoặc *Chỉ ngủ gật (Zzz)*.
 - **Tự động đi dạo trên desktop** — sau `N` phút không thao tác (mặc định 3 phút; chỉnh được 1/3/5/10/Không bao giờ), mèo nhảy khỏi bàn phím để đi dạo, ngồi, nằm cuộn bánh mì, liếm lông và cuộn tròn ngủ với bóng `Zzz`. Click vào mèo đang đi dạo để hiện tim, hoặc nắm kéo mèo đi chỗ khác.
 - **Tự chạy về khi bạn quay lại** — bấm phím bất kỳ hoặc click chuột thì mèo chạy về nhảy lên ghế ngay (chỉ di chuột nhẹ sẽ không làm phiền mèo).
 - **4 bộ lông & song ngữ Việt/Anh** — Mèo đen, Cam, Trắng, Mướp xám; giao diện Tiếng Việt / English.
@@ -36,10 +39,12 @@ Chú mèo pixel native siêu nhẹ cho Windows (~1.1 MB): ngồi trước bàn p
 
 ## Hướng dẫn sử dụng
 
-- **Chuột phải vào mèo** hoặc bấm vào **biểu tượng khay hệ thống** để mở menu:
+- **Chuột phải vào mèo**, bấm vào **biểu tượng khay hệ thống**, hoặc nhấn `Ctrl + Alt + Shift + M` để mở menu:
   - *Cho mèo đi dạo* / *Gọi mèo về bàn phím*
+  - *Đeo tai nghe ngay* / *Tháo tai nghe*
   - *Kích thước* (60% – 150%)
   - *Thời gian rảnh đi dạo* (1 / 3 / 5 / 10 phút / Không bao giờ)
+  - *Hành vi khi rảnh* (*Nghe nhạc rồi ngủ gật* / *Chỉ nghe nhạc* / *Chỉ ngủ gật (Zzz)*)
   - *Bộ lông (Skin)* (Đen, Cam, Trắng, Xám)
   - *Ngôn ngữ* (Tiếng Việt / English)
   - *Click xuyên hoàn toàn* (`Ctrl + Alt + Shift + M`)
@@ -50,7 +55,7 @@ Chú mèo pixel native siêu nhẹ cho Windows (~1.1 MB): ngồi trước bàn p
 
 ## Quyền riêng tư
 
-Mọi tín hiệu phím và chuột chỉ được xử lý **trực tiếp trong bộ nhớ** theo thời gian thực. Ứng dụng không lưu nhật ký phím, không ghi file và không gửi dữ liệu gõ phím ra ngoài. Kết nối mạng duy nhất là kiểm tra bản cập nhật mới từ GitHub Releases.
+Mọi tín hiệu phím và chuột chỉ được xử lý **trực tiếp trong bộ nhớ** theo thời gian thực. Ứng dụng không lưu nhật ký phím, không ghi dữ liệu phím/chuột ra đĩa (kể cả trong file chẩn đoán lỗi `%APPDATA%\MeoMeo\crash.log`) và không gửi dữ liệu gõ phím ra ngoài. Kết nối mạng duy nhất là kiểm tra bản cập nhật mới từ GitHub Releases.
 
 ## Tự biên dịch từ mã nguồn
 
