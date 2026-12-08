@@ -11,7 +11,7 @@ use sha2::{Digest, Sha256};
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{
-    MessageBoxW, PostMessageW, IDYES, MB_ICONERROR, MB_ICONINFORMATION, MB_ICONQUESTION,
+    IsWindow, MessageBoxW, PostMessageW, IDYES, MB_ICONERROR, MB_ICONINFORMATION, MB_ICONQUESTION,
     MB_ICONWARNING, MB_OK, MB_TOPMOST, MB_YESNO, MESSAGEBOX_STYLE, WM_CLOSE,
 };
 
@@ -227,55 +227,61 @@ fn download_and_install(info: &UpdateInfo) -> Result<(), InstallError> {
 }
 
 pub fn spawn_update_check(hwnd_raw: isize, lang: Lang, manual: bool) {
-    std::thread::spawn(move || match check_latest() {
-        Ok(None) => {
-            if manual {
-                show_msg(
-                    lang,
-                    Key::AppTitle,
-                    t(lang, Key::UpdateUpToDate),
-                    MB_OK | MB_ICONINFORMATION,
-                );
-            }
-        }
-        Ok(Some(info)) => {
-            let prompt = format!("{}\n(v{})", t(lang, Key::UpdateAvailableBody), info.version);
-            let res = show_msg(
-                lang,
-                Key::UpdateAvailableTitle,
-                &prompt,
-                MB_YESNO | MB_ICONQUESTION,
-            );
-            if res == IDYES.0 {
-                match download_and_install(&info) {
-                    Ok(()) => unsafe {
-                        let hwnd = HWND(hwnd_raw as *mut core::ffi::c_void);
-                        let _ = PostMessageW(hwnd, WM_CLOSE, WPARAM(0), LPARAM(0));
-                    },
-                    Err(InstallError::HashMismatch) => {
+    std::thread::spawn(move || {
+        let _ =
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || match check_latest() {
+                Ok(None) => {
+                    if manual {
                         show_msg(
                             lang,
                             Key::AppTitle,
-                            t(lang, Key::UpdateHashMismatch),
-                            MB_OK | MB_ICONWARNING,
+                            t(lang, Key::UpdateUpToDate),
+                            MB_OK | MB_ICONINFORMATION,
                         );
                     }
-                    Err(InstallError::Other(msg)) => {
-                        let detail = format!("{}\n({msg})", t(lang, Key::UpdateFailed));
-                        show_msg(lang, Key::AppTitle, &detail, MB_OK | MB_ICONERROR);
+                }
+                Ok(Some(info)) => {
+                    let prompt =
+                        format!("{}\n(v{})", t(lang, Key::UpdateAvailableBody), info.version);
+                    let res = show_msg(
+                        lang,
+                        Key::UpdateAvailableTitle,
+                        &prompt,
+                        MB_YESNO | MB_ICONQUESTION,
+                    );
+                    if res == IDYES.0 {
+                        match download_and_install(&info) {
+                            Ok(()) => unsafe {
+                                let hwnd = HWND(hwnd_raw as *mut core::ffi::c_void);
+                                if !hwnd.0.is_null() && IsWindow(hwnd).as_bool() {
+                                    let _ = PostMessageW(hwnd, WM_CLOSE, WPARAM(0), LPARAM(0));
+                                }
+                            },
+                            Err(InstallError::HashMismatch) => {
+                                show_msg(
+                                    lang,
+                                    Key::AppTitle,
+                                    t(lang, Key::UpdateHashMismatch),
+                                    MB_OK | MB_ICONWARNING,
+                                );
+                            }
+                            Err(InstallError::Other(msg)) => {
+                                let detail = format!("{}\n({msg})", t(lang, Key::UpdateFailed));
+                                show_msg(lang, Key::AppTitle, &detail, MB_OK | MB_ICONERROR);
+                            }
+                        }
                     }
                 }
-            }
-        }
-        Err(_) => {
-            if manual {
-                show_msg(
-                    lang,
-                    Key::AppTitle,
-                    t(lang, Key::UpdateFailed),
-                    MB_OK | MB_ICONERROR,
-                );
-            }
-        }
+                Err(_) => {
+                    if manual {
+                        show_msg(
+                            lang,
+                            Key::AppTitle,
+                            t(lang, Key::UpdateFailed),
+                            MB_OK | MB_ICONERROR,
+                        );
+                    }
+                }
+            }));
     });
 }

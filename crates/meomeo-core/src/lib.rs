@@ -6,8 +6,10 @@ pub mod math;
 pub mod pose;
 
 pub use brain::{ActiveWindow, BrainState, CatBrain, CatFrame, DeskMode, Env, Rect, RoamAction};
-pub use config::{Config, ScreenPos, SkinId};
+pub use config::{Config, DeskIdleMode, ScreenPos, SkinId};
 pub use i18n::{t, Key, Lang};
 pub use input::{InputEvent, InputSnapshot, KeyPopup, KeyboardState, MouseButton, PhysicalKey};
 pub use math::{Rng, Spring};
-pub use pose::{BubbleKind, DeskSubPose, Facing, Pose, RoamSubPose, ViewMode};
+pub use pose::{
+    BubbleKind, DeskSubPose, Facing, LeftPawMode, Pose, RightPawMode, RoamSubPose, ViewMode,
+};

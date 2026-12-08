@@ -12,6 +12,15 @@ pub enum SkinId {
     Grey,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum DeskIdleMode {
+    #[default]
+    MusicThenDoze,
+    MusicOnly,
+    DozeOnly,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ScreenPos {
     pub x: i32,
@@ -25,6 +34,7 @@ pub struct Config {
     pub scale: f32,
     /// Minutes of inactivity before the cat leaves the desk to roam. 0 = Never.
     pub idle_minutes: u32,
+    pub desk_idle_mode: DeskIdleMode,
     pub full_click_through: bool,
     pub launch_at_login: bool,
     pub auto_update_check: bool,
@@ -39,6 +49,7 @@ impl Default for Config {
             lang: Lang::Vi,
             scale: 1.0,
             idle_minutes: 3,
+            desk_idle_mode: DeskIdleMode::MusicThenDoze,
             full_click_through: false,
             launch_at_login: false,
             auto_update_check: true,

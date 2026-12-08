@@ -1,14 +1,15 @@
-"""Extracts crisp, grid-locked, palette-quantized pixel art sprite sheets.
+"""Generates crisp, palette-quantized pixel art sprite sheets.
 
 Outputs:
-  assets/sprites/desk.png (3x2 cells, 100x80 px each -> 300x160 px)
+  assets/sprites/desk.png (4x3 layered atlas, 100x80 px per cell -> 400x240 px)
   assets/sprites/roam.png (5x2 cells, 56x64 px each -> 280x128 px)
 """
 
+import argparse
 from collections import deque
 from pathlib import Path
 from statistics import median
-from PIL import Image
+from PIL import Image, ImageDraw
 
 DESK_SRC = Path(
     r"C:\Users\minhm\.gemini\antigravity\brain\01ca3963-24e1-4705-a77a-e6aa7d0d49bc\desk_raw_1796669224029.jpg"
@@ -245,80 +246,341 @@ def color_dist(a: tuple[int, int, int], b: tuple[int, int, int]) -> int:
     return abs(a[0] - b[0]) + abs(a[1] - b[1]) + abs(a[2] - b[2])
 
 
+# Non-cat keyboard RGB underglow colors (distinct from all cat palette RGBs)
+RGB_CYAN = (72, 212, 248)
+RGB_MAGENTA = (232, 92, 208)
+RGB_YELLOW = (244, 212, 84)
+RGB_GREEN = (92, 224, 136)
+
+
+def desk_edge_y(_x: int) -> int:
+    return 45
+
+
+def add_outline(img: Image.Image, outline_rgb: tuple[int, int, int], thickness: int = 1) -> Image.Image:
+    w, h = img.size
+    src = img.load()
+    out = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    dst = out.load()
+
+    offsets = [
+        (dx, dy)
+        for dy in range(-thickness, thickness + 1)
+        for dx in range(-thickness, thickness + 1)
+        if not (dx == 0 and dy == 0) and (dx * dx + dy * dy <= thickness * thickness + 1)
+    ]
+
+    for y in range(h):
+        for x in range(w):
+            if src[x, y][3] > 0:
+                dst[x, y] = src[x, y]
+                continue
+            for dx, dy in offsets:
+                nx, ny = x + dx, y + dy
+                if 0 <= nx < w and 0 <= ny < h and src[nx, ny][3] > 0:
+                    dst[x, y] = (*outline_rgb, 255)
+                    break
+    return out
+
+
+def point_in_poly(x: float, y: float, poly: list[tuple[float, float]]) -> bool:
+    inside = False
+    n = len(poly)
+    j = n - 1
+    for i in range(n):
+        xi, yi = poly[i]
+        xj, yj = poly[j]
+        if ((yi > y) != (yj > y)) and (x < (xj - xi) * (y - yi) / (yj - yi + 1e-9) + xi):
+            inside = not inside
+        j = i
+    return inside
+
+
+def make_desk_bg_cell() -> Image.Image:
+    cell_w, cell_h = 100, 80
+    img = Image.new("RGBA", (cell_w, cell_h), (0, 0, 0, 0))
+    px = img.load()
+
+    # 1. Clean horizontal desk surface (x = 4..95) parallel to the cat (no mouse)
+    for x in range(4, cell_w - 4):
+        ey = desk_edge_y(x)
+        for y in range(ey, cell_h - 1):
+            if y <= ey + 1:
+                px[x, y] = (*DESK_OUTLINE, 255)
+            elif x == 4 or x == cell_w - 5:
+                px[x, y] = (*DESK_OUTLINE, 255)
+            elif y >= cell_h - 3:
+                px[x, y] = (*DESK_OUTLINE, 255) if y == cell_h - 2 else (*KB_SHADOW, 255)
+            elif y >= cell_h - 6:
+                px[x, y] = (*KB_LIGHT, 255)
+            else:
+                px[x, y] = (*KB_WHITE, 255)
+
+    # 2. Large centered horizontal mechanical keyboard directly in front of the cat (x = 12..88, y = 48..74)
+    kb_x0, kb_y0, kb_x1, kb_y1 = 12, 48, 88, 74
+    for y in range(kb_y0, kb_y1 + 1):
+        for x in range(kb_x0, kb_x1 + 1):
+            is_corner = (x in (kb_x0, kb_x1)) and (y in (kb_y0, kb_y1))
+            if is_corner:
+                continue
+            is_border = (
+                x == kb_x0
+                or x == kb_x1
+                or y == kb_y0
+                or y == kb_y1
+                or ((x in (kb_x0 + 1, kb_x1 - 1)) and (y in (kb_y0 + 1, kb_y1 - 1)))
+            )
+            px[x, y] = (*DESK_OUTLINE, 255) if is_border else (*PAD_DARK, 255)
+
+    # RGB underglow strip along lower front skirt (y = 73)
+    rgb_cycle = [RGB_CYAN, RGB_GREEN, RGB_YELLOW, RGB_MAGENTA]
+    for i, x in enumerate(range(kb_x0 + 2, kb_x1 - 1)):
+        px[x, kb_y1 - 1] = (*rgb_cycle[(i // 5) % len(rgb_cycle)], 255)
+
+    # 4 integer-aligned rows of crisp mechanical keycaps (total inner width = 72 px: x = 14..86)
+    rows_spec = [
+        (50, [5] + [4] * 12 + [6], 0),
+        (55, [7] + [4] * 11 + [9], -1),
+        (60, [8] + [4] * 10 + [13], 11),
+        (65, [6, 6, 6, 25, 6, 6, 5, 5], -1),
+    ]
+    for ry, widths, accent_idx in rows_spec:
+        cx = 14
+        for idx, kw in enumerate(widths):
+            is_accent = idx == accent_idx
+            for kx in range(cx, cx + kw):
+                px[kx, ry] = (*KB_WHITE, 255) if is_accent else (*KB_LIGHT, 255)
+                px[kx, ry + 1] = (*KB_WHITE, 255) if is_accent else (*KB_LIGHT, 255)
+                px[kx, ry + 2] = (*KB_LIGHT, 255) if is_accent else (*KB_MID, 255)
+                px[kx, ry + 3] = (*KB_MID, 255) if is_accent else (*KB_SHADOW, 255)
+            cx += kw + 1
+
+    return img
+
+
+def make_cat_body_cell(dx_shift: int = 0, dy_shift: int = 0, dozing: bool = False, hunting: bool = False) -> Image.Image:
+    cell_w, cell_h = 100, 80
+    fill = Image.new("RGBA", (cell_w, cell_h), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(fill)
+
+    cx = 50 + dx_shift
+    top_y = 14 + dy_shift
+    perk = 2 if hunting else 0
+
+    # Symmetric ears
+    l_ear = [(cx - 21, top_y + 9), (cx - 15, top_y - 7 - perk), (cx - 4, top_y + 2)]
+    r_ear = [(cx + 21, top_y + 9), (cx + 15, top_y - 7 - perk), (cx + 4, top_y + 2)]
+    draw.polygon(l_ear, fill=(*CAT_FUR_MID, 255))
+    draw.polygon(r_ear, fill=(*CAT_FUR_MID, 255))
+
+    # Rounded dome head/body peeking over the horizontal desk edge
+    draw.ellipse([cx - 26, top_y, cx + 26, top_y + 46], fill=(*CAT_FUR_MID, 255))
+    draw.rectangle([cx - 26, top_y + 22, cx + 26, 48], fill=(*CAT_FUR_MID, 255))
+
+    fpx = fill.load()
+    for x in range(cell_w):
+        ey = desk_edge_y(x)
+        for y in range(ey, cell_h):
+            fpx[x, y] = (0, 0, 0, 0)
+
+    # Fur shading (top highlight + lower edge shadow)
+    for y in range(cell_h):
+        for x in range(cell_w):
+            if fpx[x, y][3] == 0:
+                continue
+            ey = desk_edge_y(x)
+            dist_top = y - top_y
+            if dist_top <= 6 and abs(x - cx) < 17:
+                fpx[x, y] = (*CAT_FUR_LIGHT, 255)
+            elif y >= ey - 4:
+                fpx[x, y] = (*CAT_FUR_DARK, 255)
+
+    # Symmetric inner pink ears
+    draw.polygon([(cx - 17, top_y + 7), (cx - 14, top_y - 2 - perk), (cx - 8, top_y + 3)], fill=(*CAT_PINK_DARK, 255))
+    draw.polygon([(cx - 15, top_y + 6), (cx - 14, top_y - perk), (cx - 10, top_y + 4)], fill=(*CAT_PINK_LIGHT, 255))
+    draw.polygon([(cx + 17, top_y + 7), (cx + 14, top_y - 2 - perk), (cx + 8, top_y + 3)], fill=(*CAT_PINK_DARK, 255))
+    draw.polygon([(cx + 15, top_y + 6), (cx + 14, top_y - perk), (cx + 10, top_y + 4)], fill=(*CAT_PINK_LIGHT, 255))
+
+    for x in range(cell_w):
+        ey = desk_edge_y(x)
+        for y in range(ey, cell_h):
+            fpx[x, y] = (0, 0, 0, 0)
+
+    outlined = add_outline(fill, CAT_OUTLINE, 2)
+    opx = outlined.load()
+    for x in range(cell_w):
+        ey = desk_edge_y(x)
+        for y in range(ey, cell_h):
+            opx[x, y] = (0, 0, 0, 0)
+
+    # Symmetric :3 mouth & tiny pink nose
+    my = 32 + dy_shift
+    opx[cx - 1, my] = (*CAT_PINK_LIGHT, 255)
+    opx[cx, my] = (*CAT_PINK_LIGHT, 255)
+    for px_m, py_m in [
+        (cx - 4, my + 2),
+        (cx - 3, my + 3),
+        (cx - 2, my + 3),
+        (cx - 1, my + 2),
+        (cx, my + 2),
+        (cx + 1, my + 3),
+        (cx + 2, my + 3),
+        (cx + 3, my + 2),
+    ]:
+        if 0 <= px_m < cell_w and 0 <= py_m < desk_edge_y(px_m):
+            opx[px_m, py_m] = (*CAT_OUTLINE, 255)
+
+    if dozing:
+        for ex in (cx - 11, cx + 11):
+            for ox_e, oy_e in [(-2, 0), (-1, 1), (0, 1), (1, 1), (2, 0)]:
+                opx[ex + ox_e, my - 2 + oy_e] = (*CAT_OUTLINE, 255)
+
+    return outlined
+
+
+def strip_top_seam_outline(img: Image.Image, seam_y: int) -> None:
+    """Removes horizontal outline pixels at the attachment seam so paws merge cleanly."""
+    px = img.load()
+    w, h = img.size
+    for y in range(max(0, seam_y - 2), min(h, seam_y + 2)):
+        for x in range(w):
+            if px[x, y][:3] == CAT_OUTLINE and y + 2 < h and px[x, y + 2][:3] != CAT_OUTLINE and px[x, y + 2][3] > 0:
+                px[x, y] = (0, 0, 0, 0)
+
+
+def make_paw_cell(kind: str) -> Image.Image:
+    cell_w, cell_h = 100, 80
+    fill = Image.new("RGBA", (cell_w, cell_h), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(fill)
+
+    if kind == "left_raised":
+        # Short chubby paw raised above left side of keyboard showing pink toe beans
+        draw.ellipse([23, 33, 35, 46], fill=(*CAT_FUR_LIGHT, 255))
+        draw.rectangle([23, 40, 35, 45], fill=(*CAT_FUR_MID, 255))
+        out = add_outline(fill, CAT_OUTLINE, 2)
+        opx = out.load()
+        for x in range(cell_w):
+            for y in range(desk_edge_y(x) + 1, cell_h):
+                opx[x, y] = (0, 0, 0, 0)
+        for bx, by in [(28, 41), (29, 41), (30, 41), (28, 42), (29, 42), (30, 42)]:
+            opx[bx, by] = (*CAT_PINK_LIGHT, 255)
+        for bx, by in [(26, 38), (29, 37), (32, 38)]:
+            opx[bx, by] = (*CAT_PINK_DARK, 255)
+            opx[bx, by + 1] = (*CAT_PINK_LIGHT, 255)
+        return out
+    elif kind == "left_slap_kb":
+        # Short chubby bongo-cat paw slapping straight down onto left side of horizontal keyboard
+        draw.rectangle([24, 43, 34, 51], fill=(*CAT_FUR_MID, 255))
+        draw.ellipse([23, 46, 35, 56], fill=(*CAT_FUR_LIGHT, 255))
+        out = add_outline(fill, CAT_OUTLINE, 2)
+        strip_top_seam_outline(out, 43)
+        return out
+    elif kind == "right_raised":
+        # Symmetric short chubby paw raised above right side of keyboard showing pink toe beans
+        draw.ellipse([65, 33, 77, 46], fill=(*CAT_FUR_LIGHT, 255))
+        draw.rectangle([65, 40, 77, 45], fill=(*CAT_FUR_MID, 255))
+        out = add_outline(fill, CAT_OUTLINE, 2)
+        opx = out.load()
+        for x in range(cell_w):
+            for y in range(desk_edge_y(x) + 1, cell_h):
+                opx[x, y] = (0, 0, 0, 0)
+        for bx, by in [(70, 41), (71, 41), (72, 41), (70, 42), (71, 42), (72, 42)]:
+            opx[bx, by] = (*CAT_PINK_LIGHT, 255)
+        for bx, by in [(68, 38), (71, 37), (74, 38)]:
+            opx[bx, by] = (*CAT_PINK_DARK, 255)
+            opx[bx, by + 1] = (*CAT_PINK_LIGHT, 255)
+        return out
+    elif kind == "right_slap_left":
+        # Short chubby bongo-cat paw slapping straight down onto center-right keys
+        draw.rectangle([57, 43, 67, 51], fill=(*CAT_FUR_MID, 255))
+        draw.ellipse([56, 46, 68, 56], fill=(*CAT_FUR_LIGHT, 255))
+        out = add_outline(fill, CAT_OUTLINE, 2)
+        strip_top_seam_outline(out, 43)
+        return out
+    elif kind == "right_slap_right":
+        # Short chubby bongo-cat paw slapping straight down onto right keys
+        draw.rectangle([66, 43, 76, 51], fill=(*CAT_FUR_MID, 255))
+        draw.ellipse([65, 46, 77, 56], fill=(*CAT_FUR_LIGHT, 255))
+        out = add_outline(fill, CAT_OUTLINE, 2)
+        strip_top_seam_outline(out, 43)
+        return out
+
+    return add_outline(fill, CAT_OUTLINE, 2)
+
+
+def make_headphones_cell() -> Image.Image:
+    """Draws dark + RGB-LED over-ear headphones aligned to centered cat head (cx=50, top_y=14)."""
+    cell_w, cell_h = 100, 80
+    fill = Image.new("RGBA", (cell_w, cell_h), (0, 0, 0, 0))
+    fpx = fill.load()
+
+    cx, cy = 50.0, 23.0
+    # 1. Over-ear headband arch above ears & head
+    for y in range(2, 26):
+        for x in range(19, 82):
+            dx = x - cx
+            dy = y - cy
+            outer = (dx / 28.5) ** 2 + (dy / 19.0) ** 2
+            inner = (dx / 24.5) ** 2 + (dy / 15.0) ** 2
+            if outer <= 1.0 and inner >= 1.0:
+                if outer > 0.86:
+                    fpx[x, y] = (*PAD_MID, 255)
+                else:
+                    fpx[x, y] = (*PAD_DARK, 255)
+
+    # 2. Left & right earcups hugging head sides (y = 21..33)
+    draw = ImageDraw.Draw(fill)
+    draw.rounded_rectangle([20, 21, 27, 33], radius=2, fill=(*PAD_DARK, 255))
+    draw.rounded_rectangle([73, 21, 80, 33], radius=2, fill=(*PAD_DARK, 255))
+
+    out = add_outline(fill, DESK_OUTLINE, 1)
+    opx = out.load()
+
+    # 3. Crisp cyan LED strip along top headband & cyan/magenta earcup LEDs (non-cat colors)
+    for x in range(24, 77):
+        dx = x - cx
+        # Follow band centerline
+        y_mid = round(cy - 17.0 * max(0.0, 1.0 - (dx / 26.5) ** 2) ** 0.5)
+        if 3 <= y_mid <= 23:
+            opx[x, y_mid] = (*RGB_CYAN, 255) if abs(dx) < 20 else (*RGB_MAGENTA, 255)
+
+    # Left earcup LED accents
+    for y in range(24, 31):
+        opx[21, y] = (*RGB_CYAN, 255)
+        opx[25, y] = (*PAD_MID, 255)
+    for y in range(26, 29):
+        opx[23, y] = (*RGB_MAGENTA, 255)
+
+    # Right earcup LED accents
+    for y in range(24, 31):
+        opx[78, y] = (*RGB_CYAN, 255)
+        opx[74, y] = (*PAD_MID, 255)
+    for y in range(26, 29):
+        opx[76, y] = (*RGB_MAGENTA, 255)
+
+    return out
+
+
 def build_desk() -> None:
-    src = Image.open(DESK_SRC).convert("RGB")
-    w, h = src.size
-    cols, rows = 3, 2
-    cw, ch = w // cols, h // rows
+    cols, rows = 4, 3
     cell_w, cell_h = 100, 80
     sheet = Image.new("RGBA", (cell_w * cols, cell_h * rows), (0, 0, 0, 0))
 
-    # Recover all 6 cells at true ~4.24 grid
-    cells: list[tuple[int, int, Image.Image]] = []
-    for r in range(rows):
-        for c in range(cols):
-            raw_cell = src.crop((c * cw, r * ch, (c + 1) * cw, (r + 1) * ch))
-            clean = remove_magenta(raw_cell)
-            grid = recover_cell_grid(raw_cell, clean, 4.00, 4.50)
-            bx0, by0, bx1, by1 = opaque_bbox(grid)
-            cropped = grid.crop((bx0, by0, bx1, by1))
-            cells.append((r, c, cropped))
+    cells = {
+        (0, 0): make_desk_bg_cell(),
+        (1, 0): make_cat_body_cell(0, 0, dozing=False, hunting=False),
+        (2, 0): make_cat_body_cell(0, 2, dozing=True, hunting=False),
+        (3, 0): make_cat_body_cell(2, 2, dozing=False, hunting=True),
+        (2, 1): make_paw_cell("left_raised"),
+        (3, 1): make_paw_cell("left_slap_kb"),
+        (0, 2): make_paw_cell("right_raised"),
+        (1, 2): make_paw_cell("right_slap_left"),
+        (2, 2): make_paw_cell("right_slap_right"),
+        (3, 2): make_headphones_cell(),
+    }
 
-    # Place cell(0,0) first as the clean desk reference inside a cell_w x cell_h buffer
-    _, _, empty_desk = cells[0]
-    ew, eh = empty_desk.size
-    desk_ref = Image.new("RGBA", (cell_w, cell_h), (0, 0, 0, 0))
-    ref_ox = (cell_w - ew) // 2
-    ref_oy = cell_h - 2 - eh
-    desk_ref.paste(empty_desk, (ref_ox, ref_oy), empty_desk)
-    ref_px = desk_ref.load()
-
-    for r, c, cropped in cells:
-        nw, nh = cropped.size
-        buf = Image.new("RGBA", (cell_w, cell_h), (0, 0, 0, 0))
-        ox = (cell_w - nw) // 2
-        oy = cell_h - 2 - nh
-        buf.paste(cropped, (ox, oy), cropped)
-        bpx = buf.load()
-
-        for y in range(cell_h):
-            for x in range(cell_w):
-                pr, pg, pb, pa = bpx[x, y]
-                if pa == 0:
-                    continue
-                if r == 0 and c == 0:
-                    qr, qg, qb = quantize_desk_pixel(pr, pg, pb)
-                    bpx[x, y] = (qr, qg, qb, 255)
-                    continue
-
-                # Check if this pixel belongs to the uncovered keyboard/mousepad from cell(0,0)
-                is_desk_prop = False
-                if y >= cell_h - eh - 2:
-                    for dy in (-2, -1, 0, 1, 2):
-                        ny = y + dy
-                        if not (0 <= ny < cell_h):
-                            continue
-                        for dx in (-2, -1, 0, 1, 2):
-                            nx = x + dx
-                            if not (0 <= nx < cell_w):
-                                continue
-                            rr, rg, rb, ra = ref_px[nx, ny]
-                            if ra > 0:
-                                ref_luma = 0.299 * rr + 0.587 * rg + 0.114 * rb
-                                thresh = 98 if ref_luma > 105 else 68
-                                if color_dist((pr, pg, pb), (rr, rg, rb)) < thresh:
-                                    is_desk_prop = True
-                                    break
-                        if is_desk_prop:
-                            break
-
-                if is_desk_prop:
-                    qr, qg, qb = quantize_desk_pixel(pr, pg, pb)
-                else:
-                    qr, qg, qb = quantize_cat_pixel(pr, pg, pb)
-                bpx[x, y] = (qr, qg, qb, 255)
-
-        sheet.paste(buf, (c * cell_w, r * cell_h), buf)
+    for (c, r), cell in cells.items():
+        sheet.paste(cell, (c * cell_w, r * cell_h), cell)
 
     sheet.save(OUT_DIR / "desk.png")
     print(f"Saved {OUT_DIR / 'desk.png'} ({sheet.size})")
@@ -360,6 +622,12 @@ def build_roam() -> None:
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Build MeoMeo sprite sheets.")
+    parser.add_argument("--desk-only", action="store_true", help="Only rebuild assets/sprites/desk.png")
+    parser.add_argument("--all", action="store_true", help="Rebuild both desk.png and roam.png")
+    args = parser.parse_args()
+
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     build_desk()
-    build_roam()
+    if args.all or (not args.desk_only and ROAM_SRC.exists()):
+        build_roam()

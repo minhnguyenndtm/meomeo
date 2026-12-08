@@ -17,14 +17,29 @@ pub enum BubbleKind {
     None,
     Heart,
     Zzz,
+    MusicNote,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum DeskSubPose {
     Typing,
     Idle,
-    Hunting,
+    Hunting(Facing),
     Dozing,
+    ListeningMusic { beat_phase: f32 },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LeftPawMode {
+    Raised,
+    SlapKeyboard,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RightPawMode {
+    Raised,
+    SlapKeyboardLeft,
+    SlapKeyboardRight,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,11 +63,14 @@ pub struct Pose {
     pub lie_intensity: f32,
     pub head_yaw: f32,
     pub head_pitch: f32,
+    pub gaze: (f32, f32),
     pub ear_perk: f32,
     /// 0.0 = closed happy/sleeping eyes, 1.0 = open.
     pub eye_open: f32,
     /// 1.0 = normal slit/oval, 2.2 = hunting boba pupils.
     pub pupil_scale: f32,
+    pub left_paw_mode: LeftPawMode,
+    pub right_paw_mode: RightPawMode,
     /// Desk canvas coordinates for viewer-right paw (cat's left paw, on keyboard).
     pub desk_kb_paw: (f32, f32),
     pub desk_kb_paw_press: f32,
@@ -81,9 +99,12 @@ impl Default for Pose {
             lie_intensity: 0.0,
             head_yaw: 0.0,
             head_pitch: 0.0,
+            gaze: (0.0, 0.0),
             ear_perk: 0.0,
             eye_open: 1.0,
             pupil_scale: 1.0,
+            left_paw_mode: LeftPawMode::Raised,
+            right_paw_mode: RightPawMode::Raised,
             desk_kb_paw: (212.0, 232.0),
             desk_kb_paw_press: 0.0,
             desk_mouse_paw: (76.0, 252.0),

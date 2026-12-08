@@ -3,15 +3,28 @@ pub mod props;
 pub mod sprites;
 
 use meomeo_core::brain::{DESK_CANVAS_H, DESK_CANVAS_W, ROAM_CANVAS_H, ROAM_CANVAS_W};
-use meomeo_core::pose::{DeskSubPose, Facing, RoamSubPose, ViewMode};
+use meomeo_core::pose::{DeskSubPose, Facing, LeftPawMode, RightPawMode, RoamSubPose, ViewMode};
 use meomeo_core::{BubbleKind, KeyboardState, Pose, SkinId};
 use tiny_skia::{Color, Paint, Pixmap, Transform};
 
 use props::{draw_bubble, rounded_rect_path};
 use sprites::{
-    blit_cell_nearest, desk_sheet, draw_pixel_ground_shadow, roam_sheet, DESK_CELL_H, DESK_CELL_W,
+    blit_cell_nearest, composite_cell_onto, desk_sheet, draw_dynamic_desk_eyes,
+    draw_pixel_ground_shadow, draw_relaxed_music_eyes, roam_sheet, DESK_CELL_H, DESK_CELL_W,
     ROAM_CELL_H, ROAM_CELL_W,
 };
+
+fn checked_canvas_dims(base_w: f32, base_h: f32, pixel_scale: f32) -> Option<(u32, u32)> {
+    if !pixel_scale.is_finite() || pixel_scale <= 0.0 {
+        return None;
+    }
+    let w = (base_w * pixel_scale).round();
+    let h = (base_h * pixel_scale).round();
+    if !w.is_finite() || !h.is_finite() || w < 1.0 || h < 1.0 || w > 8192.0 || h > 8192.0 {
+        return None;
+    }
+    Some((w as u32, h as u32))
+}
 
 /// Renders the DeskWindow using crisp 3x integer-scaled pixel art sprites + keycap pop-ups.
 /// Output `Pixmap` is premultiplied RGBA; call `rgba_to_bgra` before `UpdateLayeredWindow`.
@@ -24,56 +37,144 @@ pub fn render_desk(
     bubble_phase: f32,
     pixel_scale: f32,
 ) -> Option<Pixmap> {
-    let w = (DESK_CANVAS_W * pixel_scale).round().max(1.0) as u32;
-    let h = (DESK_CANVAS_H * pixel_scale).round().max(1.0) as u32;
+    let (w, h) = checked_canvas_dims(DESK_CANVAS_W, DESK_CANVAS_H, pixel_scale)?;
     let mut pixmap = Pixmap::new(w, h)?;
     let tf = Transform::from_scale(pixel_scale, pixel_scale);
 
-    // 3x2 grid: (0,0) empty desk, (1,0) idle, (2,0) typing, (0,1) click, (1,1) hunting, (2,1) dozing
-    let (col, row) = if !draw_cat {
-        (0, 0)
-    } else {
-        match pose.desk_sub {
-            DeskSubPose::Hunting => (1, 1),
-            DeskSubPose::Dozing => (2, 1),
-            DeskSubPose::Typing => {
-                if kb.mouse_left_down || kb.mouse_right_down {
-                    (0, 1)
-                } else if pose.desk_kb_paw_press > 0.25 {
-                    (2, 0)
-                } else {
-                    (1, 0)
-                }
-            }
-            DeskSubPose::Idle => {
-                if pose.eye_open < 0.25 {
-                    (2, 1)
-                } else {
-                    (1, 0)
-                }
-            }
-        }
-    };
+    let mut native = Pixmap::new(DESK_CELL_W, DESK_CELL_H)?;
+    let sheet = desk_sheet();
 
-    // 100x80 at exact 3x zoom -> 300x240 centered on 360x320 at (30, 64)
-    blit_cell_nearest(
-        &mut pixmap,
-        desk_sheet(),
-        col,
-        row,
+    if draw_cat {
+        let (body_col, body_row, flip_body, hunting, head_dx, head_dy, is_music) =
+            match pose.desk_sub {
+                DeskSubPose::Hunting(facing) => (3, 0, facing == Facing::Left, true, 0, 0, false),
+                DeskSubPose::Dozing => (2, 0, false, false, 0, 0, false),
+                DeskSubPose::ListeningMusic { beat_phase } => {
+                    let s = beat_phase.sin();
+                    let dy = if s > 0.25 {
+                        1
+                    } else if s < -0.65 {
+                        -1
+                    } else {
+                        0
+                    };
+                    let dx = ((beat_phase * 0.5).sin() * 1.1).round().clamp(-1.0, 1.0) as i32;
+                    (1, 0, false, false, dx, dy, true)
+                }
+                DeskSubPose::Typing | DeskSubPose::Idle => {
+                    let row_col = if pose.eye_open < 0.25 { (2, 0) } else { (1, 0) };
+                    (row_col.0, row_col.1, false, false, 0, 0, false)
+                }
+            };
+
+        // Layer 1: Cat body + head (bobbing with beat in ListeningMusic; masked cleanly below y=45)
+        composite_cell_onto(
+            &mut native,
+            sheet,
+            body_col,
+            body_row,
+            DESK_CELL_W,
+            DESK_CELL_H,
+            head_dx,
+            head_dy,
+            flip_body,
+            Some(50),
+            skin,
+        );
+
+        // Layer 2: Eyes + optional LED headphones overlay
+        if is_music {
+            draw_relaxed_music_eyes(&mut native, skin, head_dx, head_dy);
+            composite_cell_onto(
+                &mut native,
+                sheet,
+                3,
+                2,
+                DESK_CELL_W,
+                DESK_CELL_H,
+                head_dx,
+                head_dy,
+                false,
+                None,
+                SkinId::Black,
+            );
+        } else if pose.eye_open >= 0.25 && !matches!(pose.desk_sub, DeskSubPose::Dozing) {
+            draw_dynamic_desk_eyes(&mut native, skin, pose.gaze, hunting, flip_body);
+        }
+    }
+
+    // Layer 3: Desk edge + large horizontal RGB keyboard (drawn after body so y>=45 cleanly masks bobbing)
+    composite_cell_onto(
+        &mut native,
+        sheet,
+        0,
+        0,
         DESK_CELL_W,
         DESK_CELL_H,
-        30.0,
-        64.0,
-        3.0,
+        0,
+        0,
         false,
-        skin,
-        tf,
+        None,
+        SkinId::Black,
     );
 
     if draw_cat {
+        // Layer 4: Viewer-left paw (raised with toe beans or slapping left half of keyboard)
+        let (l_col, l_row) = match pose.left_paw_mode {
+            LeftPawMode::Raised => (2, 1),
+            LeftPawMode::SlapKeyboard => (3, 1),
+        };
+        composite_cell_onto(
+            &mut native,
+            sheet,
+            l_col,
+            l_row,
+            DESK_CELL_W,
+            DESK_CELL_H,
+            0,
+            0,
+            false,
+            None,
+            skin,
+        );
+
+        // Layer 5: Viewer-right paw (raised with toe beans or slapping keyboard)
+        let (r_col, r_row) = match pose.right_paw_mode {
+            RightPawMode::Raised => (0, 2),
+            RightPawMode::SlapKeyboardLeft => (1, 2),
+            RightPawMode::SlapKeyboardRight => (2, 2),
+        };
+        composite_cell_onto(
+            &mut native,
+            sheet,
+            r_col,
+            r_row,
+            DESK_CELL_W,
+            DESK_CELL_H,
+            0,
+            0,
+            false,
+            None,
+            skin,
+        );
+    }
+
+    // 100x80 at exact 3x zoom -> 300x240 centered on 360x320 at (30, 64)
+    let paint = tiny_skia::PixmapPaint {
+        quality: tiny_skia::FilterQuality::Nearest,
+        ..Default::default()
+    };
+    let draw_tf = tf.pre_translate(30.0, 64.0).pre_scale(3.0, 3.0);
+    pixmap.draw_pixmap(0, 0, native.as_ref(), &paint, draw_tf, None);
+
+    if draw_cat {
         draw_desk_key_popups(&mut pixmap, kb, tf);
-        draw_bubble(&mut pixmap, bubble, bubble_phase, (254.0, 96.0), tf);
+        let bubble_anchor = if matches!(bubble, BubbleKind::MusicNote) {
+            (242.0, 78.0)
+        } else {
+            (246.0, 94.0)
+        };
+        draw_bubble(&mut pixmap, bubble, bubble_phase, bubble_anchor, tf);
     }
 
     Some(pixmap)
@@ -91,11 +192,20 @@ fn draw_desk_key_popups(pixmap: &mut Pixmap, kb: &KeyboardState, tf: Transform) 
         if a < 8 {
             continue;
         }
-        let px = 172.0 + ((pop.x - 103.0) / 184.0).clamp(0.0, 1.0) * 144.0;
+        let raw_px = 172.0 + ((pop.x - 103.0) / 184.0).clamp(0.0, 1.0) * 144.0;
         let py = 240.0 - t * 26.0;
-        let w = (pop.label.len() as f32 * 7.5 + 12.0).max(22.0);
+        let text_w = font::measure_text_width(&pop.label, 1.4);
+        let w = (text_w + 14.0).max(24.0);
+        let half_w = w * 0.5;
+        let min_x = half_w + 6.0;
+        let max_x = DESK_CANVAS_W - half_w - 6.0;
+        let px = if min_x <= max_x {
+            raw_px.clamp(min_x, max_x)
+        } else {
+            DESK_CANVAS_W * 0.5
+        };
         let h = 16.0;
-        if let Some(pill) = rounded_rect_path(px - w * 0.5, py - h * 0.5, w, h, 3.0) {
+        if let Some(pill) = rounded_rect_path(px - half_w, py - h * 0.5, w, h, 3.0) {
             let mut p = Paint {
                 anti_alias: false,
                 ..Default::default()
@@ -115,7 +225,7 @@ fn draw_desk_key_popups(pixmap: &mut Pixmap, kb: &KeyboardState, tf: Transform) 
         }
         font::draw_text_centered(
             pixmap,
-            pop.label,
+            &pop.label,
             px,
             py + 0.5,
             1.4,
@@ -133,8 +243,7 @@ pub fn render_roam(
     bubble_phase: f32,
     pixel_scale: f32,
 ) -> Option<Pixmap> {
-    let w = (ROAM_CANVAS_W * pixel_scale).round().max(1.0) as u32;
-    let h = (ROAM_CANVAS_H * pixel_scale).round().max(1.0) as u32;
+    let (w, h) = checked_canvas_dims(ROAM_CANVAS_W, ROAM_CANVAS_H, pixel_scale)?;
     let mut pixmap = Pixmap::new(w, h)?;
     let tf = Transform::from_scale(pixel_scale, pixel_scale);
 

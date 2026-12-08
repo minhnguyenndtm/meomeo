@@ -129,7 +129,7 @@ impl PhysicalKey {
             Self::Semicolon => ";",
             Self::Quote => "'",
             Self::Enter => "ENT",
-            Self::LeftShift | Self::RightShift => "SHF",
+            Self::LeftShift | Self::RightShift => "SHIFT",
             Self::Z => "Z",
             Self::X => "X",
             Self::C => "C",
@@ -140,7 +140,7 @@ impl PhysicalKey {
             Self::Comma => ",",
             Self::Period => ".",
             Self::Slash => "/",
-            Self::LeftControl | Self::RightControl => "CTL",
+            Self::LeftControl | Self::RightControl => "CTRL",
             Self::LeftAlt | Self::RightAlt => "ALT",
             Self::LeftWin | Self::RightWin => "WIN",
             Self::Space => "SPC",
@@ -161,6 +161,20 @@ impl PhysicalKey {
             Self::F11 => "F11",
             Self::F12 => "F12",
         }
+    }
+
+    pub fn is_modifier(self) -> bool {
+        matches!(
+            self,
+            Self::LeftControl
+                | Self::RightControl
+                | Self::LeftAlt
+                | Self::RightAlt
+                | Self::LeftShift
+                | Self::RightShift
+                | Self::LeftWin
+                | Self::RightWin
+        )
     }
 
     /// Maps extra keys onto one of the 61 physical keycaps drawn on the mini keyboard.
@@ -192,6 +206,7 @@ impl PhysicalKey {
                 0x1C => return Some(Self::Enter),
                 0x1D => return Some(Self::RightControl),
                 0x35 => return Some(Self::Slash),
+                0x36 => return Some(Self::RightShift),
                 0x38 => return Some(Self::RightAlt),
                 0x48 => return Some(Self::ArrowUp),
                 0x4B => return Some(Self::ArrowLeft),
@@ -321,15 +336,39 @@ impl PhysicalKey {
                 ];
                 Some(LETTERS[(vk - 0x41) as usize])
             }
+            0x09 => Some(Self::Tab),
+            0x10 => Some(if scan == 0x36 {
+                Self::RightShift
+            } else {
+                Self::LeftShift
+            }),
+            0x11 => Some(if extended {
+                Self::RightControl
+            } else {
+                Self::LeftControl
+            }),
+            0x12 => Some(if extended {
+                Self::RightAlt
+            } else {
+                Self::LeftAlt
+            }),
+            0x1B => Some(Self::Escape),
             0x20 => Some(Self::Space),
             0x0D => Some(Self::Enter),
             0x08 => Some(Self::Backspace),
             0x2E => Some(Self::Delete),
-            0x1B => Some(Self::Escape),
-            0x26 => Some(Self::ArrowUp),
-            0x28 => Some(Self::ArrowDown),
             0x25 => Some(Self::ArrowLeft),
+            0x26 => Some(Self::ArrowUp),
             0x27 => Some(Self::ArrowRight),
+            0x28 => Some(Self::ArrowDown),
+            0x5B => Some(Self::LeftWin),
+            0x5C => Some(Self::RightWin),
+            0xA0 => Some(Self::LeftShift),
+            0xA1 => Some(Self::RightShift),
+            0xA2 => Some(Self::LeftControl),
+            0xA3 => Some(Self::RightControl),
+            0xA4 => Some(Self::LeftAlt),
+            0xA5 => Some(Self::RightAlt),
             _ => None,
         }
     }
@@ -494,17 +533,22 @@ pub enum InputEvent {
     Wheel,
 }
 
+pub const MODIFIER_STUCK_TIMEOUT_SECS: f32 = 2.5;
+
 #[derive(Debug, Clone)]
 pub struct KeyPopup {
-    pub label: &'static str,
+    pub label: String,
     pub x: f32,
     pub y: f32,
     pub age: f32,
+    pub is_modifier_only: bool,
 }
 
 #[derive(Debug, Default)]
 pub struct KeyboardState {
+    pub pressed_physical: HashSet<PhysicalKey>,
     pub pressed_visual: HashSet<PhysicalKey>,
+    modifier_idle_ages: Vec<(PhysicalKey, f32)>,
     pub last_pressed: Option<PhysicalKey>,
     pub popups: Vec<KeyPopup>,
     pub mouse_left_down: bool,
@@ -520,30 +564,150 @@ pub struct KeyboardState {
 }
 
 impl KeyboardState {
+    pub fn has_any_modifier_pressed(&self) -> bool {
+        !self.modifier_idle_ages.is_empty()
+    }
+
+    pub fn is_key_pressed(&self, pk: PhysicalKey) -> bool {
+        self.pressed_physical.contains(&pk)
+    }
+
+    pub fn refresh_modifier(&mut self, pk: PhysicalKey) {
+        if pk.is_modifier() && self.pressed_physical.contains(&pk) {
+            self.refresh_modifier_age(pk);
+        }
+    }
+
+    pub fn release_key(&mut self, pk: PhysicalKey) {
+        self.pressed_physical.remove(&pk);
+        self.modifier_idle_ages.retain(|(m, _)| *m != pk);
+        let vis = pk.visual_key();
+        if !self
+            .pressed_physical
+            .iter()
+            .any(|other| other.visual_key() == vis)
+        {
+            self.pressed_visual.remove(&vis);
+        }
+    }
+
+    fn refresh_modifier_age(&mut self, pk: PhysicalKey) {
+        if let Some((_, age)) = self.modifier_idle_ages.iter_mut().find(|(m, _)| *m == pk) {
+            *age = 0.0;
+        } else {
+            self.modifier_idle_ages.push((pk, 0.0));
+        }
+    }
+
+    fn refresh_all_modifier_ages(&mut self) {
+        for (_, age) in &mut self.modifier_idle_ages {
+            *age = 0.0;
+        }
+    }
+
+    fn active_modifier_prefix(&self) -> Vec<&'static str> {
+        let mut parts = Vec::with_capacity(4);
+        if self.pressed_physical.contains(&PhysicalKey::LeftControl)
+            || self.pressed_physical.contains(&PhysicalKey::RightControl)
+        {
+            parts.push("CTRL");
+        }
+        if self.pressed_physical.contains(&PhysicalKey::LeftAlt)
+            || self.pressed_physical.contains(&PhysicalKey::RightAlt)
+        {
+            parts.push("ALT");
+        }
+        if self.pressed_physical.contains(&PhysicalKey::LeftShift)
+            || self.pressed_physical.contains(&PhysicalKey::RightShift)
+        {
+            parts.push("SHIFT");
+        }
+        if self.pressed_physical.contains(&PhysicalKey::LeftWin)
+            || self.pressed_physical.contains(&PhysicalKey::RightWin)
+        {
+            parts.push("WIN");
+        }
+        parts
+    }
+
+    fn push_popup(&mut self, popup: KeyPopup) {
+        // Avoid overflowing popups during fast typing.
+        if self.popups.len() >= 6 {
+            self.popups.remove(0);
+        }
+        self.popups.push(popup);
+    }
+
     pub fn push_event(&mut self, ev: InputEvent) {
         self.any_activity = true;
         match ev {
             InputEvent::KeyDown { scan, vk, extended } => {
                 self.wake_action = true;
                 if let Some(pk) = PhysicalKey::from_windows_raw(scan, extended, vk) {
-                    let vis = pk.visual_key();
-                    let is_new_press = self.pressed_visual.insert(vis);
-                    if is_new_press {
-                        self.total_keystrokes += 1;
-                        self.last_pressed = Some(pk);
-                        let (kx, ky) = find_keycap(pk)
-                            .map(|c| c.desk_center())
-                            .unwrap_or((195.0, 265.0));
-                        // Avoid overflowing popups during fast typing.
-                        if self.popups.len() >= 6 {
-                            self.popups.remove(0);
+                    let is_new_press = self.pressed_physical.insert(pk);
+                    self.pressed_visual.insert(pk.visual_key());
+                    if pk.is_modifier() {
+                        self.refresh_modifier_age(pk);
+                    }
+                    if !is_new_press {
+                        return;
+                    }
+                    self.total_keystrokes += 1;
+                    self.last_pressed = Some(pk);
+                    let (kx, ky) = find_keycap(pk)
+                        .map(|c| c.desk_center())
+                        .unwrap_or((195.0, 265.0));
+
+                    if pk.is_modifier() {
+                        let label = self.active_modifier_prefix().join("+");
+                        if let Some(last) = self.popups.last_mut() {
+                            if last.is_modifier_only && last.age < 0.45 {
+                                last.label = label;
+                                last.x = kx;
+                                last.y = ky - 8.0;
+                                last.age = 0.0;
+                                return;
+                            }
                         }
-                        self.popups.push(KeyPopup {
-                            label: pk.label(),
+                        self.push_popup(KeyPopup {
+                            label,
                             x: kx,
                             y: ky - 8.0,
                             age: 0.0,
+                            is_modifier_only: true,
                         });
+                    } else {
+                        let mut parts = self.active_modifier_prefix();
+                        if !parts.is_empty() {
+                            self.refresh_all_modifier_ages();
+                            parts.push(pk.label());
+                            let label = parts.join("+");
+                            if let Some(last) = self.popups.last_mut() {
+                                if last.is_modifier_only && last.age < 0.55 {
+                                    last.label = label;
+                                    last.x = kx;
+                                    last.y = ky - 8.0;
+                                    last.age = 0.0;
+                                    last.is_modifier_only = false;
+                                    return;
+                                }
+                            }
+                            self.push_popup(KeyPopup {
+                                label,
+                                x: kx,
+                                y: ky - 8.0,
+                                age: 0.0,
+                                is_modifier_only: false,
+                            });
+                        } else {
+                            self.push_popup(KeyPopup {
+                                label: pk.label().to_string(),
+                                x: kx,
+                                y: ky - 8.0,
+                                age: 0.0,
+                                is_modifier_only: false,
+                            });
+                        }
                     }
                 } else {
                     self.total_keystrokes += 1;
@@ -551,7 +715,7 @@ impl KeyboardState {
             }
             InputEvent::KeyUp { scan, vk, extended } => {
                 if let Some(pk) = PhysicalKey::from_windows_raw(scan, extended, vk) {
-                    self.pressed_visual.remove(&pk.visual_key());
+                    self.release_key(pk);
                 }
             }
             InputEvent::MouseMove { dx, dy } => {
@@ -579,6 +743,17 @@ impl KeyboardState {
             p.age += dt;
         }
         self.popups.retain(|p| p.age < 0.65);
+
+        let mut expired = Vec::new();
+        for (pk, age) in &mut self.modifier_idle_ages {
+            *age += dt;
+            if *age >= MODIFIER_STUCK_TIMEOUT_SECS {
+                expired.push(*pk);
+            }
+        }
+        for pk in expired {
+            self.release_key(pk);
+        }
     }
 
     /// Extracts a snapshot for `CatBrain::tick` and clears per-tick deltas/flags.
@@ -651,5 +826,204 @@ mod tests {
         for (i, sum) in row_sums.iter().enumerate() {
             assert!((sum - 15.0).abs() < 1e-4, "row {i} width sum was {sum}");
         }
+    }
+
+    #[test]
+    fn alt_tab_chord_replaces_modifier_popup_and_blocks_key_repeat() {
+        let mut kb = KeyboardState::default();
+        // LeftAlt down + key-repeat
+        kb.push_event(InputEvent::KeyDown {
+            scan: 0x38,
+            vk: 0xA4,
+            extended: false,
+        });
+        kb.push_event(InputEvent::KeyDown {
+            scan: 0x38,
+            vk: 0xA4,
+            extended: false,
+        });
+        assert_eq!(kb.total_keystrokes, 1);
+        assert_eq!(kb.popups.len(), 1);
+        assert_eq!(kb.popups[0].label, "ALT");
+
+        // Tab down + key-repeat while LeftAlt is held
+        kb.push_event(InputEvent::KeyDown {
+            scan: 0x0F,
+            vk: 0x09,
+            extended: false,
+        });
+        kb.push_event(InputEvent::KeyDown {
+            scan: 0x0F,
+            vk: 0x09,
+            extended: false,
+        });
+        assert_eq!(kb.total_keystrokes, 2);
+        assert_eq!(kb.popups.len(), 1);
+        assert_eq!(kb.popups[0].label, "ALT+TAB");
+
+        // Release both
+        kb.push_event(InputEvent::KeyUp {
+            scan: 0x0F,
+            vk: 0x09,
+            extended: false,
+        });
+        kb.push_event(InputEvent::KeyUp {
+            scan: 0x38,
+            vk: 0xA4,
+            extended: false,
+        });
+        assert!(kb.pressed_physical.is_empty());
+        assert!(kb.pressed_visual.is_empty());
+        assert!(!kb.has_any_modifier_pressed());
+    }
+
+    #[test]
+    fn multi_modifier_chords_format_canonically() {
+        let mut kb = KeyboardState::default();
+        // Ctrl + Shift + S
+        kb.push_event(InputEvent::KeyDown {
+            scan: 0x1D,
+            vk: 0xA2,
+            extended: false,
+        });
+        kb.push_event(InputEvent::KeyDown {
+            scan: 0x2A,
+            vk: 0xA0,
+            extended: false,
+        });
+        kb.push_event(InputEvent::KeyDown {
+            scan: 0x1F,
+            vk: b'S' as u16,
+            extended: false,
+        });
+        assert_eq!(kb.popups.len(), 1);
+        assert_eq!(kb.popups[0].label, "CTRL+SHIFT+S");
+
+        kb.push_event(InputEvent::KeyUp {
+            scan: 0x1F,
+            vk: b'S' as u16,
+            extended: false,
+        });
+        kb.push_event(InputEvent::KeyUp {
+            scan: 0x2A,
+            vk: 0xA0,
+            extended: false,
+        });
+        kb.push_event(InputEvent::KeyUp {
+            scan: 0x1D,
+            vk: 0xA2,
+            extended: false,
+        });
+
+        // Win + D
+        kb.push_event(InputEvent::KeyDown {
+            scan: 0x5B,
+            vk: 0x5B,
+            extended: true,
+        });
+        kb.push_event(InputEvent::KeyDown {
+            scan: 0x20,
+            vk: b'D' as u16,
+            extended: false,
+        });
+        assert_eq!(kb.popups.len(), 2);
+        assert_eq!(kb.popups[1].label, "WIN+D");
+    }
+
+    #[test]
+    fn stuck_modifier_auto_releases_after_timeout() {
+        let mut kb = KeyboardState::default();
+        kb.push_event(InputEvent::KeyDown {
+            scan: 0x38,
+            vk: 0xA4,
+            extended: false,
+        });
+        assert!(kb.has_any_modifier_pressed());
+
+        kb.advance_popups(MODIFIER_STUCK_TIMEOUT_SECS + 0.1);
+        assert!(!kb.has_any_modifier_pressed());
+        assert!(kb.pressed_physical.is_empty());
+
+        kb.push_event(InputEvent::KeyDown {
+            scan: 0x1E,
+            vk: b'A' as u16,
+            extended: false,
+        });
+        assert_eq!(kb.popups.len(), 1);
+        assert_eq!(kb.popups[0].label, "A");
+    }
+
+    #[test]
+    fn maps_tab_and_all_modifiers() {
+        assert_eq!(
+            PhysicalKey::from_windows_raw(0x0F, false, 0x09),
+            Some(PhysicalKey::Tab)
+        );
+        assert_eq!(
+            PhysicalKey::from_windows_raw(0, false, 0x09),
+            Some(PhysicalKey::Tab)
+        );
+        assert_eq!(
+            PhysicalKey::from_windows_raw(0x38, false, 0xA4),
+            Some(PhysicalKey::LeftAlt)
+        );
+        assert_eq!(
+            PhysicalKey::from_windows_raw(0x38, true, 0xA5),
+            Some(PhysicalKey::RightAlt)
+        );
+        assert_eq!(
+            PhysicalKey::from_windows_raw(0x1D, false, 0xA2),
+            Some(PhysicalKey::LeftControl)
+        );
+        assert_eq!(
+            PhysicalKey::from_windows_raw(0x1D, true, 0xA3),
+            Some(PhysicalKey::RightControl)
+        );
+        assert_eq!(
+            PhysicalKey::from_windows_raw(0x2A, false, 0xA0),
+            Some(PhysicalKey::LeftShift)
+        );
+        assert_eq!(
+            PhysicalKey::from_windows_raw(0x36, false, 0xA1),
+            Some(PhysicalKey::RightShift)
+        );
+        assert_eq!(
+            PhysicalKey::from_windows_raw(0x5B, true, 0x5B),
+            Some(PhysicalKey::LeftWin)
+        );
+        assert_eq!(
+            PhysicalKey::from_windows_raw(0x5C, true, 0x5C),
+            Some(PhysicalKey::RightWin)
+        );
+        // VK-only fallback
+        assert_eq!(
+            PhysicalKey::from_windows_raw(0, true, 0x12),
+            Some(PhysicalKey::RightAlt)
+        );
+        assert_eq!(
+            PhysicalKey::from_windows_raw(0, false, 0x11),
+            Some(PhysicalKey::LeftControl)
+        );
+    }
+
+    #[test]
+    fn refreshed_modifier_does_not_timeout_while_held() {
+        let mut kb = KeyboardState::default();
+        kb.push_event(InputEvent::KeyDown {
+            scan: 0x38,
+            vk: 0xA4,
+            extended: false,
+        });
+        kb.advance_popups(2.0);
+        kb.refresh_modifier(PhysicalKey::LeftAlt);
+        kb.advance_popups(1.0);
+        assert!(kb.is_key_pressed(PhysicalKey::LeftAlt));
+
+        kb.push_event(InputEvent::KeyDown {
+            scan: 0x0F,
+            vk: 0x09,
+            extended: false,
+        });
+        assert_eq!(kb.popups.last().map(|p| p.label.as_str()), Some("ALT+TAB"));
     }
 }

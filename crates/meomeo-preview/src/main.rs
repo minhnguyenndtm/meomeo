@@ -1,7 +1,9 @@
 use std::fs;
 use std::path::Path;
 
-use meomeo_core::pose::{DeskSubPose, Facing, Pose, RoamSubPose, ViewMode};
+use meomeo_core::pose::{
+    DeskSubPose, Facing, LeftPawMode, Pose, RightPawMode, RoamSubPose, ViewMode,
+};
 use meomeo_core::{BubbleKind, InputEvent, KeyboardState, SkinId};
 use meomeo_render::{render_desk, render_roam};
 use tiny_skia::{Pixmap, Transform};
@@ -39,10 +41,10 @@ fn generate_app_icon(out_ico: &Path) {
     let mut dir = ico::IconDir::new(ico::ResourceType::Icon);
     for size in [16u32, 32, 48, 64, 256] {
         let mut icon_pm = Pixmap::new(size, size).expect("icon pixmap");
-        // Crop region centered on the pixel cat head at (196, 138) with 118x118 logical size
+        // Crop region centered on the pixel cat head at (180, 138) with 118x118 logical size
         let crop_logical = 118.0f32;
         let scale = size as f32 / (crop_logical * 2.0);
-        let cx = 196.0 * 2.0;
+        let cx = 180.0 * 2.0;
         let cy = 138.0 * 2.0;
         let tf = Transform::from_translate(
             (size as f32 * 0.5) - cx * scale,
@@ -84,7 +86,7 @@ fn main() {
         save_pixmap(&pm, &out_dir.join("desk_idle.png"));
     }
 
-    // Typing pose (pressing W & popup)
+    // Typing pose (two-paw typing on keyboard + popup)
     kb.push_event(InputEvent::KeyDown {
         scan: 0x11,
         vk: b'W' as u16,
@@ -93,8 +95,9 @@ fn main() {
     let snap = kb.take_snapshot();
     let typing_pose = Pose {
         desk_sub: DeskSubPose::Typing,
-        head_yaw: -0.35,
-        head_pitch: 0.2,
+        gaze: (0.4, 0.5),
+        left_paw_mode: LeftPawMode::SlapKeyboard,
+        right_paw_mode: RightPawMode::SlapKeyboardRight,
         desk_kb_paw: snap.last_key_pos.unwrap_or((220.0, 254.0)),
         desk_kb_paw_press: 1.0,
         ..Pose::default()
@@ -111,30 +114,50 @@ fn main() {
         save_pixmap(&pm, &out_dir.join("desk_typing.png"));
     }
 
-    // Hunting pose (big boba pupils, crouch)
+    // Hunting poses (Left & Right)
     let kb_empty = KeyboardState::default();
-    let hunt_pose = Pose {
-        desk_sub: DeskSubPose::Hunting,
-        body_squash: 0.80,
-        body_dy: 4.0,
-        ear_perk: 1.0,
-        pupil_scale: 2.15,
-        head_yaw: 0.3,
-        head_pitch: -0.1,
-        tail_amp: 1.35,
-        tail_phase: 1.2,
+    for (fname, facing, gx) in [
+        ("desk_hunting_right.png", Facing::Right, 0.85f32),
+        ("desk_hunting_left.png", Facing::Left, -0.85f32),
+    ] {
+        let hunt_pose = Pose {
+            desk_sub: DeskSubPose::Hunting(facing),
+            body_squash: 0.80,
+            body_dy: 4.0,
+            ear_perk: 1.0,
+            pupil_scale: 2.15,
+            gaze: (gx, 0.1),
+            ..Pose::default()
+        };
+        if let Some(pm) = render_desk(
+            &hunt_pose,
+            &kb_empty,
+            SkinId::Black,
+            true,
+            BubbleKind::None,
+            0.0,
+            2.0,
+        ) {
+            save_pixmap(&pm, &out_dir.join(fname));
+        }
+    }
+
+    // Dozing pose
+    let doze_pose = Pose {
+        desk_sub: DeskSubPose::Dozing,
+        eye_open: 0.0,
         ..Pose::default()
     };
     if let Some(pm) = render_desk(
-        &hunt_pose,
+        &doze_pose,
         &kb_empty,
         SkinId::Black,
         true,
-        BubbleKind::None,
-        0.0,
+        BubbleKind::Zzz,
+        0.3,
         2.0,
     ) {
-        save_pixmap(&pm, &out_dir.join("desk_hunting.png"));
+        save_pixmap(&pm, &out_dir.join("desk_dozing.png"));
     }
 
     // Roam poses
@@ -186,6 +209,31 @@ fn main() {
             true,
             BubbleKind::None,
             0.0,
+            2.0,
+        ) {
+            save_pixmap(&pm, &out_dir.join(name));
+        }
+    }
+
+    // ListeningMusic pose across all 4 skins
+    let music_pose = Pose {
+        desk_sub: DeskSubPose::ListeningMusic { beat_phase: 0.9 },
+        eye_open: 0.0,
+        ..Pose::default()
+    };
+    for (name, skin) in [
+        ("desk_music_black.png", SkinId::Black),
+        ("desk_music_orange.png", SkinId::Orange),
+        ("desk_music_white.png", SkinId::White),
+        ("desk_music_grey.png", SkinId::Grey),
+    ] {
+        if let Some(pm) = render_desk(
+            &music_pose,
+            &kb_empty,
+            skin,
+            true,
+            BubbleKind::MusicNote,
+            0.4,
             2.0,
         ) {
             save_pixmap(&pm, &out_dir.join(name));

@@ -1,4 +1,4 @@
-use meomeo_core::{t, Config, Key, Lang, SkinId};
+use meomeo_core::{t, Config, DeskIdleMode, Key, Lang, SkinId};
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{HINSTANCE, HWND, POINT};
 use windows::Win32::UI::Shell::{
@@ -6,15 +6,16 @@ use windows::Win32::UI::Shell::{
     NOTIFYICONDATAW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, LoadIconW, SetForegroundWindow,
-    TrackPopupMenu, HICON, HMENU, MF_CHECKED, MF_POPUP, MF_SEPARATOR, MF_STRING, MF_UNCHECKED,
-    TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_RIGHTBUTTON, WM_APP,
+    AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, IsWindow, LoadIconW,
+    SetForegroundWindow, TrackPopupMenu, HICON, HMENU, MF_CHECKED, MF_POPUP, MF_SEPARATOR,
+    MF_STRING, MF_UNCHECKED, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_RIGHTBUTTON, WM_APP,
 };
 
 pub const WM_TRAYICON: u32 = WM_APP + 1;
 pub const TRAY_ICON_ID: u32 = 1;
 
 pub const CMD_TOGGLE_ROAM: u16 = 1001;
+pub const CMD_TOGGLE_MUSIC: u16 = 1002;
 pub const CMD_SIZE_60: u16 = 1010;
 pub const CMD_SIZE_80: u16 = 1011;
 pub const CMD_SIZE_100: u16 = 1012;
@@ -25,6 +26,9 @@ pub const CMD_IDLE_3: u16 = 1021;
 pub const CMD_IDLE_5: u16 = 1022;
 pub const CMD_IDLE_10: u16 = 1023;
 pub const CMD_IDLE_NEVER: u16 = 1024;
+pub const CMD_IDLE_MODE_MUSIC_DOZE: u16 = 1025;
+pub const CMD_IDLE_MODE_MUSIC_ONLY: u16 = 1026;
+pub const CMD_IDLE_MODE_DOZE_ONLY: u16 = 1027;
 pub const CMD_SKIN_BLACK: u16 = 1030;
 pub const CMD_SKIN_ORANGE: u16 = 1031;
 pub const CMD_SKIN_WHITE: u16 = 1032;
@@ -98,7 +102,15 @@ unsafe fn add_submenu(parent: HMENU, sub: HMENU, label: &str) {
     let _ = AppendMenuW(parent, MF_POPUP, sub.0 as usize, PCWSTR(w.as_ptr()));
 }
 
-pub unsafe fn show_context_menu(hwnd: HWND, cfg: &Config, is_roaming: bool) {
+pub unsafe fn show_context_menu(
+    hwnd: HWND,
+    cfg: &Config,
+    is_roaming: bool,
+    is_listening_music: bool,
+) {
+    if hwnd.0.is_null() || !IsWindow(hwnd).as_bool() {
+        return;
+    }
     let lang = cfg.lang;
     let Ok(menu) = CreatePopupMenu() else {
         return;
@@ -110,6 +122,13 @@ pub unsafe fn show_context_menu(hwnd: HWND, cfg: &Config, is_roaming: bool) {
         t(lang, Key::SendCatRoaming)
     };
     add_item(menu, CMD_TOGGLE_ROAM, roam_label, false);
+
+    let music_label = if is_listening_music {
+        t(lang, Key::StopMusicNow)
+    } else {
+        t(lang, Key::ToggleMusicNow)
+    };
+    add_item(menu, CMD_TOGGLE_MUSIC, music_label, is_listening_music);
     let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
 
     // Size submenu
@@ -140,6 +159,31 @@ pub unsafe fn show_context_menu(hwnd: HWND, cfg: &Config, is_roaming: bool) {
             add_item(sub_idle, id, t(lang, k), cfg.idle_minutes == mins);
         }
         add_submenu(menu, sub_idle, t(lang, Key::IdleTime));
+    }
+
+    // Desk idle behavior submenu
+    if let Ok(sub_behavior) = CreatePopupMenu() {
+        let modes = [
+            (
+                CMD_IDLE_MODE_MUSIC_DOZE,
+                Key::IdleModeMusicThenDoze,
+                DeskIdleMode::MusicThenDoze,
+            ),
+            (
+                CMD_IDLE_MODE_MUSIC_ONLY,
+                Key::IdleModeMusicOnly,
+                DeskIdleMode::MusicOnly,
+            ),
+            (
+                CMD_IDLE_MODE_DOZE_ONLY,
+                Key::IdleModeDozeOnly,
+                DeskIdleMode::DozeOnly,
+            ),
+        ];
+        for (id, k, mode) in modes {
+            add_item(sub_behavior, id, t(lang, k), cfg.desk_idle_mode == mode);
+        }
+        add_submenu(menu, sub_behavior, t(lang, Key::DeskIdleBehavior));
     }
 
     // Skin submenu

@@ -1,6 +1,9 @@
+use crate::config::DeskIdleMode;
 use crate::input::InputSnapshot;
 use crate::math::{lerp, smoothstep, Rng, Spring};
-use crate::pose::{BubbleKind, DeskSubPose, Facing, Pose, RoamSubPose, ViewMode};
+use crate::pose::{
+    BubbleKind, DeskSubPose, Facing, LeftPawMode, Pose, RightPawMode, RoamSubPose, ViewMode,
+};
 
 pub const DESK_CANVAS_W: f32 = 360.0;
 pub const DESK_CANVAS_H: f32 = 320.0;
@@ -10,6 +13,11 @@ pub const ROAM_CANVAS_H: f32 = 200.0;
 const HUNT_ENTER_SPEED_PX_S: f32 = 2500.0;
 const HUNT_ENTER_HOLD_S: f32 = 0.25;
 const HUNT_EXIT_HOLD_S: f32 = 1.2;
+
+const MUSIC_ENTER_IDLE_S: f32 = 10.0;
+const MUSIC_TO_DOZE_IDLE_S: f32 = 45.0;
+const DOZE_ONLY_IDLE_S: f32 = 25.0;
+const MUSIC_BEAT_RAD_S: f32 = (110.0 / 60.0) * std::f32::consts::TAU;
 
 const ROAM_WALK_SPEED_PX_S: f32 = 95.0;
 const RETURN_RUN_SPEED_PX_S: f32 = 210.0;
@@ -35,8 +43,12 @@ pub struct Env<'a> {
     pub work_area: Rect,
     /// Current cursor position in screen pixels.
     pub cursor_pos: (f32, f32),
+    /// Cursor position relative to DeskWindow center in screen pixels.
+    pub cursor_rel: (f32, f32),
     /// Configured idle minutes before roaming (0 = never roam automatically).
     pub idle_minutes: u32,
+    /// Configured behavior while idle on the desk.
+    pub desk_idle_mode: DeskIdleMode,
     /// Current UI scale (0.6..=1.5).
     pub scale: f32,
     pub rng: &'a mut Rng,
@@ -48,6 +60,7 @@ pub enum DeskMode {
     Idle,
     Hunting,
     Dozing,
+    ListeningMusic,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -109,6 +122,10 @@ pub struct CatFrame {
 pub struct CatBrain {
     pub state: BrainState,
     idle_s: f32,
+    desk_action_idle_s: f32,
+    music_beat_phase: f32,
+    manual_music: bool,
+    manual_music_grace_s: f32,
     mouse_speed_ema: f32,
     hunt_above_s: f32,
     hunt_below_s: f32,
@@ -117,6 +134,8 @@ pub struct CatBrain {
     // Smooth springs
     head_yaw: Spring,
     head_pitch: Spring,
+    gaze_x: Spring,
+    gaze_y: Spring,
     kb_paw_x: Spring,
     kb_paw_y: Spring,
     kb_paw_press: Spring,
@@ -127,7 +146,7 @@ pub struct CatBrain {
     pupil_scale: Spring,
     eye_open: Spring,
 
-    // Phases
+    // Phases & two-paw timers
     time_s: f32,
     blink_timer_s: f32,
     blink_progress_s: f32,
@@ -136,6 +155,10 @@ pub struct CatBrain {
     groom_phase: f32,
     mouse_offset_x: f32,
     mouse_offset_y: f32,
+    typing_active_s: f32,
+    left_kb_slap_s: f32,
+    right_kb_slap_s: f32,
+    last_key_pos_x: f32,
 
     // Roam position (top-left of RoamWindow in screen coords)
     roam_x: f32,
@@ -152,12 +175,18 @@ impl CatBrain {
         Self {
             state: BrainState::Desk(DeskMode::Idle),
             idle_s: 0.0,
+            desk_action_idle_s: 0.0,
+            music_beat_phase: 0.0,
+            manual_music: false,
+            manual_music_grace_s: 0.0,
             mouse_speed_ema: 0.0,
             hunt_above_s: 0.0,
             hunt_below_s: 0.0,
             hunting: false,
             head_yaw: Spring::new(0.0),
             head_pitch: Spring::new(0.0),
+            gaze_x: Spring::new(0.0),
+            gaze_y: Spring::new(0.0),
             kb_paw_x: Spring::new(212.0),
             kb_paw_y: Spring::new(232.0),
             kb_paw_press: Spring::new(0.0),
@@ -175,6 +204,10 @@ impl CatBrain {
             groom_phase: 0.0,
             mouse_offset_x: 0.0,
             mouse_offset_y: 0.0,
+            typing_active_s: 0.0,
+            left_kb_slap_s: 0.0,
+            right_kb_slap_s: 0.0,
+            last_key_pos_x: 195.0,
             roam_x: 0.0,
             roam_y: 0.0,
             facing: Facing::Right,
@@ -185,6 +218,32 @@ impl CatBrain {
 
     pub fn is_roaming_or_transitioning(&self) -> bool {
         !matches!(self.state, BrainState::Desk(_))
+    }
+
+    pub fn is_listening_music(&self) -> bool {
+        matches!(self.state, BrainState::Desk(DeskMode::ListeningMusic))
+    }
+
+    pub fn toggle_manual_music(&mut self) {
+        if self.is_listening_music() || self.manual_music {
+            self.manual_music = false;
+            self.manual_music_grace_s = 0.0;
+            self.desk_action_idle_s = 0.0;
+            if matches!(self.state, BrainState::Desk(_)) {
+                self.state = BrainState::Desk(DeskMode::Idle);
+            }
+        } else {
+            self.manual_music = true;
+            self.manual_music_grace_s = 0.25;
+            self.hunting = false;
+            self.hunt_above_s = 0.0;
+            self.hunt_below_s = 0.0;
+            if matches!(self.state, BrainState::Desk(_)) {
+                self.state = BrainState::Desk(DeskMode::ListeningMusic);
+            } else {
+                self.begin_returning();
+            }
+        }
     }
 
     pub fn send_roaming(&mut self, env: &mut Env<'_>) {
@@ -363,6 +422,8 @@ impl CatBrain {
             self.heart_remaining_s = (self.heart_remaining_s - dt).max(0.0);
         }
 
+        self.manual_music_grace_s = (self.manual_music_grace_s - dt).max(0.0);
+
         // Update idle timer
         if snap.any_activity {
             self.idle_s = 0.0;
@@ -375,6 +436,37 @@ impl CatBrain {
         let inst_speed = dist / dt;
         let alpha = 1.0 - (-dt * 12.0).exp();
         self.mouse_speed_ema = lerp(self.mouse_speed_ema, inst_speed, alpha);
+
+        if (snap.pressed_count > 0
+            || snap.mouse_left_down
+            || snap.mouse_right_down
+            || snap.wake_action
+            || self.hunting)
+            && self.manual_music_grace_s <= 0.0
+        {
+            self.desk_action_idle_s = 0.0;
+        } else {
+            self.desk_action_idle_s += dt;
+        }
+
+        // Track two-paw typing slap timers (independent of mouse movement)
+        self.left_kb_slap_s = (self.left_kb_slap_s - dt).max(0.0);
+        self.right_kb_slap_s = (self.right_kb_slap_s - dt).max(0.0);
+        if snap.pressed_count > 0 {
+            self.typing_active_s = 0.75;
+            let kx = snap.last_key_pos.map(|p| p.0).unwrap_or(195.0);
+            self.last_key_pos_x = kx;
+            if snap.active_key_positions.len() >= 2 {
+                self.left_kb_slap_s = 0.12;
+                self.right_kb_slap_s = 0.12;
+            } else if kx < 195.0 {
+                self.left_kb_slap_s = 0.12;
+            } else {
+                self.right_kb_slap_s = 0.12;
+            }
+        } else {
+            self.typing_active_s = (self.typing_active_s - dt).max(0.0);
+        }
 
         if matches!(self.state, BrainState::Desk(_)) {
             if self.mouse_speed_ema >= HUNT_ENTER_SPEED_PX_S {
@@ -402,22 +494,54 @@ impl CatBrain {
                 } else {
                     env.idle_minutes as f32 * 60.0
                 };
-                if self.idle_s >= threshold_s {
+                if self.idle_s >= threshold_s && !self.manual_music {
                     self.begin_leaving(env);
                 } else {
-                    let mode = if self.hunting {
-                        DeskMode::Hunting
-                    } else if snap.pressed_count > 0
+                    let has_input = snap.pressed_count > 0
                         || snap.mouse_left_down
                         || snap.mouse_right_down
-                        || dist > 1.5
-                    {
+                        || snap.wake_action;
+                    let mode = if self.hunting {
+                        self.manual_music = false;
+                        DeskMode::Hunting
+                    } else if self.manual_music && self.manual_music_grace_s > 0.0 {
+                        DeskMode::ListeningMusic
+                    } else if has_input {
+                        self.manual_music = false;
                         DeskMode::Typing
-                    } else if self.idle_s > 25.0 {
-                        DeskMode::Dozing
+                    } else if self.manual_music {
+                        DeskMode::ListeningMusic
                     } else {
-                        DeskMode::Idle
+                        match env.desk_idle_mode {
+                            DeskIdleMode::MusicThenDoze => {
+                                if self.desk_action_idle_s >= MUSIC_TO_DOZE_IDLE_S {
+                                    DeskMode::Dozing
+                                } else if self.desk_action_idle_s >= MUSIC_ENTER_IDLE_S {
+                                    DeskMode::ListeningMusic
+                                } else {
+                                    DeskMode::Idle
+                                }
+                            }
+                            DeskIdleMode::MusicOnly => {
+                                if self.desk_action_idle_s >= MUSIC_ENTER_IDLE_S {
+                                    DeskMode::ListeningMusic
+                                } else {
+                                    DeskMode::Idle
+                                }
+                            }
+                            DeskIdleMode::DozeOnly => {
+                                if self.desk_action_idle_s >= DOZE_ONLY_IDLE_S {
+                                    DeskMode::Dozing
+                                } else {
+                                    DeskMode::Idle
+                                }
+                            }
+                        }
                     };
+                    if mode == DeskMode::ListeningMusic {
+                        self.music_beat_phase = (self.music_beat_phase + dt * MUSIC_BEAT_RAD_S)
+                            .rem_euclid(std::f32::consts::TAU);
+                    }
                     self.state = BrainState::Desk(mode);
                 }
             }
@@ -538,7 +662,11 @@ impl CatBrain {
                         if t >= 1.0 {
                             self.roam_x = hx;
                             self.roam_y = hy;
-                            self.state = BrainState::Desk(DeskMode::Typing);
+                            self.state = BrainState::Desk(if self.manual_music {
+                                DeskMode::ListeningMusic
+                            } else {
+                                DeskMode::Typing
+                            });
                         } else {
                             let s = smoothstep(t);
                             let arc = -4.0 * t * (t - 1.0) * 28.0 * env.scale;
@@ -597,13 +725,26 @@ impl CatBrain {
                 let norm_dx = ((env.cursor_pos.0 - head_screen_x) / 360.0).clamp(-1.0, 1.0);
                 let norm_dy = ((env.cursor_pos.1 - head_screen_y) / 280.0).clamp(-1.0, 1.0);
 
-                let (target_yaw, target_pitch) = if mode == DeskMode::Dozing {
-                    (0.0, 0.38)
-                } else {
-                    (norm_dx, norm_dy)
-                };
+                let (target_yaw, target_pitch) =
+                    if matches!(mode, DeskMode::Dozing | DeskMode::ListeningMusic) {
+                        (0.0, 0.38)
+                    } else {
+                        (norm_dx, norm_dy)
+                    };
                 self.head_yaw.step(target_yaw, 12.0, dt);
                 self.head_pitch.step(target_pitch, 12.0, dt);
+
+                let (target_gx, target_gy) =
+                    if matches!(mode, DeskMode::Dozing | DeskMode::ListeningMusic) {
+                        (0.0, 0.3)
+                    } else {
+                        (
+                            (env.cursor_rel.0 / 320.0).clamp(-1.0, 1.0),
+                            (env.cursor_rel.1 / 240.0).clamp(-1.0, 1.0),
+                        )
+                    };
+                self.gaze_x.step(target_gx, 14.0, dt);
+                self.gaze_y.step(target_gy, 14.0, dt);
 
                 // Keyboard paw (viewer-right / cat's left)
                 let (kb_tx, kb_ty, kb_press_t) = if let Some(pt) = snap.last_key_pos {
@@ -651,10 +792,15 @@ impl CatBrain {
                     _ => 1.0,
                 };
                 let target_pupil = if mode == DeskMode::Hunting { 2.15 } else { 1.0 };
-                let blink = self.update_blink(dt, env, mode == DeskMode::Dozing);
+                let blink = self.update_blink(
+                    dt,
+                    env,
+                    matches!(mode, DeskMode::Dozing | DeskMode::ListeningMusic),
+                );
                 let tail_speed = match mode {
                     DeskMode::Hunting => 7.2,
                     DeskMode::Typing => 2.6,
+                    DeskMode::ListeningMusic => 2.2,
                     DeskMode::Dozing => 0.7,
                     DeskMode::Idle => 1.5,
                 };
@@ -668,8 +814,32 @@ impl CatBrain {
                 let desk_sub = match mode {
                     DeskMode::Typing => DeskSubPose::Typing,
                     DeskMode::Idle => DeskSubPose::Idle,
-                    DeskMode::Hunting => DeskSubPose::Hunting,
+                    DeskMode::Hunting => DeskSubPose::Hunting(if env.cursor_rel.0 < 0.0 {
+                        Facing::Left
+                    } else {
+                        Facing::Right
+                    }),
                     DeskMode::Dozing => DeskSubPose::Dozing,
+                    DeskMode::ListeningMusic => DeskSubPose::ListeningMusic {
+                        beat_phase: self.music_beat_phase,
+                    },
+                };
+
+                let inactive_paws = matches!(mode, DeskMode::Dozing | DeskMode::ListeningMusic);
+                let left_paw_mode = if self.left_kb_slap_s > 0.0 && !inactive_paws {
+                    LeftPawMode::SlapKeyboard
+                } else {
+                    LeftPawMode::Raised
+                };
+
+                let right_paw_mode = if self.right_kb_slap_s > 0.0 && !inactive_paws {
+                    if self.last_key_pos_x < 225.0 {
+                        RightPawMode::SlapKeyboardLeft
+                    } else {
+                        RightPawMode::SlapKeyboardRight
+                    }
+                } else {
+                    RightPawMode::Raised
                 };
 
                 let pose = Pose {
@@ -680,9 +850,12 @@ impl CatBrain {
                     lie_intensity: lie,
                     head_yaw: self.head_yaw.value,
                     head_pitch: self.head_pitch.value,
+                    gaze: (self.gaze_x.value, self.gaze_y.value),
                     ear_perk: if mode == DeskMode::Hunting { 1.0 } else { 0.0 },
                     eye_open: eye,
                     pupil_scale: pupil,
+                    left_paw_mode,
+                    right_paw_mode,
                     desk_kb_paw: (kx, ky),
                     desk_kb_paw_press: kpress,
                     desk_mouse_paw: (mx, my),
@@ -704,10 +877,10 @@ impl CatBrain {
                     active_window: ActiveWindow::Desk,
                     roam_pos: Self::home_roam_pos(env),
                     pose,
-                    bubble: if mode == DeskMode::Dozing {
-                        BubbleKind::Zzz
-                    } else {
-                        BubbleKind::None
+                    bubble: match mode {
+                        DeskMode::Dozing => BubbleKind::Zzz,
+                        DeskMode::ListeningMusic => BubbleKind::MusicNote,
+                        _ => BubbleKind::None,
                     },
                     bubble_phase: self.bubble_phase,
                     high_activity: matches!(mode, DeskMode::Typing | DeskMode::Hunting)
@@ -828,7 +1001,9 @@ mod tests {
                 h: 1040.0,
             },
             cursor_pos: (960.0, 540.0),
+            cursor_rel: (-420.0, -220.0),
             idle_minutes: 1,
+            desk_idle_mode: DeskIdleMode::MusicThenDoze,
             scale: 1.0,
             rng,
         }
@@ -926,5 +1101,214 @@ mod tests {
             brain.tick(0.016, &calm, &mut env);
         }
         assert!(!matches!(brain.state, BrainState::Desk(DeskMode::Hunting)));
+    }
+
+    #[test]
+    fn gaze_tracks_cursor_and_clamps_to_unit_range() {
+        let mut rng = Rng::new(3);
+        let mut brain = CatBrain::new();
+        let snap = InputSnapshot::default();
+        for _ in 0..40 {
+            let mut env = test_env(&mut rng);
+            env.cursor_rel = (900.0, -700.0);
+            brain.tick(0.016, &snap, &mut env);
+        }
+        let mut env = test_env(&mut rng);
+        env.cursor_rel = (900.0, -700.0);
+        let frame = brain.tick(0.016, &snap, &mut env);
+        assert!(frame.pose.gaze.0 > 0.9 && frame.pose.gaze.0 <= 1.0);
+        assert!(frame.pose.gaze.1 < -0.9 && frame.pose.gaze.1 >= -1.0);
+    }
+
+    #[test]
+    fn hunting_faces_cursor_side() {
+        let mut rng = Rng::new(5);
+        let mut brain = CatBrain::new();
+        let fast = InputSnapshot {
+            mouse_dx: 90.0,
+            mouse_dy: 0.0,
+            any_activity: true,
+            ..Default::default()
+        };
+        for _ in 0..30 {
+            let mut env = test_env(&mut rng);
+            env.cursor_rel = (-250.0, 0.0);
+            brain.tick(0.016, &fast, &mut env);
+        }
+        let mut env = test_env(&mut rng);
+        env.cursor_rel = (-250.0, 0.0);
+        let frame_left = brain.tick(0.016, &fast, &mut env);
+        assert_eq!(frame_left.pose.desk_sub, DeskSubPose::Hunting(Facing::Left));
+
+        env.cursor_rel = (250.0, 0.0);
+        let frame_right = brain.tick(0.016, &fast, &mut env);
+        assert_eq!(
+            frame_right.pose.desk_sub,
+            DeskSubPose::Hunting(Facing::Right)
+        );
+    }
+
+    #[test]
+    fn typing_uses_both_paws_regardless_of_mouse_move() {
+        let mut rng = Rng::new(13);
+        let mut brain = CatBrain::new();
+        // Press a left-side key -> left paw slaps keyboard
+        let left_key = InputSnapshot {
+            pressed_count: 1,
+            last_key_pos: Some((140.0, 260.0)),
+            any_activity: true,
+            wake_action: true,
+            ..Default::default()
+        };
+        let mut env = test_env(&mut rng);
+        let f1 = brain.tick(0.016, &left_key, &mut env);
+        assert_eq!(f1.pose.left_paw_mode, LeftPawMode::SlapKeyboard);
+
+        // Press a right-side key -> right paw slaps keyboard
+        let right_key = InputSnapshot {
+            pressed_count: 1,
+            last_key_pos: Some((250.0, 260.0)),
+            any_activity: true,
+            wake_action: true,
+            ..Default::default()
+        };
+        let f2 = brain.tick(0.016, &right_key, &mut env);
+        assert_eq!(f2.pose.right_paw_mode, RightPawMode::SlapKeyboardRight);
+
+        // Moving mouse while typing left-side key still keeps left paw on keyboard
+        let mouse_and_key = InputSnapshot {
+            pressed_count: 1,
+            last_key_pos: Some((140.0, 260.0)),
+            mouse_dx: 12.0,
+            mouse_dy: 4.0,
+            any_activity: true,
+            wake_action: true,
+            ..Default::default()
+        };
+        let f3 = brain.tick(0.016, &mouse_and_key, &mut env);
+        assert_eq!(f3.pose.left_paw_mode, LeftPawMode::SlapKeyboard);
+    }
+
+    #[test]
+    fn idle_enters_music_after_ten_seconds_and_exits_on_key_or_hunting() {
+        let mut rng = Rng::new(21);
+        let mut brain = CatBrain::new();
+        let snap_idle = InputSnapshot::default();
+        for _ in 0..105 {
+            let mut env = test_env(&mut rng);
+            env.idle_minutes = 5;
+            brain.tick(0.1, &snap_idle, &mut env);
+        }
+        assert!(matches!(
+            brain.state,
+            BrainState::Desk(DeskMode::ListeningMusic)
+        ));
+
+        // Key press exits ListeningMusic immediately
+        let snap_key = InputSnapshot {
+            pressed_count: 1,
+            any_activity: true,
+            wake_action: true,
+            ..Default::default()
+        };
+        let mut env = test_env(&mut rng);
+        env.idle_minutes = 5;
+        let frame = brain.tick(0.016, &snap_key, &mut env);
+        assert_eq!(frame.pose.desk_sub, DeskSubPose::Typing);
+        assert_eq!(frame.bubble, BubbleKind::None);
+
+        // Return to music then trigger Hunting
+        for _ in 0..105 {
+            let mut env = test_env(&mut rng);
+            env.idle_minutes = 5;
+            brain.tick(0.1, &snap_idle, &mut env);
+        }
+        assert!(brain.is_listening_music());
+
+        let fast = InputSnapshot {
+            mouse_dx: 90.0,
+            mouse_dy: 0.0,
+            any_activity: true,
+            ..Default::default()
+        };
+        for _ in 0..25 {
+            let mut env = test_env(&mut rng);
+            env.idle_minutes = 5;
+            brain.tick(0.016, &fast, &mut env);
+        }
+        assert!(matches!(brain.state, BrainState::Desk(DeskMode::Hunting)));
+    }
+
+    #[test]
+    fn desk_idle_modes_control_music_and_doze_transitions() {
+        let snap_idle = InputSnapshot::default();
+
+        // MusicThenDoze: 10s -> Music, 45s -> Dozing
+        let mut rng = Rng::new(31);
+        let mut b1 = CatBrain::new();
+        for _ in 0..460 {
+            let mut env = test_env(&mut rng);
+            env.idle_minutes = 5;
+            env.desk_idle_mode = DeskIdleMode::MusicThenDoze;
+            b1.tick(0.1, &snap_idle, &mut env);
+        }
+        assert!(matches!(b1.state, BrainState::Desk(DeskMode::Dozing)));
+
+        // MusicOnly: stays ListeningMusic even past 45s
+        let mut b2 = CatBrain::new();
+        for _ in 0..500 {
+            let mut env = test_env(&mut rng);
+            env.idle_minutes = 5;
+            env.desk_idle_mode = DeskIdleMode::MusicOnly;
+            b2.tick(0.1, &snap_idle, &mut env);
+        }
+        assert!(matches!(
+            b2.state,
+            BrainState::Desk(DeskMode::ListeningMusic)
+        ));
+
+        // DozeOnly: skips music at 10s, dozes at 25s
+        let mut b3 = CatBrain::new();
+        for _ in 0..120 {
+            let mut env = test_env(&mut rng);
+            env.idle_minutes = 5;
+            env.desk_idle_mode = DeskIdleMode::DozeOnly;
+            b3.tick(0.1, &snap_idle, &mut env);
+        }
+        assert!(matches!(b3.state, BrainState::Desk(DeskMode::Idle)));
+        for _ in 0..150 {
+            let mut env = test_env(&mut rng);
+            env.idle_minutes = 5;
+            env.desk_idle_mode = DeskIdleMode::DozeOnly;
+            b3.tick(0.1, &snap_idle, &mut env);
+        }
+        assert!(matches!(b3.state, BrainState::Desk(DeskMode::Dozing)));
+    }
+
+    #[test]
+    fn manual_music_toggle_enters_and_exits_cleanly() {
+        let mut rng = Rng::new(41);
+        let mut brain = CatBrain::new();
+        brain.toggle_manual_music();
+        assert!(brain.is_listening_music());
+
+        // Clicking menu shouldn't immediately cancel during grace window
+        let menu_click = InputSnapshot {
+            mouse_left_down: true,
+            any_activity: true,
+            wake_action: true,
+            ..Default::default()
+        };
+        let mut env = test_env(&mut rng);
+        let f1 = brain.tick(0.033, &menu_click, &mut env);
+        assert!(matches!(
+            f1.pose.desk_sub,
+            DeskSubPose::ListeningMusic { .. }
+        ));
+
+        // Second toggle exits music back to Idle
+        brain.toggle_manual_music();
+        assert!(!brain.is_listening_music());
+        assert!(matches!(brain.state, BrainState::Desk(DeskMode::Idle)));
     }
 }

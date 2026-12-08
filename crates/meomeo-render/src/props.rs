@@ -261,7 +261,8 @@ pub fn draw_key_popups(pixmap: &mut Pixmap, kb: &KeyboardState, tf: Transform) {
             continue;
         }
         let y = pop.y - t * 24.0;
-        let w = (pop.label.len() as f32 * 7.5 + 12.0).max(22.0);
+        let text_w = crate::font::measure_text_width(&pop.label, 1.4);
+        let w = (text_w + 14.0).max(24.0);
         let h = 16.0;
         if let Some(pill) = rounded_rect_path(pop.x - w * 0.5, y - h * 0.5, w, h, 6.0) {
             fill_solid(pixmap, &pill, rgba(30, 34, 46, a), tf);
@@ -269,7 +270,7 @@ pub fn draw_key_popups(pixmap: &mut Pixmap, kb: &KeyboardState, tf: Transform) {
         }
         draw_text_centered(
             pixmap,
-            pop.label,
+            &pop.label,
             pop.x,
             y + 0.5,
             1.4,
@@ -316,6 +317,51 @@ pub fn draw_bubble(
                 let a = ((1.0 - p) * 235.0).clamp(0.0, 255.0) as u8;
                 let sz = 0.9 + p * 0.6;
                 draw_text_centered(pixmap, "Z", zx, zy, sz, rgba(168, 206, 255, a), tf);
+            }
+        }
+        BubbleKind::MusicNote => {
+            let palette = [(92, 224, 255), (242, 116, 214), (250, 224, 108)];
+            for i in 0..3 {
+                let p = ((phase * 0.55 + i as f32 * 0.33) % 1.0 + 1.0) % 1.0;
+                let nx = anchor.0
+                    + (i as f32 - 1.0) * 14.0
+                    + (p * std::f32::consts::TAU + i as f32).sin() * 4.0;
+                let ny = anchor.1 - p * 32.0;
+                let a = ((1.0 - p * p) * 245.0).clamp(0.0, 255.0) as u8;
+                if a < 12 {
+                    continue;
+                }
+                let (r, g, b) = palette[i % palette.len()];
+                let col = rgba(r, g, b, a);
+                if i % 2 == 0 {
+                    // Single eighth note
+                    if let Some(head) = oval_path(nx - 2.0, ny + 3.5, 2.8, 2.2) {
+                        fill_solid(pixmap, &head, col, tf);
+                    }
+                    if let Some(stem) = rounded_rect_path(nx - 0.2, ny - 5.5, 1.8, 9.0, 0.5) {
+                        fill_solid(pixmap, &stem, col, tf);
+                    }
+                    if let Some(flag) = rounded_rect_path(nx + 0.5, ny - 5.5, 4.5, 2.2, 0.8) {
+                        fill_solid(pixmap, &flag, col, tf);
+                    }
+                } else {
+                    // Beamed double eighth note
+                    if let Some(h1) = oval_path(nx - 4.0, ny + 3.5, 2.6, 2.0) {
+                        fill_solid(pixmap, &h1, col, tf);
+                    }
+                    if let Some(h2) = oval_path(nx + 3.0, ny + 2.5, 2.6, 2.0) {
+                        fill_solid(pixmap, &h2, col, tf);
+                    }
+                    if let Some(s1) = rounded_rect_path(nx - 2.2, ny - 5.0, 1.6, 8.5, 0.4) {
+                        fill_solid(pixmap, &s1, col, tf);
+                    }
+                    if let Some(s2) = rounded_rect_path(nx + 4.8, ny - 6.0, 1.6, 8.5, 0.4) {
+                        fill_solid(pixmap, &s2, col, tf);
+                    }
+                    if let Some(beam) = rounded_rect_path(nx - 2.2, ny - 6.2, 8.6, 2.2, 0.5) {
+                        fill_solid(pixmap, &beam, col, tf);
+                    }
+                }
             }
         }
     }

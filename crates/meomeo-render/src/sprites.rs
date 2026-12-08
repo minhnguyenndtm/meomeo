@@ -65,7 +65,7 @@ pub fn roam_sheet() -> &'static SpriteSheet {
 
 /// Exact master-palette swap: desk props, pink ears/nose, and white highlights stay untouched.
 #[inline]
-fn swap_cat_pixel(px: [u8; 4], skin: SkinId) -> [u8; 4] {
+pub(crate) fn swap_cat_pixel(px: [u8; 4], skin: SkinId) -> [u8; 4] {
     if px[3] == 0 || skin == SkinId::Black {
         return px;
     }
@@ -165,6 +165,168 @@ pub fn blit_cell_nearest(
     };
     let draw_tf = tf.pre_translate(dst_x, dst_y).pre_scale(zoom, zoom);
     pixmap.draw_pixmap(0, 0, cell_pm.as_ref(), &paint, draw_tf, None);
+}
+
+#[inline]
+fn put_premul_pixel(dst: &mut Pixmap, x: i32, y: i32, rgba: [u8; 4]) {
+    let w = dst.width() as i32;
+    let h = dst.height() as i32;
+    if x < 0 || y < 0 || x >= w || y >= h || rgba[3] == 0 {
+        return;
+    }
+    let idx = ((y * w + x) * 4) as usize;
+    let data = dst.data_mut();
+    if rgba[3] == 255 {
+        data[idx] = rgba[0];
+        data[idx + 1] = rgba[1];
+        data[idx + 2] = rgba[2];
+        data[idx + 3] = 255;
+    } else {
+        let sa = rgba[3] as f32 / 255.0;
+        let inv = 1.0 - sa;
+        data[idx] = (rgba[0] as f32 * sa + data[idx] as f32 * inv).round() as u8;
+        data[idx + 1] = (rgba[1] as f32 * sa + data[idx + 1] as f32 * inv).round() as u8;
+        data[idx + 2] = (rgba[2] as f32 * sa + data[idx + 2] as f32 * inv).round() as u8;
+        data[idx + 3] = (255.0 * sa + data[idx + 3] as f32 * inv).round() as u8;
+    }
+}
+
+/// Alpha-composites a sprite cell onto a native-grid `Pixmap` with optional horizontal mirroring
+/// around `flip_pivot_x` (useful for flipping only the cat head without flipping the desk).
+#[allow(clippy::too_many_arguments)]
+pub fn composite_cell_onto(
+    dst: &mut Pixmap,
+    sheet: &SpriteSheet,
+    cell_col: u32,
+    cell_row: u32,
+    cell_w: u32,
+    cell_h: u32,
+    offset_x: i32,
+    offset_y: i32,
+    flip_x: bool,
+    flip_pivot_x: Option<i32>,
+    skin: SkinId,
+) {
+    let ox = cell_col * cell_w;
+    let oy = cell_row * cell_h;
+    let cw = cell_w as i32;
+    let pivot = flip_pivot_x.unwrap_or(cw / 2);
+
+    for y in 0..cell_h as i32 {
+        for x in 0..cw {
+            let sx = if flip_x { 2 * pivot - x } else { x };
+            if sx < 0 || sx >= cw {
+                continue;
+            }
+            let px = swap_cat_pixel(sheet.pixel(ox + sx as u32, oy + y as u32), skin);
+            put_premul_pixel(dst, x + offset_x, y + offset_y, px);
+        }
+    }
+}
+
+/// Draws crisp pixel-art skin-colored eyes directly onto the `100x80` desk grid before 3x scaling.
+pub fn draw_dynamic_desk_eyes(
+    dst: &mut Pixmap,
+    skin: SkinId,
+    gaze: (f32, f32),
+    hunting: bool,
+    flip_hunting_left: bool,
+) {
+    const CAT_OUTLINE: [u8; 4] = [14, 15, 20, 255];
+    const CAT_EYE_DARK: [u8; 4] = [112, 58, 16, 255];
+    const CAT_EYE_MID: [u8; 4] = [188, 108, 28, 255];
+    const CAT_EYE_BRIGHT: [u8; 4] = [244, 188, 68, 255];
+    const CAT_EYE_WHITE: [u8; 4] = [252, 252, 255, 255];
+    const CAT_EYE_BLUE: [u8; 4] = [156, 174, 232, 255];
+
+    let c_out = swap_cat_pixel(CAT_OUTLINE, skin);
+    let c_dark = swap_cat_pixel(CAT_EYE_DARK, skin);
+    let c_mid = swap_cat_pixel(CAT_EYE_MID, skin);
+    let c_bright = swap_cat_pixel(CAT_EYE_BRIGHT, skin);
+
+    let (lx, ly, rx, ry) = if hunting {
+        if flip_hunting_left {
+            (37i32, 32i32, 59i32, 32i32)
+        } else {
+            (41i32, 32i32, 63i32, 32i32)
+        }
+    } else {
+        (39i32, 30i32, 61i32, 30i32)
+    };
+
+    let gx = (gaze.0 * 1.4).round().clamp(-1.0, 1.0) as i32;
+    let gy = (gaze.1 * 1.2).round().clamp(-1.0, 1.0) as i32;
+
+    for (ex, ey) in [(lx, ly), (rx, ry)] {
+        if hunting {
+            // 5x5 big glossy hunting boba eyes
+            for dy in -2i32..=2 {
+                for dx in -2i32..=2 {
+                    if dx.abs() == 2 && dy.abs() == 2 {
+                        continue;
+                    }
+                    let col = if dy == 2 || (dy == 1 && dx.abs() == 2) {
+                        c_mid
+                    } else {
+                        c_out
+                    };
+                    put_premul_pixel(dst, ex + dx, ey + dy, col);
+                }
+            }
+            // Inner iris tint & shifted catchlights
+            put_premul_pixel(dst, ex + gx, ey + gy + 1, c_dark);
+            put_premul_pixel(dst, ex - 1 + gx.min(0), ey - 1 + gy.min(0), CAT_EYE_WHITE);
+            put_premul_pixel(dst, ex + 1 + gx.max(0), ey + 1, CAT_EYE_BLUE);
+        } else {
+            // Upper lash rim
+            for dx in -1i32..=1 {
+                put_premul_pixel(dst, ex + dx, ey - 2, c_out);
+            }
+            put_premul_pixel(dst, ex - 2, ey - 1, c_out);
+            put_premul_pixel(dst, ex + 2, ey - 1, c_out);
+
+            // Iris body (5x3 core)
+            for dx in -2i32..=2 {
+                let col_top = if dx.abs() == 2 { c_dark } else { c_mid };
+                put_premul_pixel(dst, ex + dx, ey, col_top);
+            }
+            for dx in -1i32..=1 {
+                put_premul_pixel(dst, ex + dx, ey + 1, c_bright);
+            }
+            put_premul_pixel(dst, ex - 2, ey + 1, c_dark);
+            put_premul_pixel(dst, ex + 2, ey + 1, c_dark);
+
+            // Vertical cat pupil shifted by gaze inside socket
+            let px = ex + gx;
+            let py0 = (ey - 1 + gy).clamp(ey - 1, ey);
+            put_premul_pixel(dst, px, py0, c_out);
+            put_premul_pixel(dst, px, py0 + 1, c_out);
+
+            // 1px specular catchlight
+            let cx = if gx < 0 { ex + 1 } else { ex - 1 };
+            put_premul_pixel(dst, cx, ey - 1, CAT_EYE_WHITE);
+        }
+    }
+}
+
+/// Draws happy relaxed closed eyes + subtle pink cheek blush for `ListeningMusic`.
+pub fn draw_relaxed_music_eyes(dst: &mut Pixmap, skin: SkinId, head_dx: i32, head_dy: i32) {
+    const CAT_OUTLINE: [u8; 4] = [14, 15, 20, 255];
+    const CAT_PINK_LIGHT: [u8; 4] = [228, 140, 154, 255];
+    let c_out = swap_cat_pixel(CAT_OUTLINE, skin);
+
+    for ex in [39 + head_dx, 61 + head_dx] {
+        let ey = 30 + head_dy;
+        for (ox, oy) in [(-2, 1), (-1, 0), (0, 0), (1, 0), (2, 1)] {
+            put_premul_pixel(dst, ex + ox, ey + oy, c_out);
+        }
+    }
+    // Cute blush marks on outer cheeks
+    for bx in [33 + head_dx, 65 + head_dx] {
+        let by = 33 + head_dy;
+        put_premul_pixel(dst, bx, by, CAT_PINK_LIGHT);
+        put_premul_pixel(dst, bx + 1, by, CAT_PINK_LIGHT);
+    }
 }
 
 /// Draws a subtle crisp pixel shadow under the roaming cat.

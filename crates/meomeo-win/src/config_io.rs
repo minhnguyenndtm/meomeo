@@ -13,11 +13,19 @@ use windows::Win32::System::Registry::{
 const RUN_SUBKEY: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
 const RUN_VALUE: PCWSTR = w!("MeoMeo");
 
-pub fn config_path() -> PathBuf {
+pub fn app_data_dir() -> PathBuf {
     let base = env::var_os("APPDATA")
         .map(PathBuf::from)
         .unwrap_or_else(|| env::temp_dir().join("MeoMeo"));
-    base.join("MeoMeo").join("config.toml")
+    base.join("MeoMeo")
+}
+
+pub fn config_path() -> PathBuf {
+    app_data_dir().join("config.toml")
+}
+
+pub fn crash_log_path() -> PathBuf {
+    app_data_dir().join("crash.log")
 }
 
 pub fn default_system_lang() -> Lang {
