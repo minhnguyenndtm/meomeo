@@ -60,6 +60,14 @@ fn user_agent() -> String {
     format!("MeoMeo/{}", env!("CARGO_PKG_VERSION"))
 }
 
+fn http_agent() -> ureq::Agent {
+    let tls = ureq::tls::TlsConfig::builder()
+        .provider(ureq::tls::TlsProvider::NativeTls)
+        .build();
+    let cfg = ureq::Agent::config_builder().tls_config(tls).build();
+    ureq::Agent::new_with_config(cfg)
+}
+
 fn show_msg(lang: Lang, title_key: Key, body: &str, style: MESSAGEBOX_STYLE) -> i32 {
     let mut title_w: Vec<u16> = t(lang, title_key).encode_utf16().collect();
     title_w.push(0);
@@ -76,8 +84,9 @@ fn show_msg(lang: Lang, title_key: Key, body: &str, style: MESSAGEBOX_STYLE) -> 
     }
 }
 
-fn fetch_sha256_asset(url: &str) -> Result<String, String> {
-    let mut resp = ureq::get(url)
+fn fetch_sha256_asset(agent: &ureq::Agent, url: &str) -> Result<String, String> {
+    let mut resp = agent
+        .get(url)
         .header("User-Agent", &user_agent())
         .call()
         .map_err(|e| e.to_string())?;
@@ -96,8 +105,10 @@ fn fetch_sha256_asset(url: &str) -> Result<String, String> {
 }
 
 pub fn check_latest() -> Result<Option<UpdateInfo>, String> {
+    let agent = http_agent();
     let url = format!("https://api.github.com/repos/{OWNER}/{REPO}/releases/latest");
-    let resp = ureq::get(&url)
+    let resp = agent
+        .get(&url)
         .header("User-Agent", &user_agent())
         .header("Accept", "application/vnd.github+json")
         .call();
@@ -144,7 +155,7 @@ pub fn check_latest() -> Result<Option<UpdateInfo>, String> {
             .iter()
             .find(|a| a.name == sha_name)
             .ok_or_else(|| format!("missing checksum for {ASSET}"))?;
-        fetch_sha256_asset(&sha_asset.browser_download_url)?
+        fetch_sha256_asset(&agent, &sha_asset.browser_download_url)?
     };
 
     if expected_sha256.len() != 64 || !expected_sha256.chars().all(|c| c.is_ascii_hexdigit()) {
@@ -193,7 +204,9 @@ fn download_and_install(info: &UpdateInfo) -> Result<(), InstallError> {
     let temp_path = env::temp_dir().join("MeoMeo-update.exe");
     let _ = fs::remove_file(&temp_path);
 
-    let mut resp = ureq::get(&info.download_url)
+    let agent = http_agent();
+    let mut resp = agent
+        .get(&info.download_url)
         .header("User-Agent", &user_agent())
         .call()
         .map_err(|e| InstallError::Other(e.to_string()))?;
