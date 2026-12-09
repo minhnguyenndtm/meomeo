@@ -6,7 +6,7 @@
     "architecture": {
         "64bit": {
             "url": "https://github.com/minhnguyenndtm/meomeo/releases/download/v1.0.0/MeoMeo-Windows-x64.exe",
-            "hash": "<PENDING_V1_0_0_CI_SHA256>"
+            "hash": "83b8dcc2a095d23ecd655d099b230faa739afc33baf07f1eb87c8de74ad40a34"
         }
     },
     "bin": [
