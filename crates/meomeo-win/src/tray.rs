@@ -1,6 +1,7 @@
 use meomeo_core::{
     t, AudioSyncMode, BeatSensitivity, Config, CustomPalette, DeskIdleMode, DeskProp,
-    HeadAccessory, Key, Lang, PomodoroPhase, PomodoroPreset, RoamZone, SkinId,
+    HeadAccessory, HotkeyAction, HotkeyBinding, Key, KeyboardTheme, Lang, PomodoroPhase,
+    PomodoroPreset, RgbLedMode, RoamZone, SkinId,
 };
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{HINSTANCE, HWND, POINT};
@@ -58,7 +59,6 @@ pub const CMD_CHECK_UPDATES: u16 = 1052;
 pub const CMD_AUTO_HIDE_FULLSCREEN: u16 = 1053;
 pub const CMD_SHOW_KEY_POPUPS: u16 = 1054;
 pub const CMD_SHOW_KPM_BADGE: u16 = 1055;
-pub const CMD_RGB_PULSE: u16 = 1056;
 pub const CMD_RESET_POSITION: u16 = 1057;
 pub const CMD_OPACITY_100: u16 = 1060;
 pub const CMD_OPACITY_85: u16 = 1061;
@@ -135,7 +135,13 @@ pub enum AppCommand {
     ToggleAutoHideFullscreen,
     ToggleShowKeyPopups,
     ToggleShowKpmBadge,
-    ToggleRgbPulse,
+    SetKeyboardTheme(KeyboardTheme),
+    SetRgbLedMode(RgbLedMode),
+    ToggleDeskFlipHorizontal,
+    SetHotkey(HotkeyAction, Option<HotkeyBinding>),
+    ResetHotkeys,
+    SuspendHotkeys,
+    ResumeHotkeys,
     ResetPosition,
     ToggleFullClickThrough,
     ToggleLaunchAtLogin,
@@ -212,7 +218,6 @@ impl AppCommand {
             CMD_AUTO_HIDE_FULLSCREEN => Some(Self::ToggleAutoHideFullscreen),
             CMD_SHOW_KEY_POPUPS => Some(Self::ToggleShowKeyPopups),
             CMD_SHOW_KPM_BADGE => Some(Self::ToggleShowKpmBadge),
-            CMD_RGB_PULSE => Some(Self::ToggleRgbPulse),
             CMD_RESET_POSITION => Some(Self::ResetPosition),
             CMD_FULL_CLICK_THROUGH => Some(Self::ToggleFullClickThrough),
             CMD_LAUNCH_AT_LOGIN => Some(Self::ToggleLaunchAtLogin),

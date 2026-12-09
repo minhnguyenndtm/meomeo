@@ -7,6 +7,10 @@ mod chime;
 #[cfg(target_os = "windows")]
 mod config_io;
 #[cfg(target_os = "windows")]
+mod display;
+#[cfg(target_os = "windows")]
+mod hotkeys;
+#[cfg(target_os = "windows")]
 mod laser;
 #[cfg(target_os = "windows")]
 mod layered;
@@ -30,14 +34,14 @@ mod win_app {
     use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
     use meomeo_core::brain::{DESK_CANVAS_H, DESK_CANVAS_W, ROAM_CANVAS_H, ROAM_CANVAS_W};
-    use meomeo_core::pose::{LeftPawMode, RightPawMode, RoamSubPose, ViewMode};
+    use meomeo_core::pose::{RoamSubPose, ViewMode};
     use meomeo_core::{
         t, ActiveWindow, AudioSyncMode, AudioTelemetry, BubbleKind, CatBrain, Config,
-        CustomPalette, DeskProp, DeskSubPose, Env, Facing, HeadAccessory, Key, KeyPopup,
-        KeyboardState, Lang, PhysicalKey, PomodoroEvent, PomodoroPhase, PomodoroTimer, Pose, Rect,
-        Rng, ScreenPos, SkinId,
+        CustomPalette, DeskSubPose, Env, Facing, HeadAccessory, HotkeyAction, HotkeyConfig, Key,
+        KeyPopup, KeyboardState, Lang, PhysicalKey, PomodoroEvent, PomodoroPhase, PomodoroTimer,
+        Pose, Rect, RgbLedMode, Rng, ScreenPos, SkinId,
     };
-    use meomeo_render::{listening_head_offset, DeskRenderOpts, Renderer};
+    use meomeo_render::{DeskRenderOpts, DeskVisualKey, Renderer};
     use windows::core::{w, PCWSTR};
     use windows::Win32::Foundation::{
         CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HINSTANCE, HWND, LPARAM, LRESULT, POINT,
@@ -49,25 +53,27 @@ mod win_app {
         SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
     };
     use windows::Win32::UI::Input::KeyboardAndMouse::{
-        GetAsyncKeyState, RegisterHotKey, ReleaseCapture, SetCapture, UnregisterHotKey, MOD_ALT,
-        MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT,
+        GetAsyncKeyState, ReleaseCapture, SetCapture,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, DispatchMessageW, FindWindowW, GetCursorPos, GetMessageW,
         IsChild, IsDialogMessageW, IsWindow, KillTimer, PostMessageW, PostQuitMessage,
-        RegisterClassExW, RegisterWindowMessageW, SetTimer, ShowWindow, TranslateMessage,
-        CS_HREDRAW, CS_VREDRAW, MSG, SW_HIDE, SW_SHOWNOACTIVATE, WM_COMMAND, WM_DESTROY,
-        WM_DISPLAYCHANGE, WM_HOTKEY, WM_INPUT, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
-        WM_RBUTTONUP, WM_TIMER, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
-        WS_EX_TOPMOST, WS_POPUP,
+        RegisterClassExW, RegisterWindowMessageW, SetTimer, SetWindowPos, ShowWindow,
+        TranslateMessage, CS_HREDRAW, CS_VREDRAW, HWND_TOPMOST, MSG, SWP_NOACTIVATE, SWP_NOSIZE,
+        SW_HIDE, SW_SHOWNOACTIVATE, WM_COMMAND, WM_DESTROY, WM_DISPLAYCHANGE, WM_HOTKEY, WM_INPUT,
+        WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_RBUTTONUP, WM_TIMER, WNDCLASSEXW,
+        WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
     };
 
     use crate::audio_sync::{spawn_audio_monitor, AudioMonitorHandle};
     use crate::chime::{play_chime_async, ChimeKind};
     use crate::config_io::{
-        cleanup_old_exe, crash_log_path, create_skin_template, load_config, load_custom_skins,
-        local_date_yyyy_mm_dd, open_skins_folder, save_config, set_launch_at_login,
+        cleanup_old_exe, crash_log_path, create_skin_template, data_paths, init_data_paths,
+        load_config, load_custom_skins, local_date_yyyy_mm_dd, open_skins_folder, save_config,
+        set_launch_at_login,
     };
+    use crate::display::compute_display_topology_hash;
+    use crate::hotkeys;
     use crate::layered::{
         clamp_pos_to_nearest_monitor, default_desk_pos, is_fullscreen_app_active,
         set_click_through, window_dpi_scale, work_area_at_point, LayeredSurface,
@@ -83,7 +89,6 @@ mod win_app {
 
     const DESK_CLASS: PCWSTR = w!("MeoMeoDeskWindow");
     const ROAM_CLASS: PCWSTR = w!("MeoMeoRoamWindow");
-    const HOTKEY_ID: i32 = 1;
     const TIMER_ID: usize = 1;
     const FULLSCREEN_CHECK_INTERVAL_MS: u128 = 400;
 
@@ -149,142 +154,6 @@ mod win_app {
         dragging_roam: bool,
         roam_drag_moved: bool,
         roam_drag_start_cursor: (i32, i32),
-    }
-
-    #[derive(Debug, Clone, PartialEq, Eq)]
-    struct DeskVisualKey {
-        pos: (i32, i32),
-        alpha: u8,
-        pscale_bits: u32,
-        draw_cat: bool,
-        sub_kind: u8,
-        eyes_closed: bool,
-        beat_dx: i8,
-        beat_dy: i8,
-        gaze_qx: i8,
-        gaze_qy: i8,
-        left_paw: u8,
-        right_paw: u8,
-        skin: SkinId,
-        custom_palette: Option<CustomPalette>,
-        head_accessory: HeadAccessory,
-        desk_prop: DeskProp,
-        bubble: BubbleKind,
-        bubble_step: i32,
-        rgb_pulse: bool,
-        rgb_step: u16,
-        led_pulse_q: u8,
-        show_kpm_badge: bool,
-        kpm: u32,
-        pomodoro_prog_q: u16,
-        pomodoro_hud: Option<(u8, bool, String)>,
-        has_popups: bool,
-        petted_q: u8,
-        turbo_typing: bool,
-        turbo_frame: u8,
-    }
-
-    impl DeskVisualKey {
-        #[allow(clippy::too_many_arguments)]
-        fn from_state(
-            pos: (i32, i32),
-            alpha: u8,
-            pscale: f32,
-            draw_cat: bool,
-            pose: &Pose,
-            skin: SkinId,
-            bubble: BubbleKind,
-            bubble_phase: f32,
-            opts: &DeskRenderOpts,
-            popups_empty: bool,
-        ) -> Self {
-            let (sub_kind, beat_dx, beat_dy) = match pose.desk_sub {
-                DeskSubPose::Typing | DeskSubPose::Idle => (0, 0, 0),
-                DeskSubPose::Hunting(Facing::Left) => (1, 0, 0),
-                DeskSubPose::Hunting(Facing::Right) => (2, 0, 0),
-                DeskSubPose::Dozing => (3, 0, 0),
-                DeskSubPose::ListeningMusic { beat_phase } => {
-                    let (dx, dy) =
-                        listening_head_offset(beat_phase, pose.audio_energy, pose.audio_beat_pulse);
-                    (4, dx as i8, dy as i8)
-                }
-            };
-            let gaze_qx = (pose.gaze.0 * 1.4).round().clamp(-1.0, 1.0) as i8;
-            let gaze_qy = (pose.gaze.1 * 1.2).round().clamp(-1.0, 1.0) as i8;
-            let left_paw = match pose.left_paw_mode {
-                LeftPawMode::Raised => 0,
-                LeftPawMode::SlapOuter => 1,
-                LeftPawMode::SlapInner => 2,
-            };
-            let right_paw = match pose.right_paw_mode {
-                RightPawMode::Raised => 0,
-                RightPawMode::SlapOuter => 1,
-                RightPawMode::SlapInner => 2,
-            };
-            let bubble_step = if bubble == BubbleKind::None {
-                0
-            } else {
-                (bubble_phase * 20.0).round() as i32
-            };
-            let rgb_step = if opts.rgb_pulse {
-                (opts.rgb_phase * 28.0).round() as u16
-            } else {
-                0
-            };
-            let (pomodoro_prog_q, pomodoro_hud) = match &opts.pomodoro_hud {
-                Some(hud) => (
-                    (hud.progress.clamp(0.0, 1.0) * 224.0).round() as u16,
-                    Some((hud.phase as u8, hud.paused, hud.label.clone())),
-                ),
-                None => (0, None),
-            };
-            let led_pulse_q = if sub_kind == 4 {
-                (pose.audio_beat_pulse.clamp(0.0, 1.0) * 12.0).round() as u8
-            } else {
-                0
-            };
-            let petted_q = if pose.petted_intensity > 0.35 {
-                (pose.petted_intensity.clamp(0.0, 1.0) * 16.0).round() as u8
-            } else {
-                0
-            };
-            let turbo_frame = if pose.turbo_typing {
-                (pose.turbo_phase.floor() as i32).rem_euclid(4) as u8
-            } else {
-                0
-            };
-            Self {
-                pos,
-                alpha,
-                pscale_bits: pscale.to_bits(),
-                draw_cat,
-                sub_kind,
-                eyes_closed: pose.eye_open < 0.25,
-                beat_dx,
-                beat_dy,
-                gaze_qx,
-                gaze_qy,
-                left_paw,
-                right_paw,
-                skin,
-                custom_palette: opts.custom_palette,
-                head_accessory: opts.head_accessory,
-                desk_prop: opts.desk_prop,
-                bubble,
-                bubble_step,
-                rgb_pulse: opts.rgb_pulse,
-                rgb_step,
-                led_pulse_q,
-                show_kpm_badge: opts.show_kpm_badge,
-                kpm: if opts.show_kpm_badge { opts.kpm } else { 0 },
-                pomodoro_prog_q,
-                pomodoro_hud,
-                has_popups: opts.show_key_popups && !popups_empty,
-                petted_q,
-                turbo_typing: pose.turbo_typing,
-                turbo_frame,
-            }
-        }
     }
 
     #[derive(Debug, Clone, PartialEq, Eq)]
@@ -443,6 +312,10 @@ mod win_app {
         balloon: Option<(HWND, &'static str, &'static str)>,
         invalidate_atlas: bool,
         laser_toggle: Option<(bool, HINSTANCE, HWND, i32, i32)>,
+        apply_hotkeys: Option<(HWND, HotkeyConfig)>,
+        suspend_hotkeys: Option<HWND>,
+        resume_hotkeys: Option<HWND>,
+        hotkey_status: Option<Key>,
         quit: bool,
         need_render: bool,
     }
@@ -494,9 +367,12 @@ mod win_app {
     }
 
     fn build_settings_snapshot(app: &AppState) -> SettingsSnapshot {
+        let dp = data_paths();
         SettingsSnapshot {
             cfg: app.cfg.clone(),
             custom_skin_names: app.custom_skins.iter().map(|(n, _)| n.clone()).collect(),
+            is_portable: dp.is_portable,
+            portable_fallback_used: dp.portable_fallback_used,
         }
     }
 
@@ -726,7 +602,10 @@ mod win_app {
         };
         let custom_palette = active_custom_palette(app);
 
-        if app.cfg.rgb_keyboard_pulse {
+        if matches!(
+            app.cfg.rgb_led_mode,
+            RgbLedMode::RainbowWave | RgbLedMode::Breathing
+        ) {
             let mut rgb_speed = if matches!(frame.pose.desk_sub, DeskSubPose::ListeningMusic { .. })
             {
                 3.4 + frame.pose.audio_energy * 2.2
@@ -745,7 +624,9 @@ mod win_app {
             show_kpm_badge: app.cfg.show_kpm_badge,
             kpm: app.kb.kpm.current_kpm(),
             rgb_phase: app.rgb_phase,
-            rgb_pulse: app.cfg.rgb_keyboard_pulse,
+            keyboard_theme: app.cfg.keyboard_theme,
+            rgb_led_mode: app.cfg.rgb_led_mode,
+            desk_flip_horizontal: app.cfg.desk_flip_horizontal,
             head_accessory: app.cfg.head_accessory,
             desk_prop: app.cfg.desk_prop,
             custom_palette,
@@ -1001,6 +882,10 @@ mod win_app {
             balloon: None,
             invalidate_atlas: false,
             laser_toggle: None,
+            apply_hotkeys: None,
+            suspend_hotkeys: None,
+            resume_hotkeys: None,
+            hotkey_status: None,
             quit: false,
             need_render: true,
         };
@@ -1208,7 +1093,48 @@ mod win_app {
                 app.cfg.show_key_popups = !app.cfg.show_key_popups;
             }
             AppCommand::ToggleShowKpmBadge => app.cfg.show_kpm_badge = !app.cfg.show_kpm_badge,
-            AppCommand::ToggleRgbPulse => app.cfg.rgb_keyboard_pulse = !app.cfg.rgb_keyboard_pulse,
+            AppCommand::SetKeyboardTheme(theme) => app.cfg.keyboard_theme = theme,
+            AppCommand::SetRgbLedMode(mode) => app.cfg.rgb_led_mode = mode,
+            AppCommand::ToggleDeskFlipHorizontal => {
+                app.cfg.desk_flip_horizontal = !app.cfg.desk_flip_horizontal;
+            }
+            AppCommand::SetHotkey(action, binding) => {
+                if let Some(b) = binding {
+                    let norm = b.normalized();
+                    if !norm.is_valid() {
+                        eff.hotkey_status = Some(Key::HotkeyErrNeedModifier);
+                        eff.need_render = false;
+                        skip_save = true;
+                    } else if app.cfg.hotkeys.find_duplicate(action, norm).is_some() {
+                        eff.hotkey_status = Some(Key::HotkeyErrDuplicate);
+                        eff.need_render = false;
+                        skip_save = true;
+                    } else {
+                        app.cfg.hotkeys.set(action, Some(norm));
+                        eff.apply_hotkeys = Some((app.desk_hwnd, app.cfg.hotkeys.clone()));
+                        eff.need_render = false;
+                    }
+                } else {
+                    app.cfg.hotkeys.set(action, None);
+                    eff.apply_hotkeys = Some((app.desk_hwnd, app.cfg.hotkeys.clone()));
+                    eff.need_render = false;
+                }
+            }
+            AppCommand::ResetHotkeys => {
+                app.cfg.hotkeys = HotkeyConfig::default();
+                eff.apply_hotkeys = Some((app.desk_hwnd, app.cfg.hotkeys.clone()));
+                eff.need_render = false;
+            }
+            AppCommand::SuspendHotkeys => {
+                eff.suspend_hotkeys = Some(app.desk_hwnd);
+                eff.need_render = false;
+                skip_save = true;
+            }
+            AppCommand::ResumeHotkeys => {
+                eff.resume_hotkeys = Some(app.desk_hwnd);
+                eff.need_render = false;
+                skip_save = true;
+            }
             AppCommand::ResetPosition => {
                 let pscale = desk_pixel_scale(app.desk_hwnd, &app.cfg);
                 let desk_w = (DESK_CANVAS_W * pscale).round().max(1.0) as i32;
@@ -1217,6 +1143,8 @@ mod win_app {
                 app.desk_x = dx;
                 app.desk_y = dy;
                 app.cfg.desk_pos = None;
+                let hash = compute_display_topology_hash();
+                app.cfg.desk_pos_by_display.remove(&hash);
             }
             AppCommand::ToggleFullClickThrough => {
                 app.cfg.full_click_through = !app.cfg.full_click_through;
@@ -1326,6 +1254,35 @@ mod win_app {
         if let Some((hwnd, title, body)) = effects.balloon {
             show_tray_balloon(hwnd, title, body);
         }
+        if let Some(hwnd) = effects.suspend_hotkeys {
+            hotkeys::suspend_all(hwnd);
+        }
+        if let Some(hwnd) = effects.resume_hotkeys {
+            hotkeys::resume_all(hwnd);
+        }
+        if let Some((hwnd, desired)) = effects.apply_hotkeys {
+            let report = hotkeys::apply_hotkeys(hwnd, &desired);
+            if !report.failed_actions.is_empty() {
+                let rolled_snap = try_with_app(|app| {
+                    app.cfg.hotkeys = report.effective;
+                    app.cfg.sanitize();
+                    save_config(&app.cfg);
+                    build_settings_snapshot(app)
+                });
+                if let Some(snap) = rolled_snap {
+                    if settings_ui::active_hwnd().is_some() {
+                        settings_ui::sync_from_snapshot(&snap);
+                        settings_ui::set_hotkey_status(Some(Key::HotkeyErrConflict));
+                    }
+                }
+                return;
+            }
+        }
+        if let Some(key) = effects.hotkey_status {
+            if settings_ui::active_hwnd().is_some() {
+                settings_ui::set_hotkey_status(Some(key));
+            }
+        }
         if let Some((hinst, owner, snap)) = effects.open_settings {
             settings_ui::open_or_focus(hinst, owner, &snap, dispatch_command);
         } else if let Some(snap) = effects.sync_settings {
@@ -1415,40 +1372,65 @@ mod win_app {
                 LRESULT(0)
             }
             WM_HOTKEY => {
-                if wparam.0 as i32 == HOTKEY_ID {
-                    let menu_info = try_with_app(|app| {
-                        app.cfg.full_click_through = !app.cfg.full_click_through;
-                        app.custom_skins = load_custom_skins();
-                        let pomo = build_pomo_menu_state(app);
-                        save_config(&app.cfg);
-                        (
-                            app.desk_hwnd,
-                            app.roam_hwnd,
-                            app.cfg.full_click_through,
-                            app.cfg.clone(),
-                            app.brain.is_roaming_or_transitioning(),
-                            app.brain.is_listening_music(),
-                            app.brain.is_laser_active(),
+                match hotkeys::action_for_hotkey_id(wparam.0 as i32) {
+                    Some(HotkeyAction::ToggleClickThrough) => {
+                        let menu_info = try_with_app(|app| {
+                            app.cfg.full_click_through = !app.cfg.full_click_through;
+                            app.custom_skins = load_custom_skins();
+                            let pomo = build_pomo_menu_state(app);
+                            save_config(&app.cfg);
+                            (
+                                app.desk_hwnd,
+                                app.roam_hwnd,
+                                app.cfg.full_click_through,
+                                app.cfg.clone(),
+                                app.brain.is_roaming_or_transitioning(),
+                                app.brain.is_listening_music(),
+                                app.brain.is_laser_active(),
+                                pomo,
+                                app.custom_skins.clone(),
+                                build_settings_snapshot(app),
+                            )
+                        });
+                        if let Some((
+                            desk_hwnd,
+                            roam_hwnd,
+                            ct,
+                            cfg,
+                            roaming,
+                            music,
+                            laser_active,
                             pomo,
-                            app.custom_skins.clone(),
-                        )
-                    });
-                    if let Some((
-                        desk_hwnd,
-                        roam_hwnd,
-                        ct,
-                        cfg,
-                        roaming,
-                        music,
-                        laser_active,
-                        pomo,
-                        cskins,
-                    )) = menu_info
-                    {
-                        set_click_through(desk_hwnd, ct);
-                        set_click_through(roam_hwnd, ct);
-                        show_context_menu(hwnd, &cfg, roaming, music, laser_active, &pomo, &cskins);
+                            cskins,
+                            snap,
+                        )) = menu_info
+                        {
+                            set_click_through(desk_hwnd, ct);
+                            set_click_through(roam_hwnd, ct);
+                            if settings_ui::active_hwnd().is_some() {
+                                settings_ui::sync_from_snapshot(&snap);
+                            }
+                            show_context_menu(
+                                hwnd,
+                                &cfg,
+                                roaming,
+                                music,
+                                laser_active,
+                                &pomo,
+                                &cskins,
+                            );
+                        }
                     }
+                    Some(HotkeyAction::PomodoroStartPause) => {
+                        dispatch_command(AppCommand::PomodoroStartOrTogglePause);
+                    }
+                    Some(HotkeyAction::ToggleDeskRoam) => {
+                        dispatch_command(AppCommand::ToggleRoam);
+                    }
+                    Some(HotkeyAction::ToggleLaserPointer) => {
+                        dispatch_command(AppCommand::ToggleLaserPointer);
+                    }
+                    None => {}
                 }
                 LRESULT(0)
             }
@@ -1508,6 +1490,7 @@ mod win_app {
                 LRESULT(0)
             }
             WM_LBUTTONUP => {
+                let topo_hash = compute_display_topology_hash();
                 let (was_dragging, should_render) = try_with_app(|app| {
                     let d = app.dragging_desk;
                     let mut should_render = false;
@@ -1515,10 +1498,13 @@ mod win_app {
                         app.dragging_desk = false;
                         if app.desk_drag_moved {
                             should_render = clamp_desk_pos_in_app(app);
-                            app.cfg.desk_pos = Some(ScreenPos {
+                            let pos = ScreenPos {
                                 x: app.desk_x,
                                 y: app.desk_y,
-                            });
+                            };
+                            app.cfg.desk_pos = Some(pos);
+                            app.cfg.desk_pos_by_display.insert(topo_hash, pos);
+                            app.cfg.sanitize();
                             save_config(&app.cfg);
                         } else {
                             app.brain.on_desk_petted();
@@ -1537,8 +1523,25 @@ mod win_app {
                 LRESULT(0)
             }
             WM_DISPLAYCHANGE => {
+                let topo_hash = compute_display_topology_hash();
                 let moved = try_with_app(|app| {
-                    let changed = clamp_desk_pos_in_app(app);
+                    let target = app
+                        .cfg
+                        .desk_pos_by_display
+                        .get(&topo_hash)
+                        .copied()
+                        .or(app.cfg.desk_pos);
+                    let mut changed = false;
+                    if let Some(pos) = target {
+                        if pos.x != app.desk_x || pos.y != app.desk_y {
+                            app.desk_x = pos.x;
+                            app.desk_y = pos.y;
+                            changed = true;
+                        }
+                    }
+                    if clamp_desk_pos_in_app(app) {
+                        changed = true;
+                    }
                     if changed && app.cfg.desk_pos.is_some() {
                         app.cfg.desk_pos = Some(ScreenPos {
                             x: app.desk_x,
@@ -1546,11 +1549,24 @@ mod win_app {
                         });
                         save_config(&app.cfg);
                     }
-                    changed
+                    if changed {
+                        Some((app.desk_hwnd, app.desk_x, app.desk_y))
+                    } else {
+                        None
+                    }
                 })
-                .unwrap_or(false);
-                if moved {
-                    tick_and_render();
+                .flatten();
+                if let Some((desk_hwnd, dx, dy)) = moved {
+                    let _ = SetWindowPos(
+                        desk_hwnd,
+                        HWND_TOPMOST,
+                        dx,
+                        dy,
+                        0,
+                        0,
+                        SWP_NOSIZE | SWP_NOACTIVATE,
+                    );
+                    tick_and_render_with_force(true);
                 }
                 LRESULT(0)
             }
@@ -1583,7 +1599,7 @@ mod win_app {
                 laser::hide();
                 settings_ui::close_if_open();
                 let _ = KillTimer(hwnd, TIMER_ID);
-                let _ = UnregisterHotKey(hwnd, HOTKEY_ID);
+                hotkeys::unregister_all(hwnd);
                 remove_tray_icon(hwnd);
                 release_render_context();
                 PostQuitMessage(0);
@@ -1799,6 +1815,7 @@ mod win_app {
     }
 
     pub fn run() {
+        let _ = init_data_paths();
         install_panic_hook();
         unsafe {
             let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -1860,8 +1877,12 @@ mod win_app {
             let wa = work_area_at_point(0, 0);
             let default_x = (wa.x + wa.w - DESK_CANVAS_W - 32.0).max(wa.x) as i32;
             let default_y = (wa.y + wa.h - DESK_CANVAS_H - 8.0).max(wa.y) as i32;
+            let startup_topo = compute_display_topology_hash();
             let (raw_desk_x, raw_desk_y) = cfg
-                .desk_pos
+                .desk_pos_by_display
+                .get(&startup_topo)
+                .copied()
+                .or(cfg.desk_pos)
                 .map(|p| (p.x, p.y))
                 .unwrap_or((default_x, default_y));
 
@@ -1918,12 +1939,7 @@ mod win_app {
             }
 
             let _ = register_raw_input(desk_hwnd);
-            let _ = RegisterHotKey(
-                desk_hwnd,
-                HOTKEY_ID,
-                MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_NOREPEAT,
-                b'M' as u32,
-            );
+            let _ = hotkeys::apply_hotkeys(desk_hwnd, &cfg.hotkeys);
             add_tray_icon(desk_hwnd, hinst.into(), t(cfg.lang, Key::AppTitle));
 
             let today = updater::today_epoch_days();
@@ -1986,6 +2002,9 @@ mod win_app {
 
             let mut msg = MSG::default();
             while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+                if settings_ui::try_handle_hotkey_recording_msg(&msg) {
+                    continue;
+                }
                 if let Some(shwnd) = settings_ui::active_hwnd() {
                     if (msg.hwnd == shwnd || IsChild(shwnd, msg.hwnd).as_bool())
                         && IsDialogMessageW(shwnd, &msg).as_bool()

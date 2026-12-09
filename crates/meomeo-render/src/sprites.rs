@@ -1,7 +1,7 @@
 use std::io::Cursor;
 use std::sync::OnceLock;
 
-use meomeo_core::{CustomPalette, DeskProp, HeadAccessory, SkinId};
+use meomeo_core::{CustomPalette, DeskProp, HeadAccessory, KeyboardTheme, SkinId};
 use tiny_skia::{Color, Paint, Pixmap, Transform};
 
 const DESK_SHEET_BYTES: &[u8] = include_bytes!("../../../assets/sprites/desk.png");
@@ -196,9 +196,83 @@ struct SkinKey {
     custom: Option<CustomPalette>,
 }
 
-/// Pre-baked premultiplied RGBA8 atlases for the active cat skin, rebuilt only when skin changes.
+pub use meomeo_core::skin_static_accent;
+
+/// Dark recess color for the LED strip when `RgbLedMode::Off` is selected.
+pub const fn keyboard_off_strip_color(theme: KeyboardTheme) -> [u8; 3] {
+    match theme {
+        KeyboardTheme::Dark => [36, 40, 50],
+        KeyboardTheme::RetroBeige => [146, 136, 118],
+        KeyboardTheme::Pastel => [186, 168, 182],
+        KeyboardTheme::Mono => [28, 28, 30],
+    }
+}
+
+/// Selectively recolors only cell `(0,0)` (desk surface + mechanical keyboard) for `KeyboardTheme`,
+/// leaving the RGB strip at `y == 73, x in 14..87` and all cat/accessory cells untouched.
+#[inline]
+pub(crate) fn swap_keyboard_desk_pixel(
+    x: u32,
+    y: u32,
+    px: [u8; 4],
+    theme: KeyboardTheme,
+) -> [u8; 4] {
+    if px[3] == 0
+        || theme == KeyboardTheme::Dark
+        || x >= DESK_CELL_W
+        || y >= DESK_CELL_H
+        || (y == 73 && (14..87).contains(&x))
+    {
+        return px;
+    }
+    let [r, g, b, a] = px;
+    let in_kb = (12..=88).contains(&x) && (48..=74).contains(&y);
+    let mapped = match (theme, in_kb, (r, g, b)) {
+        // RetroBeige: warm wood desk + classic 90s beige keyboard
+        (KeyboardTheme::RetroBeige, true, (18, 20, 26)) => [62, 54, 44],
+        (KeyboardTheme::RetroBeige, true, (52, 56, 70)) => [154, 144, 124],
+        (KeyboardTheme::RetroBeige, true, (112, 120, 138)) => [182, 172, 152],
+        (KeyboardTheme::RetroBeige, true, (174, 182, 198)) => [222, 214, 192],
+        (KeyboardTheme::RetroBeige, true, (222, 228, 238)) => [242, 236, 218],
+        (KeyboardTheme::RetroBeige, true, (248, 250, 255)) => [204, 194, 174],
+        (KeyboardTheme::RetroBeige, false, (18, 20, 26)) => [78, 56, 40],
+        (KeyboardTheme::RetroBeige, false, (112, 120, 138)) => [168, 128, 92],
+        (KeyboardTheme::RetroBeige, false, (222, 228, 238)) => [206, 168, 126],
+        (KeyboardTheme::RetroBeige, false, (248, 250, 255)) => [236, 210, 176],
+
+        // Pastel: soft lavender-pink desk + milk-white/mint/pink keyboard
+        (KeyboardTheme::Pastel, true, (18, 20, 26)) => [82, 64, 92],
+        (KeyboardTheme::Pastel, true, (52, 56, 70)) => [196, 176, 198],
+        (KeyboardTheme::Pastel, true, (112, 120, 138)) => [162, 212, 198],
+        (KeyboardTheme::Pastel, true, (174, 182, 198)) => [204, 240, 228],
+        (KeyboardTheme::Pastel, true, (222, 228, 238)) => [246, 252, 250],
+        (KeyboardTheme::Pastel, true, (248, 250, 255)) => [252, 198, 218],
+        (KeyboardTheme::Pastel, false, (18, 20, 26)) => [92, 68, 102],
+        (KeyboardTheme::Pastel, false, (112, 120, 138)) => [208, 172, 204],
+        (KeyboardTheme::Pastel, false, (222, 228, 238)) => [232, 204, 228],
+        (KeyboardTheme::Pastel, false, (248, 250, 255)) => [248, 228, 244],
+
+        // Mono: neutral grey desk + matte black & crisp white keyboard
+        (KeyboardTheme::Mono, true, (18, 20, 26)) => [12, 12, 14],
+        (KeyboardTheme::Mono, true, (52, 56, 70)) => [26, 26, 28],
+        (KeyboardTheme::Mono, true, (112, 120, 138)) => [128, 128, 132],
+        (KeyboardTheme::Mono, true, (174, 182, 198)) => [194, 194, 198],
+        (KeyboardTheme::Mono, true, (222, 228, 238)) => [238, 238, 242],
+        (KeyboardTheme::Mono, true, (248, 250, 255)) => [255, 255, 255],
+        (KeyboardTheme::Mono, false, (18, 20, 26)) => [22, 22, 24],
+        (KeyboardTheme::Mono, false, (112, 120, 138)) => [118, 118, 122],
+        (KeyboardTheme::Mono, false, (222, 228, 238)) => [172, 172, 176],
+        (KeyboardTheme::Mono, false, (248, 250, 255)) => [210, 210, 214],
+
+        _ => [r, g, b],
+    };
+    [mapped[0], mapped[1], mapped[2], a]
+}
+
+/// Pre-baked premultiplied RGBA8 atlases for the active cat skin and keyboard theme.
 pub struct SkinnedAtlasCache {
-    key: Option<SkinKey>,
+    desk_key: Option<(SkinKey, KeyboardTheme)>,
+    roam_key: Option<SkinKey>,
     desk_premul: Vec<u8>,
     roam_premul: Vec<u8>,
 }
@@ -212,13 +286,36 @@ impl Default for SkinnedAtlasCache {
 impl SkinnedAtlasCache {
     pub fn new() -> Self {
         Self {
-            key: None,
+            desk_key: None,
+            roam_key: None,
             desk_premul: Vec::new(),
             roam_premul: Vec::new(),
         }
     }
 
-    fn bake_sheet(
+    fn bake_desk_sheet(
+        sheet: &SpriteSheet,
+        dst: &mut Vec<u8>,
+        skin: SkinId,
+        custom: Option<&CustomPalette>,
+        theme: KeyboardTheme,
+    ) {
+        dst.clear();
+        dst.reserve(sheet.rgba.len());
+        let w = sheet.width;
+        for (i, &px) in sheet.rgba.as_chunks::<4>().0.iter().enumerate() {
+            let x = (i as u32) % w;
+            let y = (i as u32) / w;
+            let swapped = if x < DESK_CELL_W && y < DESK_CELL_H {
+                swap_keyboard_desk_pixel(x, y, px, theme)
+            } else {
+                swap_cat_pixel(px, skin, custom)
+            };
+            dst.extend_from_slice(&premultiply_rgba(swapped));
+        }
+    }
+
+    fn bake_roam_sheet(
         sheet: &SpriteSheet,
         dst: &mut Vec<u8>,
         skin: SkinId,
@@ -232,17 +329,19 @@ impl SkinnedAtlasCache {
         }
     }
 
-    pub fn ensure(&mut self, skin: SkinId, custom: Option<&CustomPalette>) {
-        let desired = SkinKey {
+    pub fn ensure(&mut self, skin: SkinId, custom: Option<&CustomPalette>, theme: KeyboardTheme) {
+        let skin_key = SkinKey {
             skin,
             custom: custom.copied(),
         };
-        if self.key == Some(desired) {
-            return;
+        if self.desk_key != Some((skin_key, theme)) {
+            Self::bake_desk_sheet(desk_sheet(), &mut self.desk_premul, skin, custom, theme);
+            self.desk_key = Some((skin_key, theme));
         }
-        Self::bake_sheet(desk_sheet(), &mut self.desk_premul, skin, custom);
-        Self::bake_sheet(roam_sheet(), &mut self.roam_premul, skin, custom);
-        self.key = Some(desired);
+        if self.roam_key != Some(skin_key) {
+            Self::bake_roam_sheet(roam_sheet(), &mut self.roam_premul, skin, custom);
+            self.roam_key = Some(skin_key);
+        }
     }
 
     #[inline]
@@ -256,7 +355,8 @@ impl SkinnedAtlasCache {
     }
 
     pub fn invalidate(&mut self) {
-        self.key = None;
+        self.desk_key = None;
+        self.roam_key = None;
     }
 }
 

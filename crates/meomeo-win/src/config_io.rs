@@ -1,7 +1,8 @@
 use std::env;
 use std::fs;
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use meomeo_core::{load_custom_skins_from_dir, Config, CustomPalette, Lang};
 use windows::core::{w, PCWSTR};
@@ -18,23 +19,107 @@ use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 const RUN_SUBKEY: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
 const RUN_VALUE: PCWSTR = w!("MeoMeo");
 
-pub fn app_data_dir() -> PathBuf {
+#[derive(Debug, Clone)]
+pub struct DataPaths {
+    #[allow(dead_code)]
+    pub data_dir: PathBuf,
+    pub config_path: PathBuf,
+    pub skins_dir: PathBuf,
+    pub crash_log_path: PathBuf,
+    pub is_portable: bool,
+    pub launched_with_portable_flag: bool,
+    pub portable_fallback_used: bool,
+}
+
+static DATA_PATHS: OnceLock<DataPaths> = OnceLock::new();
+
+fn default_appdata_dir() -> PathBuf {
     let base = env::var_os("APPDATA")
         .map(PathBuf::from)
         .unwrap_or_else(|| env::temp_dir().join("MeoMeo"));
     base.join("MeoMeo")
 }
 
+fn is_dir_writable(dir: &Path) -> bool {
+    let probe = dir.join(".meomeo_write_test.tmp");
+    let Ok(mut f) = fs::File::create(&probe) else {
+        return false;
+    };
+    let ok = f.write_all(b"ok").is_ok();
+    drop(f);
+    let _ = fs::remove_file(&probe);
+    ok
+}
+
+pub(crate) fn resolve_data_paths_with(
+    has_cli_flag: bool,
+    has_marker_file: bool,
+    exe_dir_writable: bool,
+    exe_dir: Option<PathBuf>,
+    appdata_dir: PathBuf,
+) -> DataPaths {
+    let wants_portable = has_cli_flag || has_marker_file;
+    let (data_dir, is_portable, portable_fallback_used) = if wants_portable {
+        if let Some(dir) = exe_dir.filter(|_| exe_dir_writable) {
+            (dir, true, false)
+        } else {
+            (appdata_dir, false, true)
+        }
+    } else {
+        (appdata_dir, false, false)
+    };
+
+    DataPaths {
+        config_path: data_dir.join("config.toml"),
+        skins_dir: data_dir.join("skins"),
+        crash_log_path: data_dir.join("crash.log"),
+        data_dir,
+        is_portable,
+        launched_with_portable_flag: has_cli_flag,
+        portable_fallback_used,
+    }
+}
+
+fn resolve_data_paths() -> DataPaths {
+    let has_cli_flag = env::args().any(|a| a == "--portable");
+    let exe_dir = env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(Path::to_path_buf));
+    let has_marker_file = exe_dir
+        .as_ref()
+        .is_some_and(|d| d.join("meomeo.portable").is_file());
+    let exe_dir_writable = if has_cli_flag || has_marker_file {
+        exe_dir.as_deref().is_some_and(is_dir_writable)
+    } else {
+        false
+    };
+    resolve_data_paths_with(
+        has_cli_flag,
+        has_marker_file,
+        exe_dir_writable,
+        exe_dir,
+        default_appdata_dir(),
+    )
+}
+
+pub fn init_data_paths() -> &'static DataPaths {
+    DATA_PATHS.get_or_init(resolve_data_paths)
+}
+
+pub fn data_paths() -> &'static DataPaths {
+    DATA_PATHS.get_or_init(resolve_data_paths)
+}
+
 pub fn config_path() -> PathBuf {
-    app_data_dir().join("config.toml")
+    data_paths().config_path.clone()
 }
 
 pub fn crash_log_path() -> PathBuf {
-    app_data_dir().join("crash.log")
+    data_paths().crash_log_path.clone()
 }
 
 pub fn skins_dir() -> PathBuf {
-    app_data_dir().join("skins")
+    data_paths().skins_dir.clone()
 }
 
 pub fn load_custom_skins() -> Vec<(String, CustomPalette)> {
@@ -114,7 +199,10 @@ pub fn load_config() -> Config {
 }
 
 pub fn save_config(cfg: &Config) {
-    let path = config_path();
+    save_config_to_path(cfg, &config_path());
+}
+
+pub(crate) fn save_config_to_path(cfg: &Config, path: &Path) {
     if let Some(parent) = path.parent() {
         let _ = fs::create_dir_all(parent);
     }
@@ -130,8 +218,8 @@ pub fn save_config(cfg: &Config) {
         let _ = fs::remove_file(&tmp_path);
         return;
     }
-    if fs::rename(&tmp_path, &path).is_err() {
-        let _ = fs::copy(&tmp_path, &path);
+    if fs::rename(&tmp_path, path).is_err() {
+        let _ = fs::copy(&tmp_path, path);
         let _ = fs::remove_file(&tmp_path);
     }
 }
@@ -165,8 +253,12 @@ pub fn set_launch_at_login(enabled: bool) -> bool {
         }
         let ok = if enabled {
             if let Ok(exe) = env::current_exe() {
-                let quoted = format!("\"{}\"", exe.display());
-                let mut wide: Vec<u16> = quoted.encode_utf16().collect();
+                let cmd_line = if data_paths().launched_with_portable_flag {
+                    format!("\"{}\" --portable", exe.display())
+                } else {
+                    format!("\"{}\"", exe.display())
+                };
+                let mut wide: Vec<u16> = cmd_line.encode_utf16().collect();
                 wide.push(0);
                 let bytes = std::slice::from_raw_parts(wide.as_ptr() as *const u8, wide.len() * 2);
                 RegSetValueExW(hkey, RUN_VALUE, 0, REG_SZ, Some(bytes)).is_ok()
@@ -178,5 +270,86 @@ pub fn set_launch_at_login(enabled: bool) -> bool {
         };
         let _ = RegCloseKey(hkey);
         ok
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use meomeo_core::{KeyboardTheme, RgbLedMode};
+
+    #[test]
+    fn test_data_paths_precedence_order() {
+        let exe_dir = PathBuf::from(r"C:\Portable\MeoMeo");
+        let appdata = PathBuf::from(r"C:\Users\Test\AppData\Roaming\MeoMeo");
+
+        // 1. Default -> AppData
+        let p_default =
+            resolve_data_paths_with(false, false, true, Some(exe_dir.clone()), appdata.clone());
+        assert!(!p_default.is_portable);
+        assert!(!p_default.launched_with_portable_flag);
+        assert!(!p_default.portable_fallback_used);
+        assert_eq!(p_default.data_dir, appdata);
+
+        // 2. Marker file -> Portable
+        let p_marker =
+            resolve_data_paths_with(false, true, true, Some(exe_dir.clone()), appdata.clone());
+        assert!(p_marker.is_portable);
+        assert!(!p_marker.launched_with_portable_flag);
+        assert!(!p_marker.portable_fallback_used);
+        assert_eq!(p_marker.data_dir, exe_dir);
+
+        // 3. CLI flag -> Portable with flag
+        let p_cli =
+            resolve_data_paths_with(true, false, true, Some(exe_dir.clone()), appdata.clone());
+        assert!(p_cli.is_portable);
+        assert!(p_cli.launched_with_portable_flag);
+        assert!(!p_cli.portable_fallback_used);
+        assert_eq!(p_cli.data_dir, exe_dir);
+
+        // 4. Unwritable exe_dir -> fallback to AppData with flag
+        let p_ro = resolve_data_paths_with(false, true, false, Some(exe_dir), appdata.clone());
+        assert!(!p_ro.is_portable);
+        assert!(p_ro.portable_fallback_used);
+        assert_eq!(p_ro.data_dir, appdata);
+    }
+
+    #[test]
+    fn test_portable_atomic_config_save_and_reload() {
+        let uniq = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(1);
+        let dir = std::env::temp_dir().join(format!("meomeo_portable_cfg_{uniq}"));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("create temp portable dir");
+
+        let paths = resolve_data_paths_with(
+            false,
+            true,
+            true,
+            Some(dir.clone()),
+            PathBuf::from(r"C:\Unused"),
+        );
+        fs::create_dir_all(&paths.skins_dir).expect("create skins dir");
+        assert!(paths.skins_dir.is_dir());
+
+        let cfg = Config {
+            keyboard_theme: KeyboardTheme::Pastel,
+            rgb_led_mode: RgbLedMode::ReactiveFlash,
+            desk_flip_horizontal: true,
+            ..Config::default()
+        };
+        save_config_to_path(&cfg, &paths.config_path);
+        assert!(paths.config_path.is_file());
+        assert!(!paths.config_path.with_extension("toml.tmp").exists());
+
+        let raw = fs::read_to_string(&paths.config_path).expect("read saved config");
+        let reloaded = Config::from_toml_str(&raw).expect("reload saved config");
+        assert_eq!(reloaded.keyboard_theme, KeyboardTheme::Pastel);
+        assert_eq!(reloaded.rgb_led_mode, RgbLedMode::ReactiveFlash);
+        assert!(reloaded.desk_flip_horizontal);
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

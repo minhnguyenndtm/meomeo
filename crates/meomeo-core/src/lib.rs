@@ -13,8 +13,10 @@ pub use brain::{
     Rect, RoamAction,
 };
 pub use config::{
-    load_custom_skins_from_dir, AudioSyncMode, BeatSensitivity, Config, CustomPalette,
-    DeskIdleMode, DeskProp, HeadAccessory, RoamZone, ScreenPos, SkinId,
+    hash_display_topology, load_custom_skins_from_dir, skin_static_accent, AudioSyncMode,
+    BeatSensitivity, Config, CustomPalette, DeskIdleMode, DeskProp, HeadAccessory, HotkeyAction,
+    HotkeyBinding, HotkeyConfig, KeyboardTheme, MonitorGeometry, RgbLedMode, RoamZone, ScreenPos,
+    SkinId,
 };
 pub use i18n::{t, Key, Lang};
 pub use input::{

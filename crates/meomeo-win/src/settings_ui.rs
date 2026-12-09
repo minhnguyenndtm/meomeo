@@ -3,7 +3,8 @@ use std::sync::OnceLock;
 
 use meomeo_core::{
     format_streak, t, AudioSyncMode, BeatSensitivity, Config, DeskIdleMode, DeskProp,
-    HeadAccessory, Key, Lang, PomodoroPreset, RoamZone, SkinId,
+    HeadAccessory, HotkeyAction, HotkeyBinding, Key, KeyboardTheme, Lang, PomodoroPreset,
+    RgbLedMode, RoamZone, SkinId,
 };
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
@@ -21,18 +22,19 @@ use windows::Win32::UI::Controls::{
 use windows::Win32::UI::HiDpi::{
     AdjustWindowRectExForDpi, GetDpiForWindow, SystemParametersInfoForDpi,
 };
-use windows::Win32::UI::Input::KeyboardAndMouse::GetFocus;
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, GetKeyState};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, GetParent, GetWindowRect, IsWindow,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, GetParent, GetWindowRect, IsChild, IsWindow,
     LoadCursorW, RegisterClassExW, SendMessageW, SetForegroundWindow, SetWindowPos, SetWindowTextW,
     ShowWindow, BM_GETCHECK, BM_SETCHECK, BN_CLICKED, BS_AUTOCHECKBOX, BS_AUTORADIOBUTTON,
     BS_GROUPBOX, BS_PUSHBUTTON, CBN_SELCHANGE, CBS_DROPDOWNLIST, CB_ADDSTRING, CB_GETCURSEL,
-    CB_RESETCONTENT, CB_SETCURSEL, EN_CHANGE, ES_NUMBER, HMENU, HWND_BOTTOM, IDCANCEL, IDC_ARROW,
-    NONCLIENTMETRICSW, SPI_GETNONCLIENTMETRICS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_HIDE,
-    SW_RESTORE, SW_SHOW, WINDOW_EX_STYLE, WINDOW_STYLE, WM_CLOSE, WM_COMMAND, WM_CTLCOLORBTN,
-    WM_CTLCOLORSTATIC, WM_HSCROLL, WM_NCDESTROY, WM_NOTIFY, WM_SETFONT, WNDCLASSEXW, WS_BORDER,
-    WS_CAPTION, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_EX_CONTROLPARENT, WS_GROUP,
-    WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
+    CB_RESETCONTENT, CB_SETCURSEL, EN_CHANGE, ES_NUMBER, ES_READONLY, HMENU, HWND_BOTTOM, IDCANCEL,
+    IDC_ARROW, MSG, NONCLIENTMETRICSW, SPI_GETNONCLIENTMETRICS, SWP_NOACTIVATE, SWP_NOMOVE,
+    SWP_NOSIZE, SW_HIDE, SW_RESTORE, SW_SHOW, WINDOW_EX_STYLE, WINDOW_STYLE, WM_CLOSE, WM_COMMAND,
+    WM_CTLCOLORBTN, WM_CTLCOLORSTATIC, WM_HSCROLL, WM_KEYDOWN, WM_NCDESTROY, WM_NOTIFY, WM_SETFONT,
+    WM_SYSKEYDOWN, WNDCLASSEXW, WS_BORDER, WS_CAPTION, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS,
+    WS_EX_CONTROLPARENT, WS_GROUP, WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU, WS_TABSTOP,
+    WS_VISIBLE, WS_VSCROLL,
 };
 
 use crate::tray::AppCommand;
@@ -62,15 +64,22 @@ const ID_CHK_PETTING_SOUND: i32 = 2113;
 const ID_CB_SKIN: i32 = 2201;
 const ID_CB_ACCESSORY: i32 = 2202;
 const ID_CB_PROP: i32 = 2203;
+const ID_CB_KB_THEME: i32 = 2213;
+const ID_CB_RGB_LED: i32 = 2214;
 const ID_CHK_KEY_POPUPS: i32 = 2204;
 const ID_CHK_KPM_BADGE: i32 = 2205;
-const ID_CHK_RGB_PULSE: i32 = 2206;
+const ID_CHK_DESK_FLIP: i32 = 2215;
 const ID_BTN_OPEN_SKINS: i32 = 2207;
 const ID_BTN_CREATE_TEMPLATE: i32 = 2208;
 const ID_BTN_RELOAD_SKINS: i32 = 2209;
 const ID_CHK_TURBO_TYPING: i32 = 2210;
 const ID_ED_TURBO_KPM: i32 = 2211;
 const ID_UD_TURBO_KPM: i32 = 2212;
+
+// Tab 4 — Hotkeys
+const ID_BTN_HK_REC_BASE: i32 = 2500;
+const ID_BTN_HK_CLR_BASE: i32 = 2510;
+const ID_BTN_HK_RESET: i32 = 2520;
 
 // Tab 2 — Audio Sync
 const ID_RAD_AUDIO_OFF: i32 = 2301;
@@ -111,6 +120,8 @@ const BUILTIN_SKINS: [(SkinId, Key); 7] = [
 pub struct SettingsSnapshot {
     pub cfg: Config,
     pub custom_skin_names: Vec<String>,
+    pub is_portable: bool,
+    pub portable_fallback_used: bool,
 }
 
 pub type CommandCallback = unsafe fn(AppCommand);
@@ -120,7 +131,7 @@ struct SettingsControls {
     hwnd: HWND,
     font: HFONT,
     tab: HWND,
-    pages: [HWND; 4],
+    pages: [HWND; 5],
     btn_close: HWND,
 
     // General labels & controls
@@ -145,6 +156,7 @@ struct SettingsControls {
     chk_window_perch: HWND,
     chk_petting: HWND,
     chk_petting_sound: HWND,
+    lbl_storage: HWND,
 
     // Appearance labels & controls
     lbl_skin: HWND,
@@ -153,9 +165,13 @@ struct SettingsControls {
     cb_acc: HWND,
     lbl_prop: HWND,
     cb_prop: HWND,
+    lbl_kb_theme: HWND,
+    cb_kb_theme: HWND,
+    lbl_rgb_led: HWND,
+    cb_rgb_led: HWND,
     chk_key_popups: HWND,
     chk_kpm_badge: HWND,
-    chk_rgb_pulse: HWND,
+    chk_desk_flip: HWND,
     chk_turbo_typing: HWND,
     lbl_turbo_kpm: HWND,
     ed_turbo_kpm: HWND,
@@ -193,12 +209,23 @@ struct SettingsControls {
     grp_pomo_stats: HWND,
     lbl_pomo_stats: HWND,
     lbl_pomo_streak: HWND,
+
+    // Hotkeys labels & controls
+    lbl_hk: [HWND; 4],
+    ed_hk: [HWND; 4],
+    btn_hk_rec: [HWND; 4],
+    btn_hk_clr: [HWND; 4],
+    btn_hk_reset: HWND,
+    lbl_hk_status: HWND,
 }
 
 struct SettingsWindowState {
     controls: SettingsControls,
     custom_skin_names: Vec<String>,
     on_command: CommandCallback,
+    recording_action: Option<HotkeyAction>,
+    hk_status_key: Option<Key>,
+    lang: Lang,
 }
 
 thread_local! {
@@ -423,8 +450,8 @@ pub unsafe fn open_or_focus(
     } else {
         96
     };
-    let client_w = scale_px(460, dpi);
-    let client_h = scale_px(478, dpi);
+    let client_w = scale_px(480, dpi);
+    let client_h = scale_px(530, dpi);
     let style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
     let mut win_rect = RECT {
         left: 0,
@@ -493,6 +520,7 @@ pub unsafe fn open_or_focus(
         Key::TabAppearance,
         Key::TabAudio,
         Key::TabPomodoro,
+        Key::TabHotkeys,
     ];
     for (idx, key) in tab_keys.iter().enumerate() {
         let mut wtxt = to_wide_null(t(snap.cfg.lang, *key));
@@ -526,7 +554,7 @@ pub unsafe fn open_or_focus(
     let pw = (page_rect.right - page_rect.left - s(12)).max(100);
     let ph = (page_rect.bottom - page_rect.top - s(8)).max(100);
 
-    let mut pages = [HWND::default(); 4];
+    let mut pages = [HWND::default(); 5];
     for (i, slot) in pages.iter_mut().enumerate() {
         let vis = if i == 0 { WS_VISIBLE } else { WINDOW_STYLE(0) };
         *slot = CreateWindowExW(
@@ -904,6 +932,21 @@ pub unsafe fn open_or_focus(
         chk_w - s(16),
         s(20),
     );
+    y += s(26);
+    let lbl_storage = create_ctrl(
+        p0,
+        hinst,
+        font,
+        w!("STATIC"),
+        "",
+        WS_CHILD | WS_VISIBLE,
+        Default::default(),
+        0,
+        s(8),
+        y,
+        chk_w,
+        s(20),
+    );
 
     // --- Tab 1: Appearance ---
     let p1 = pages[1];
@@ -996,7 +1039,67 @@ pub unsafe fn open_or_focus(
         ctrl_w,
         cb_drop_h,
     );
-    y1 += row_h + s(6);
+    y1 += row_h;
+
+    let lbl_kb_theme = create_ctrl(
+        p1,
+        hinst,
+        font,
+        w!("STATIC"),
+        "",
+        WS_CHILD | WS_VISIBLE,
+        Default::default(),
+        0,
+        s(8),
+        y1 + s(3),
+        label_w,
+        s(20),
+    );
+    let cb_kb_theme = create_ctrl(
+        p1,
+        hinst,
+        font,
+        w!("COMBOBOX"),
+        "",
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL | WINDOW_STYLE(CBS_DROPDOWNLIST as u32),
+        Default::default(),
+        ID_CB_KB_THEME,
+        ctrl_x,
+        y1,
+        ctrl_w,
+        cb_drop_h,
+    );
+    y1 += row_h;
+
+    let lbl_rgb_led = create_ctrl(
+        p1,
+        hinst,
+        font,
+        w!("STATIC"),
+        "",
+        WS_CHILD | WS_VISIBLE,
+        Default::default(),
+        0,
+        s(8),
+        y1 + s(3),
+        label_w,
+        s(20),
+    );
+    let cb_rgb_led = create_ctrl(
+        p1,
+        hinst,
+        font,
+        w!("COMBOBOX"),
+        "",
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL | WINDOW_STYLE(CBS_DROPDOWNLIST as u32),
+        Default::default(),
+        ID_CB_RGB_LED,
+        ctrl_x,
+        y1,
+        ctrl_w,
+        cb_drop_h,
+    );
+    y1 += row_h + s(4);
 
     let chk_key_popups = create_ctrl(
         p1,
@@ -1028,7 +1131,7 @@ pub unsafe fn open_or_focus(
         s(22),
     );
     y1 += s(24);
-    let chk_rgb_pulse = create_ctrl(
+    let chk_desk_flip = create_ctrl(
         p1,
         hinst,
         font,
@@ -1036,7 +1139,7 @@ pub unsafe fn open_or_focus(
         "",
         WS_CHILD | WS_VISIBLE | WS_TABSTOP | WINDOW_STYLE(BS_AUTOCHECKBOX as u32),
         Default::default(),
-        ID_CHK_RGB_PULSE,
+        ID_CHK_DESK_FLIP,
         s(8),
         y1,
         chk_w,
@@ -1433,6 +1536,112 @@ pub unsafe fn open_or_focus(
         s(18),
     );
 
+    // --- Tab 4: Hotkeys ---
+    let p4 = pages[4];
+    let mut y4 = s(14);
+    let hk_lbl_w = s(170);
+    let hk_ed_x = s(182);
+    let hk_ed_w = (pw - hk_ed_x - s(134)).max(s(100));
+    let hk_rec_x = hk_ed_x + hk_ed_w + s(6);
+    let hk_rec_w = s(68);
+    let hk_clr_x = hk_rec_x + hk_rec_w + s(4);
+    let hk_clr_w = s(50);
+
+    let mut lbl_hk = [HWND::default(); 4];
+    let mut ed_hk = [HWND::default(); 4];
+    let mut btn_hk_rec = [HWND::default(); 4];
+    let mut btn_hk_clr = [HWND::default(); 4];
+    for i in 0..4 {
+        lbl_hk[i] = create_ctrl(
+            p4,
+            hinst,
+            font,
+            w!("STATIC"),
+            "",
+            WS_CHILD | WS_VISIBLE,
+            Default::default(),
+            0,
+            s(8),
+            y4 + s(4),
+            hk_lbl_w,
+            s(20),
+        );
+        ed_hk[i] = create_ctrl(
+            p4,
+            hinst,
+            font,
+            w!("EDIT"),
+            "",
+            WS_CHILD | WS_VISIBLE | WS_BORDER | WINDOW_STYLE(ES_READONLY as u32),
+            Default::default(),
+            0,
+            hk_ed_x,
+            y4,
+            hk_ed_w,
+            s(24),
+        );
+        btn_hk_rec[i] = create_ctrl(
+            p4,
+            hinst,
+            font,
+            w!("BUTTON"),
+            "",
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | WINDOW_STYLE(BS_PUSHBUTTON as u32),
+            Default::default(),
+            ID_BTN_HK_REC_BASE + i as i32,
+            hk_rec_x,
+            y4,
+            hk_rec_w,
+            s(24),
+        );
+        btn_hk_clr[i] = create_ctrl(
+            p4,
+            hinst,
+            font,
+            w!("BUTTON"),
+            "",
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | WINDOW_STYLE(BS_PUSHBUTTON as u32),
+            Default::default(),
+            ID_BTN_HK_CLR_BASE + i as i32,
+            hk_clr_x,
+            y4,
+            hk_clr_w,
+            s(24),
+        );
+        y4 += s(34);
+    }
+
+    y4 += s(8);
+    let btn_hk_reset = create_ctrl(
+        p4,
+        hinst,
+        font,
+        w!("BUTTON"),
+        "",
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | WINDOW_STYLE(BS_PUSHBUTTON as u32),
+        Default::default(),
+        ID_BTN_HK_RESET,
+        s(8),
+        y4,
+        s(132),
+        s(28),
+    );
+    y4 += s(38);
+    let lbl_hk_status = create_ctrl(
+        p4,
+        hinst,
+        font,
+        w!("STATIC"),
+        "",
+        WS_CHILD | WS_VISIBLE,
+        Default::default(),
+        0,
+        s(8),
+        y4,
+        pw - s(16),
+        s(40),
+    );
+
     let controls = SettingsControls {
         hwnd,
         font,
@@ -1460,15 +1669,20 @@ pub unsafe fn open_or_focus(
         chk_window_perch,
         chk_petting,
         chk_petting_sound,
+        lbl_storage,
         lbl_skin,
         cb_skin,
         lbl_acc,
         cb_acc,
         lbl_prop,
         cb_prop,
+        lbl_kb_theme,
+        cb_kb_theme,
+        lbl_rgb_led,
+        cb_rgb_led,
         chk_key_popups,
         chk_kpm_badge,
-        chk_rgb_pulse,
+        chk_desk_flip,
         chk_turbo_typing,
         lbl_turbo_kpm,
         ed_turbo_kpm,
@@ -1502,6 +1716,12 @@ pub unsafe fn open_or_focus(
         grp_pomo_stats,
         lbl_pomo_stats,
         lbl_pomo_streak,
+        lbl_hk,
+        ed_hk,
+        btn_hk_rec,
+        btn_hk_clr,
+        btn_hk_reset,
+        lbl_hk_status,
     };
 
     SETTINGS.with(|cell| {
@@ -1509,6 +1729,9 @@ pub unsafe fn open_or_focus(
             controls,
             custom_skin_names: snap.custom_skin_names.clone(),
             on_command,
+            recording_action: None,
+            hk_status_key: None,
+            lang: snap.cfg.lang,
         });
     });
 
@@ -1517,8 +1740,113 @@ pub unsafe fn open_or_focus(
     let _ = SetForegroundWindow(hwnd);
 }
 
+pub unsafe fn set_hotkey_status(key: Option<Key>) {
+    let info = SETTINGS.with(|cell| {
+        let Ok(mut guard) = cell.try_borrow_mut() else {
+            return None;
+        };
+        let state = guard.as_mut()?;
+        state.hk_status_key = key;
+        Some((state.controls.lbl_hk_status, state.lang))
+    });
+    if let Some((lbl, lang)) = info {
+        if !lbl.0.is_null() && IsWindow(lbl).as_bool() {
+            set_text(lbl, key.map(|k| t(lang, k)).unwrap_or(""));
+        }
+    }
+}
+
+pub unsafe fn try_handle_hotkey_recording_msg(msg: &MSG) -> bool {
+    if msg.message != WM_KEYDOWN && msg.message != WM_SYSKEYDOWN {
+        return false;
+    }
+    let state_info = SETTINGS.with(|cell| {
+        let Ok(guard) = cell.try_borrow() else {
+            return None;
+        };
+        let s = guard.as_ref()?;
+        let rec = s.recording_action?;
+        Some((s.controls.hwnd, rec, s.on_command))
+    });
+    let Some((hwnd, action, on_command)) = state_info else {
+        return false;
+    };
+    if msg.hwnd != hwnd && !IsChild(hwnd, msg.hwnd).as_bool() {
+        return false;
+    }
+
+    let vk = msg.wParam.0 as u32;
+    if vk == 0x1B {
+        // Esc cancels recording
+        let ui = SETTINGS.with(|cell| {
+            let Ok(mut guard) = cell.try_borrow_mut() else {
+                return None;
+            };
+            let s = guard.as_mut()?;
+            s.recording_action = None;
+            s.hk_status_key = None;
+            Some((s.controls, s.lang))
+        });
+        if let Some((c, lang)) = ui {
+            for btn in c.btn_hk_rec {
+                set_text(btn, t(lang, Key::HotkeyRecord));
+            }
+            set_text(c.lbl_hk_status, "");
+        }
+        on_command(AppCommand::ResumeHotkeys);
+        return true;
+    }
+
+    // Ignore standalone modifier keys while waiting for main key
+    if matches!(vk, 0x10..=0x12 | 0x5B | 0x5C | 0xA0..=0xA5) {
+        return true;
+    }
+
+    let mut mods = 0u32;
+    if GetKeyState(0x11) < 0 {
+        mods |= HotkeyBinding::MOD_CTRL;
+    }
+    if GetKeyState(0x12) < 0 {
+        mods |= HotkeyBinding::MOD_ALT;
+    }
+    if GetKeyState(0x10) < 0 {
+        mods |= HotkeyBinding::MOD_SHIFT;
+    }
+    if GetKeyState(0x5B) < 0 || GetKeyState(0x5C) < 0 {
+        mods |= HotkeyBinding::MOD_WIN;
+    }
+
+    let binding = HotkeyBinding {
+        modifiers: mods,
+        vk,
+    };
+    if !binding.is_valid() {
+        set_hotkey_status(Some(Key::HotkeyErrNeedModifier));
+        return true;
+    }
+
+    let ui = SETTINGS.with(|cell| {
+        let Ok(mut guard) = cell.try_borrow_mut() else {
+            return None;
+        };
+        let s = guard.as_mut()?;
+        s.recording_action = None;
+        s.hk_status_key = None;
+        Some((s.controls, s.lang))
+    });
+    if let Some((c, lang)) = ui {
+        for btn in c.btn_hk_rec {
+            set_text(btn, t(lang, Key::HotkeyRecord));
+        }
+        set_text(c.lbl_hk_status, "");
+    }
+    on_command(AppCommand::ResumeHotkeys);
+    on_command(AppCommand::SetHotkey(action, Some(binding)));
+    true
+}
+
 pub unsafe fn sync_from_snapshot(snap: &SettingsSnapshot) {
-    let controls = SETTINGS.with(|cell| {
+    let info = SETTINGS.with(|cell| {
         let Ok(mut guard) = cell.try_borrow_mut() else {
             return None;
         };
@@ -1527,9 +1855,10 @@ pub unsafe fn sync_from_snapshot(snap: &SettingsSnapshot) {
             return None;
         }
         state.custom_skin_names = snap.custom_skin_names.clone();
-        Some(state.controls)
+        state.lang = snap.cfg.lang;
+        Some((state.controls, state.recording_action, state.hk_status_key))
     });
-    let Some(c) = controls else {
+    let Some((c, recording_action, hk_status_key)) = info else {
         return;
     };
 
@@ -1546,6 +1875,7 @@ pub unsafe fn sync_from_snapshot(snap: &SettingsSnapshot) {
         Key::TabAppearance,
         Key::TabAudio,
         Key::TabPomodoro,
+        Key::TabHotkeys,
     ];
     for (idx, key) in tab_keys.iter().enumerate() {
         let mut wtxt = to_wide_null(t(lang, *key));
@@ -1637,6 +1967,14 @@ pub unsafe fn sync_from_snapshot(snap: &SettingsSnapshot) {
     set_checked(c.chk_petting, cfg.petting_enabled);
     set_text(c.chk_petting_sound, t(lang, Key::PettingSound));
     set_checked(c.chk_petting_sound, cfg.petting_sound_enabled);
+    let storage_key = if snap.portable_fallback_used {
+        Key::StoragePortableFallback
+    } else if snap.is_portable {
+        Key::StoragePortable
+    } else {
+        Key::StorageAppData
+    };
+    set_text(c.lbl_storage, t(lang, storage_key));
 
     // Tab 1 — Appearance
     set_text(c.lbl_skin, t(lang, Key::Skin));
@@ -1696,12 +2034,50 @@ pub unsafe fn sync_from_snapshot(snap: &SettingsSnapshot) {
         prop_sel,
     );
 
+    set_text(c.lbl_kb_theme, t(lang, Key::KeyboardTheme));
+    let theme_sel = match cfg.keyboard_theme {
+        KeyboardTheme::Dark => 0,
+        KeyboardTheme::RetroBeige => 1,
+        KeyboardTheme::Pastel => 2,
+        KeyboardTheme::Mono => 3,
+    };
+    populate_combo(
+        c.cb_kb_theme,
+        &[
+            t(lang, Key::KeyboardThemeDark),
+            t(lang, Key::KeyboardThemeRetroBeige),
+            t(lang, Key::KeyboardThemePastel),
+            t(lang, Key::KeyboardThemeMono),
+        ],
+        theme_sel,
+    );
+
+    set_text(c.lbl_rgb_led, t(lang, Key::RgbLedMode));
+    let led_sel = match cfg.rgb_led_mode {
+        RgbLedMode::Off => 0,
+        RgbLedMode::RainbowWave => 1,
+        RgbLedMode::Breathing => 2,
+        RgbLedMode::ReactiveFlash => 3,
+        RgbLedMode::Static => 4,
+    };
+    populate_combo(
+        c.cb_rgb_led,
+        &[
+            t(lang, Key::RgbLedOff),
+            t(lang, Key::RgbLedRainbowWave),
+            t(lang, Key::RgbLedBreathing),
+            t(lang, Key::RgbLedReactiveFlash),
+            t(lang, Key::RgbLedStatic),
+        ],
+        led_sel,
+    );
+
     set_text(c.chk_key_popups, t(lang, Key::ShowKeyPopups));
     set_checked(c.chk_key_popups, cfg.show_key_popups);
     set_text(c.chk_kpm_badge, t(lang, Key::ShowKpmBadge));
     set_checked(c.chk_kpm_badge, cfg.show_kpm_badge);
-    set_text(c.chk_rgb_pulse, t(lang, Key::RgbKeyboardPulse));
-    set_checked(c.chk_rgb_pulse, cfg.rgb_keyboard_pulse);
+    set_text(c.chk_desk_flip, t(lang, Key::DeskFlipHorizontal));
+    set_checked(c.chk_desk_flip, cfg.desk_flip_horizontal);
     set_text(c.chk_turbo_typing, t(lang, Key::TurboTyping));
     set_checked(c.chk_turbo_typing, cfg.turbo_typing_enabled);
     set_text(c.lbl_turbo_kpm, t(lang, Key::TurboKpmThreshold));
@@ -1798,12 +2174,43 @@ pub unsafe fn sync_from_snapshot(snap: &SettingsSnapshot) {
         &format_streak(lang, cfg.pomodoro_current_streak, cfg.pomodoro_best_streak),
     );
 
+    // Tab 4 — Hotkeys
+    let hk_label_keys = [
+        Key::HotkeyToggleClickThrough,
+        Key::HotkeyPomodoroStartPause,
+        Key::HotkeyToggleDeskRoam,
+        Key::HotkeyToggleLaserPointer,
+    ];
+    for (i, action) in HotkeyAction::ALL.into_iter().enumerate() {
+        set_text(c.lbl_hk[i], t(lang, hk_label_keys[i]));
+        let binding_txt = cfg
+            .hotkeys
+            .get(action)
+            .map(|b| b.format_label())
+            .unwrap_or_else(|| t(lang, Key::HotkeyNone).to_string());
+        set_text(c.ed_hk[i], &binding_txt);
+        let rec_key = if recording_action == Some(action) {
+            Key::HotkeyPressKeys
+        } else {
+            Key::HotkeyRecord
+        };
+        set_text(c.btn_hk_rec[i], t(lang, rec_key));
+        set_text(c.btn_hk_clr[i], t(lang, Key::HotkeyClear));
+    }
+    set_text(c.btn_hk_reset, t(lang, Key::HotkeyResetDefaults));
+    let status_txt = if recording_action.is_some() {
+        t(lang, Key::HotkeyPromptRecording)
+    } else {
+        hk_status_key.map(|k| t(lang, k)).unwrap_or("")
+    };
+    set_text(c.lbl_hk_status, status_txt);
+
     IS_SYNCING_UI.with(|flag| flag.set(false));
 }
 
-unsafe fn switch_tab(tab: HWND, pages: [HWND; 4]) {
+unsafe fn switch_tab(tab: HWND, pages: [HWND; 5]) {
     let sel = SendMessageW(tab, TCM_GETCURSEL, WPARAM(0), LPARAM(0)).0;
-    let active = if (0..4).contains(&sel) {
+    let active = if (0..5).contains(&sel) {
         sel as usize
     } else {
         0
@@ -1858,6 +2265,32 @@ unsafe extern "system" fn settings_wnd_proc(
                         .and_then(|g| g.as_ref().map(|s| (s.controls.tab, s.controls.pages)))
                 });
                 if let Some((tab, pages)) = info {
+                    let was_recording = SETTINGS.with(|cell| {
+                        let Ok(mut guard) = cell.try_borrow_mut() else {
+                            return false;
+                        };
+                        if let Some(s) = guard.as_mut() {
+                            if s.recording_action.take().is_some() {
+                                s.hk_status_key = None;
+                                for btn in s.controls.btn_hk_rec {
+                                    set_text(btn, t(s.lang, Key::HotkeyRecord));
+                                }
+                                set_text(s.controls.lbl_hk_status, "");
+                                return true;
+                            }
+                        }
+                        false
+                    });
+                    if was_recording {
+                        let cb = SETTINGS.with(|cell| {
+                            cell.try_borrow()
+                                .ok()
+                                .and_then(|g| g.as_ref().map(|s| s.on_command))
+                        });
+                        if let Some(on_command) = cb {
+                            on_command(AppCommand::ResumeHotkeys);
+                        }
+                    }
                     switch_tab(tab, pages);
                 }
             }
@@ -1988,9 +2421,28 @@ unsafe extern "system" fn settings_wnd_proc(
                     };
                     Some(AppCommand::SetDeskProp(prop))
                 }
+                (ID_CB_KB_THEME, CBN_SELCHANGE) => {
+                    let theme = match combo_sel(c.cb_kb_theme) {
+                        1 => KeyboardTheme::RetroBeige,
+                        2 => KeyboardTheme::Pastel,
+                        3 => KeyboardTheme::Mono,
+                        _ => KeyboardTheme::Dark,
+                    };
+                    Some(AppCommand::SetKeyboardTheme(theme))
+                }
+                (ID_CB_RGB_LED, CBN_SELCHANGE) => {
+                    let mode = match combo_sel(c.cb_rgb_led) {
+                        0 => RgbLedMode::Off,
+                        2 => RgbLedMode::Breathing,
+                        3 => RgbLedMode::ReactiveFlash,
+                        4 => RgbLedMode::Static,
+                        _ => RgbLedMode::RainbowWave,
+                    };
+                    Some(AppCommand::SetRgbLedMode(mode))
+                }
                 (ID_CHK_KEY_POPUPS, BN_CLICKED) => Some(AppCommand::ToggleShowKeyPopups),
                 (ID_CHK_KPM_BADGE, BN_CLICKED) => Some(AppCommand::ToggleShowKpmBadge),
-                (ID_CHK_RGB_PULSE, BN_CLICKED) => Some(AppCommand::ToggleRgbPulse),
+                (ID_CHK_DESK_FLIP, BN_CLICKED) => Some(AppCommand::ToggleDeskFlipHorizontal),
                 (ID_CHK_TURBO_TYPING, BN_CLICKED) => Some(AppCommand::ToggleTurboTyping),
                 (ID_ED_TURBO_KPM, EN_CHANGE) => {
                     read_updown(c.ud_turbo_kpm, 100, 500).map(AppCommand::SetTurboKpmThreshold)
@@ -2056,6 +2508,95 @@ unsafe extern "system" fn settings_wnd_proc(
                 }
                 (ID_CHK_POMO_AUTOREPEAT, BN_CLICKED) => Some(AppCommand::TogglePomodoroAutoRepeat),
                 (ID_CHK_POMO_SOUND, BN_CLICKED) => Some(AppCommand::TogglePomodoroSound),
+                (x, BN_CLICKED) if (ID_BTN_HK_REC_BASE..ID_BTN_HK_REC_BASE + 4).contains(&x) => {
+                    let idx = (x - ID_BTN_HK_REC_BASE) as usize;
+                    let action = HotkeyAction::ALL[idx];
+                    let toggled_to_record = SETTINGS.with(|cell| {
+                        let Ok(mut guard) = cell.try_borrow_mut() else {
+                            return false;
+                        };
+                        let Some(s) = guard.as_mut() else {
+                            return false;
+                        };
+                        let already_this = s.recording_action == Some(action);
+                        if already_this {
+                            s.recording_action = None;
+                            s.hk_status_key = None;
+                            for btn in s.controls.btn_hk_rec {
+                                set_text(btn, t(s.lang, Key::HotkeyRecord));
+                            }
+                            set_text(s.controls.lbl_hk_status, "");
+                            false
+                        } else {
+                            s.recording_action = Some(action);
+                            s.hk_status_key = None;
+                            for (i, btn) in s.controls.btn_hk_rec.into_iter().enumerate() {
+                                let k = if i == idx {
+                                    Key::HotkeyPressKeys
+                                } else {
+                                    Key::HotkeyRecord
+                                };
+                                set_text(btn, t(s.lang, k));
+                            }
+                            set_text(
+                                s.controls.lbl_hk_status,
+                                t(s.lang, Key::HotkeyPromptRecording),
+                            );
+                            true
+                        }
+                    });
+                    if toggled_to_record {
+                        Some(AppCommand::SuspendHotkeys)
+                    } else {
+                        Some(AppCommand::ResumeHotkeys)
+                    }
+                }
+                (x, BN_CLICKED) if (ID_BTN_HK_CLR_BASE..ID_BTN_HK_CLR_BASE + 4).contains(&x) => {
+                    let idx = (x - ID_BTN_HK_CLR_BASE) as usize;
+                    let action = HotkeyAction::ALL[idx];
+                    let was_rec = SETTINGS.with(|cell| {
+                        cell.try_borrow_mut()
+                            .ok()
+                            .and_then(|mut g| {
+                                g.as_mut().map(|s| {
+                                    let rec = s.recording_action.take().is_some();
+                                    s.hk_status_key = None;
+                                    for btn in s.controls.btn_hk_rec {
+                                        set_text(btn, t(s.lang, Key::HotkeyRecord));
+                                    }
+                                    set_text(s.controls.lbl_hk_status, "");
+                                    rec
+                                })
+                            })
+                            .unwrap_or(false)
+                    });
+                    if was_rec {
+                        on_command(AppCommand::ResumeHotkeys);
+                    }
+                    Some(AppCommand::SetHotkey(action, None))
+                }
+                (ID_BTN_HK_RESET, BN_CLICKED) => {
+                    let was_rec = SETTINGS.with(|cell| {
+                        cell.try_borrow_mut()
+                            .ok()
+                            .and_then(|mut g| {
+                                g.as_mut().map(|s| {
+                                    let rec = s.recording_action.take().is_some();
+                                    s.hk_status_key = None;
+                                    for btn in s.controls.btn_hk_rec {
+                                        set_text(btn, t(s.lang, Key::HotkeyRecord));
+                                    }
+                                    set_text(s.controls.lbl_hk_status, "");
+                                    rec
+                                })
+                            })
+                            .unwrap_or(false)
+                    });
+                    if was_rec {
+                        on_command(AppCommand::ResumeHotkeys);
+                    }
+                    Some(AppCommand::ResetHotkeys)
+                }
                 _ => None,
             };
 
@@ -2069,11 +2610,16 @@ unsafe extern "system" fn settings_wnd_proc(
             LRESULT(0)
         }
         WM_NCDESTROY => {
-            let font = SETTINGS.with(|cell| {
+            let taken = SETTINGS.with(|cell| {
                 let mut guard = cell.borrow_mut();
-                guard.take().map(|s| s.controls.font)
+                guard
+                    .take()
+                    .map(|s| (s.controls.font, s.recording_action.is_some(), s.on_command))
             });
-            if let Some(f) = font {
+            if let Some((f, was_recording, on_command)) = taken {
+                if was_recording {
+                    on_command(AppCommand::ResumeHotkeys);
+                }
                 if !f.0.is_null() {
                     let _ = DeleteObject(f);
                 }

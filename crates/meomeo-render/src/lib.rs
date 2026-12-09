@@ -5,8 +5,8 @@ pub mod sprites;
 use meomeo_core::brain::{DESK_CANVAS_H, DESK_CANVAS_W, ROAM_CANVAS_H, ROAM_CANVAS_W};
 use meomeo_core::pose::{DeskSubPose, Facing, LeftPawMode, RightPawMode, RoamSubPose, ViewMode};
 use meomeo_core::{
-    BubbleKind, CustomPalette, DeskProp, HeadAccessory, KeyPopup, KeyboardState, PomodoroHud,
-    PomodoroPhase, Pose, SkinId,
+    BubbleKind, CustomPalette, DeskProp, HeadAccessory, KeyPopup, KeyboardState, KeyboardTheme,
+    PomodoroHud, PomodoroPhase, Pose, RgbLedMode, SkinId,
 };
 use tiny_skia::{Color, Paint, Pixmap, Transform};
 
@@ -14,11 +14,12 @@ use props::{draw_bubble, rounded_rect_path};
 use sprites::{
     blit_roam_cell_with_accessory, composite_premul_cell_onto, desk_sheet, draw_dynamic_desk_eyes,
     draw_petting_desk_eyes, draw_pixel_ground_shadow, draw_relaxed_music_eyes,
-    draw_turbo_desk_overlay, roam_sheet, DESK_CELL_H, DESK_CELL_W, ROAM_CELL_H, ROAM_CELL_W,
+    draw_turbo_desk_overlay, keyboard_off_strip_color, roam_sheet, DESK_CELL_H, DESK_CELL_W,
+    ROAM_CELL_H, ROAM_CELL_W,
 };
 pub use sprites::{
-    desk_prop_meta, head_accessory_meta, AccessoryLayer, DeskPropMeta, HeadAccessoryMeta,
-    SkinnedAtlasCache,
+    desk_prop_meta, head_accessory_meta, skin_static_accent, AccessoryLayer, DeskPropMeta,
+    HeadAccessoryMeta, SkinnedAtlasCache,
 };
 
 #[derive(Debug, Clone)]
@@ -27,7 +28,9 @@ pub struct DeskRenderOpts {
     pub show_kpm_badge: bool,
     pub kpm: u32,
     pub rgb_phase: f32,
-    pub rgb_pulse: bool,
+    pub keyboard_theme: KeyboardTheme,
+    pub rgb_led_mode: RgbLedMode,
+    pub desk_flip_horizontal: bool,
     pub head_accessory: HeadAccessory,
     pub desk_prop: DeskProp,
     pub custom_palette: Option<CustomPalette>,
@@ -41,11 +44,184 @@ impl Default for DeskRenderOpts {
             show_kpm_badge: false,
             kpm: 0,
             rgb_phase: 0.0,
-            rgb_pulse: true,
+            keyboard_theme: KeyboardTheme::Dark,
+            rgb_led_mode: RgbLedMode::RainbowWave,
+            desk_flip_horizontal: false,
             head_accessory: HeadAccessory::None,
             desk_prop: DeskProp::None,
             custom_palette: None,
             pomodoro_hud: None,
+        }
+    }
+}
+
+/// Dirty-check key for DeskWindow rendering.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeskVisualKey {
+    pub pos: (i32, i32),
+    pub alpha: u8,
+    pub pscale_bits: u32,
+    pub draw_cat: bool,
+    pub sub_kind: u8,
+    pub eyes_closed: bool,
+    pub beat_dx: i8,
+    pub beat_dy: i8,
+    pub gaze_qx: i8,
+    pub gaze_qy: i8,
+    pub left_paw: u8,
+    pub right_paw: u8,
+    pub skin: SkinId,
+    pub custom_palette: Option<CustomPalette>,
+    pub head_accessory: HeadAccessory,
+    pub desk_prop: DeskProp,
+    pub bubble: BubbleKind,
+    pub bubble_step: i32,
+    pub keyboard_theme: KeyboardTheme,
+    pub rgb_led_mode: RgbLedMode,
+    pub desk_flip_horizontal: bool,
+    pub rgb_step: u16,
+    pub reactive_flash_q: u8,
+    pub led_pulse_q: u8,
+    pub show_kpm_badge: bool,
+    pub kpm: u32,
+    pub pomodoro_prog_q: u16,
+    pub pomodoro_hud: Option<(u8, bool, String)>,
+    pub has_popups: bool,
+    pub petted_q: u8,
+    pub turbo_typing: bool,
+    pub turbo_frame: u8,
+}
+
+impl DeskVisualKey {
+    #[allow(clippy::too_many_arguments)]
+    pub fn from_state(
+        pos: (i32, i32),
+        alpha: u8,
+        pscale: f32,
+        draw_cat: bool,
+        pose: &Pose,
+        skin: SkinId,
+        bubble: BubbleKind,
+        bubble_phase: f32,
+        opts: &DeskRenderOpts,
+        popups_empty: bool,
+    ) -> Self {
+        let (sub_kind, beat_dx, beat_dy) = match pose.desk_sub {
+            DeskSubPose::Typing | DeskSubPose::Idle => (0, 0, 0),
+            DeskSubPose::Hunting(Facing::Left) => (1, 0, 0),
+            DeskSubPose::Hunting(Facing::Right) => (2, 0, 0),
+            DeskSubPose::Dozing => (3, 0, 0),
+            DeskSubPose::ListeningMusic { beat_phase } => {
+                let (dx, dy) =
+                    listening_head_offset(beat_phase, pose.audio_energy, pose.audio_beat_pulse);
+                (4, dx as i8, dy as i8)
+            }
+        };
+        let gaze_qx = (pose.gaze.0 * 1.4).round().clamp(-1.0, 1.0) as i8;
+        let gaze_qy = (pose.gaze.1 * 1.2).round().clamp(-1.0, 1.0) as i8;
+        let left_paw = match pose.left_paw_mode {
+            LeftPawMode::Raised => 0,
+            LeftPawMode::SlapOuter => 1,
+            LeftPawMode::SlapInner => 2,
+        };
+        let right_paw = match pose.right_paw_mode {
+            RightPawMode::Raised => 0,
+            RightPawMode::SlapOuter => 1,
+            RightPawMode::SlapInner => 2,
+        };
+        let bubble_step = if bubble == BubbleKind::None {
+            0
+        } else {
+            (bubble_phase * 20.0).round() as i32
+        };
+        let rgb_step = if matches!(
+            opts.rgb_led_mode,
+            RgbLedMode::RainbowWave | RgbLedMode::Breathing
+        ) {
+            (opts.rgb_phase * 28.0).round() as u16
+        } else {
+            0
+        };
+        let reactive_flash_q = if opts.rgb_led_mode == RgbLedMode::ReactiveFlash {
+            (pose.reactive_flash.clamp(0.0, 1.0) * 16.0).round() as u8
+        } else {
+            0
+        };
+        let (pomodoro_prog_q, pomodoro_hud) = match &opts.pomodoro_hud {
+            Some(hud) => (
+                (hud.progress.clamp(0.0, 1.0) * 224.0).round() as u16,
+                Some((hud.phase as u8, hud.paused, hud.label.clone())),
+            ),
+            None => (0, None),
+        };
+        let led_pulse_q = if sub_kind == 4 {
+            (pose.audio_beat_pulse.clamp(0.0, 1.0) * 12.0).round() as u8
+        } else {
+            0
+        };
+        let petted_q = if pose.petted_intensity > 0.35 {
+            (pose.petted_intensity.clamp(0.0, 1.0) * 16.0).round() as u8
+        } else {
+            0
+        };
+        let turbo_frame = if pose.turbo_typing {
+            (pose.turbo_phase.floor() as i32).rem_euclid(4) as u8
+        } else {
+            0
+        };
+        Self {
+            pos,
+            alpha,
+            pscale_bits: pscale.to_bits(),
+            draw_cat,
+            sub_kind,
+            eyes_closed: pose.eye_open < 0.25,
+            beat_dx,
+            beat_dy,
+            gaze_qx,
+            gaze_qy,
+            left_paw,
+            right_paw,
+            skin,
+            custom_palette: opts.custom_palette,
+            head_accessory: opts.head_accessory,
+            desk_prop: opts.desk_prop,
+            bubble,
+            bubble_step,
+            keyboard_theme: opts.keyboard_theme,
+            rgb_led_mode: opts.rgb_led_mode,
+            desk_flip_horizontal: opts.desk_flip_horizontal,
+            rgb_step,
+            reactive_flash_q,
+            led_pulse_q,
+            show_kpm_badge: opts.show_kpm_badge,
+            kpm: if opts.show_kpm_badge { opts.kpm } else { 0 },
+            pomodoro_prog_q,
+            pomodoro_hud,
+            has_popups: opts.show_key_popups && !popups_empty,
+            petted_q,
+            turbo_typing: pose.turbo_typing,
+            turbo_frame,
+        }
+    }
+}
+
+/// Flips a tight `width x height` RGBA8 pixel buffer horizontally in-place.
+pub fn flip_rgba_horizontal_in_place(pixels: &mut [u8], width: u32, height: u32) {
+    let w = width as usize;
+    let h = height as usize;
+    let row_bytes = w.saturating_mul(4);
+    if w <= 1 || h == 0 || pixels.len() < h.saturating_mul(row_bytes) {
+        return;
+    }
+    for y in 0..h {
+        let row = &mut pixels[y * row_bytes..(y + 1) * row_bytes];
+        for x in 0..(w / 2) {
+            let lx = x * 4;
+            let rx = (w - 1 - x) * 4;
+            for c in 0..4 {
+                row.swap(lx + c, rx + c);
+            }
         }
     }
 }
@@ -156,7 +332,8 @@ impl Renderer {
         opts: &DeskRenderOpts,
     ) -> Option<&Pixmap> {
         let (w, h) = checked_canvas_dims(DESK_CANVAS_W, DESK_CANVAS_H, pixel_scale)?;
-        self.atlas_cache.ensure(skin, opts.custom_palette.as_ref());
+        self.atlas_cache
+            .ensure(skin, opts.custom_palette.as_ref(), opts.keyboard_theme);
 
         let tf = Transform::from_scale(pixel_scale, pixel_scale);
         let custom_pal = opts.custom_palette.as_ref();
@@ -165,13 +342,15 @@ impl Renderer {
         let desk_cat_premul = self.atlas_cache.desk_premul();
         let desk_raw_premul = &desk_sheet.premul_rgba;
 
+        let effective_pose = pose.for_desk_render(opts.desk_flip_horizontal);
+
         let native = &mut self.desk_native;
         native.data_mut().fill(0);
 
         if draw_cat {
-            let is_petted = pose.petted_intensity > 0.35;
+            let is_petted = effective_pose.petted_intensity > 0.35;
             let (mut body_col, body_row, flip_body, hunting, head_dx, head_dy, is_music) =
-                match pose.desk_sub {
+                match effective_pose.desk_sub {
                     DeskSubPose::Hunting(facing) => {
                         (3, 0, facing == Facing::Left, true, 0, 0, false)
                     }
@@ -179,13 +358,17 @@ impl Renderer {
                     DeskSubPose::ListeningMusic { beat_phase } => {
                         let (dx, dy) = listening_head_offset(
                             beat_phase,
-                            pose.audio_energy,
-                            pose.audio_beat_pulse,
+                            effective_pose.audio_energy,
+                            effective_pose.audio_beat_pulse,
                         );
                         (1, 0, false, false, dx, dy, true)
                     }
                     DeskSubPose::Typing | DeskSubPose::Idle => {
-                        let row_col = if pose.eye_open < 0.25 { (2, 0) } else { (1, 0) };
+                        let row_col = if effective_pose.eye_open < 0.25 {
+                            (2, 0)
+                        } else {
+                            (1, 0)
+                        };
                         (row_col.0, row_col.1, false, false, 0, 0, false)
                     }
                 };
@@ -211,7 +394,12 @@ impl Renderer {
             // Layer 2: Eyes + optional LED headphones overlay + Turbo Typing overlay
             if is_music {
                 if is_petted {
-                    draw_petting_desk_eyes(native, head_dx, head_dy, pose.petted_intensity);
+                    draw_petting_desk_eyes(
+                        native,
+                        head_dx,
+                        head_dy,
+                        effective_pose.petted_intensity,
+                    );
                 } else {
                     draw_relaxed_music_eyes(native, skin, custom_pal, head_dx, head_dy);
                 }
@@ -228,17 +416,26 @@ impl Renderer {
                     false,
                     None,
                 );
-                if pose.audio_beat_pulse > 0.01 {
-                    boost_headphone_leds(native, pose.audio_beat_pulse);
+                if effective_pose.audio_beat_pulse > 0.01 {
+                    boost_headphone_leds(native, effective_pose.audio_beat_pulse);
                 }
             } else if is_petted {
-                draw_petting_desk_eyes(native, head_dx, head_dy, pose.petted_intensity);
-            } else if pose.eye_open >= 0.25 && !matches!(pose.desk_sub, DeskSubPose::Dozing) {
-                draw_dynamic_desk_eyes(native, skin, custom_pal, pose.gaze, hunting, flip_body);
+                draw_petting_desk_eyes(native, head_dx, head_dy, effective_pose.petted_intensity);
+            } else if effective_pose.eye_open >= 0.25
+                && !matches!(effective_pose.desk_sub, DeskSubPose::Dozing)
+            {
+                draw_dynamic_desk_eyes(
+                    native,
+                    skin,
+                    custom_pal,
+                    effective_pose.gaze,
+                    hunting,
+                    flip_body,
+                );
             }
 
-            if pose.turbo_typing && !is_music {
-                draw_turbo_desk_overlay(native, pose.turbo_phase, !is_petted);
+            if effective_pose.turbo_typing && !is_music {
+                draw_turbo_desk_overlay(native, effective_pose.turbo_phase, !is_petted);
             }
 
             // Optional head accessory layer driven by static anchor metadata
@@ -261,10 +458,10 @@ impl Renderer {
             }
         }
 
-        // Layer 3: Desk edge + large horizontal RGB keyboard (drawn after body so y>=45 cleanly masks bobbing)
+        // Layer 3: Desk edge + large horizontal RGB keyboard (drawn from themed cache)
         composite_premul_cell_onto(
             native,
-            desk_raw_premul,
+            desk_cat_premul,
             desk_sheet_w,
             0,
             0,
@@ -275,14 +472,17 @@ impl Renderer {
             false,
             None,
         );
-        if opts.rgb_pulse {
-            animate_keyboard_rgb_strip(
-                native,
-                opts.rgb_phase,
-                pose.audio_beat_pulse,
-                pose.turbo_typing,
-            );
-        }
+        let static_accent = skin_static_accent(skin, custom_pal);
+        animate_keyboard_rgb_strip(
+            native,
+            opts.rgb_led_mode,
+            opts.keyboard_theme,
+            opts.rgb_phase,
+            effective_pose.audio_beat_pulse,
+            effective_pose.turbo_typing,
+            effective_pose.reactive_flash,
+            static_accent,
+        );
         if let Some(meta) = desk_prop_meta(opts.desk_prop) {
             composite_premul_cell_onto(
                 native,
@@ -301,7 +501,7 @@ impl Renderer {
 
         if draw_cat {
             // Layer 4: Viewer-left paw (raised with toe beans or slapping outer/inner left keys)
-            let (l_col, l_row) = match pose.left_paw_mode {
+            let (l_col, l_row) = match effective_pose.left_paw_mode {
                 LeftPawMode::Raised => (2, 1),
                 LeftPawMode::SlapOuter => (3, 1),
                 LeftPawMode::SlapInner => (3, 3),
@@ -321,7 +521,7 @@ impl Renderer {
             );
 
             // Layer 5: Viewer-right paw (raised with toe beans or slapping inner/outer right keys)
-            let (r_col, r_row) = match pose.right_paw_mode {
+            let (r_col, r_row) = match effective_pose.right_paw_mode {
                 RightPawMode::Raised => (0, 2),
                 RightPawMode::SlapInner => (1, 2),
                 RightPawMode::SlapOuter => (2, 2),
@@ -339,6 +539,10 @@ impl Renderer {
                 false,
                 None,
             );
+        }
+
+        if opts.desk_flip_horizontal {
+            flip_rgba_horizontal_in_place(native.data_mut(), DESK_CELL_W, DESK_CELL_H);
         }
 
         let pixmap = acquire_canvas(&mut self.desk_canvas, w, h)?;
@@ -385,7 +589,8 @@ impl Renderer {
         pixel_scale: f32,
     ) -> Option<&Pixmap> {
         let (w, h) = checked_canvas_dims(ROAM_CANVAS_W, ROAM_CANVAS_H, pixel_scale)?;
-        self.atlas_cache.ensure(skin, custom_palette);
+        self.atlas_cache
+            .ensure(skin, custom_palette, KeyboardTheme::Dark);
 
         let roam_sheet_w = roam_sheet().width;
         let roam_premul = self.atlas_cache.roam_premul();
@@ -583,7 +788,17 @@ fn boost_headphone_leds(native: &mut Pixmap, beat_pulse: f32) {
     }
 }
 
-fn animate_keyboard_rgb_strip(native: &mut Pixmap, phase: f32, beat_pulse: f32, turbo: bool) {
+#[allow(clippy::too_many_arguments)]
+fn animate_keyboard_rgb_strip(
+    native: &mut Pixmap,
+    led_mode: RgbLedMode,
+    theme: KeyboardTheme,
+    phase: f32,
+    beat_pulse: f32,
+    turbo: bool,
+    reactive_flash: f32,
+    static_accent: [u8; 3],
+) {
     const CYCLE: [[u8; 3]; 4] = [
         [72, 212, 248], // Cyan
         [92, 224, 136], // Green
@@ -598,23 +813,55 @@ fn animate_keyboard_rgb_strip(native: &mut Pixmap, phase: f32, beat_pulse: f32, 
     }
     let turbo_mult = if turbo { 1.18 } else { 1.0 };
     let pulse_mult = (1.0 + 0.22 * beat_pulse.clamp(0.0, 1.0)) * turbo_mult;
+    let flash = reactive_flash.clamp(0.0, 1.0);
     let data = native.data_mut();
     for x in 14u32..87u32 {
-        let t = ((x - 14) as f32 / 14.0 + phase).rem_euclid(4.0);
-        let idx0 = t.floor() as usize % 4;
-        let idx1 = (idx0 + 1) % 4;
-        let frac = t - t.floor();
-        let c0 = CYCLE[idx0];
-        let c1 = CYCLE[idx1];
-        let r = ((c0[0] as f32 + (c1[0] as f32 - c0[0] as f32) * frac) * pulse_mult)
-            .round()
-            .min(255.0) as u8;
-        let g = ((c0[1] as f32 + (c1[1] as f32 - c0[1] as f32) * frac) * pulse_mult)
-            .round()
-            .min(255.0) as u8;
-        let b = ((c0[2] as f32 + (c1[2] as f32 - c0[2] as f32) * frac) * pulse_mult)
-            .round()
-            .min(255.0) as u8;
+        let [r, g, b] = match led_mode {
+            RgbLedMode::Off => keyboard_off_strip_color(theme),
+            RgbLedMode::RainbowWave => {
+                let t = ((x - 14) as f32 / 14.0 + phase).rem_euclid(4.0);
+                let idx0 = t.floor() as usize % 4;
+                let idx1 = (idx0 + 1) % 4;
+                let frac = t - t.floor();
+                let c0 = CYCLE[idx0];
+                let c1 = CYCLE[idx1];
+                [
+                    ((c0[0] as f32 + (c1[0] as f32 - c0[0] as f32) * frac) * pulse_mult)
+                        .round()
+                        .min(255.0) as u8,
+                    ((c0[1] as f32 + (c1[1] as f32 - c0[1] as f32) * frac) * pulse_mult)
+                        .round()
+                        .min(255.0) as u8,
+                    ((c0[2] as f32 + (c1[2] as f32 - c0[2] as f32) * frac) * pulse_mult)
+                        .round()
+                        .min(255.0) as u8,
+                ]
+            }
+            RgbLedMode::Breathing => {
+                let breath = 0.35 + 0.65 * (0.5 + 0.5 * (phase * 1.4).sin());
+                let mult = breath * pulse_mult;
+                [
+                    (static_accent[0] as f32 * mult).round().min(255.0) as u8,
+                    (static_accent[1] as f32 * mult).round().min(255.0) as u8,
+                    (static_accent[2] as f32 * mult).round().min(255.0) as u8,
+                ]
+            }
+            RgbLedMode::ReactiveFlash => {
+                let center_dist = ((x as f32) - 50.0).abs() / 36.5;
+                let spread = (1.0 - center_dist * 0.55).max(0.2);
+                let intensity = if turbo {
+                    (0.65 + 0.35 * spread) * turbo_mult
+                } else {
+                    (0.20 + 0.80 * flash * spread) * (1.0 + 0.18 * beat_pulse.clamp(0.0, 1.0))
+                };
+                [
+                    (static_accent[0] as f32 * intensity).round().min(255.0) as u8,
+                    (static_accent[1] as f32 * intensity).round().min(255.0) as u8,
+                    (static_accent[2] as f32 * intensity).round().min(255.0) as u8,
+                ]
+            }
+            RgbLedMode::Static => static_accent,
+        };
         let off = ((y * w + x) * 4) as usize;
         data[off] = r;
         data[off + 1] = g;
@@ -1265,5 +1512,395 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn swap_keyboard_desk_pixel_leaves_other_cells_and_rgb_strip_untouched() {
+        let sample = [52, 56, 70, 255];
+        // Cell (0,0) non-RGB pixel changes in RetroBeige
+        let swapped = sprites::swap_keyboard_desk_pixel(20, 52, sample, KeyboardTheme::RetroBeige);
+        assert_ne!(swapped, sample);
+
+        // RGB strip at y == 73, x in 14..87 stays untouched
+        let rgb_px = [72, 212, 248, 255];
+        assert_eq!(
+            sprites::swap_keyboard_desk_pixel(30, 73, rgb_px, KeyboardTheme::Pastel),
+            rgb_px
+        );
+
+        // Pixels outside cell (0,0) stay untouched
+        assert_eq!(
+            sprites::swap_keyboard_desk_pixel(120, 20, sample, KeyboardTheme::Mono),
+            sample
+        );
+        assert_eq!(
+            sprites::swap_keyboard_desk_pixel(20, 90, sample, KeyboardTheme::Mono),
+            sample
+        );
+    }
+
+    #[test]
+    fn flip_rgba_horizontal_twice_restores_exact_bytes() {
+        let mut buf = vec![0u8; (DESK_CELL_W * DESK_CELL_H * 4) as usize];
+        for (i, b) in buf.iter_mut().enumerate() {
+            *b = ((i * 37 + 11) % 251) as u8;
+        }
+        let orig = buf.clone();
+        flip_rgba_horizontal_in_place(&mut buf, DESK_CELL_W, DESK_CELL_H);
+        assert_ne!(buf, orig);
+        flip_rgba_horizontal_in_place(&mut buf, DESK_CELL_W, DESK_CELL_H);
+        assert_eq!(buf, orig);
+    }
+
+    #[test]
+    fn animate_keyboard_rgb_strip_handles_all_five_modes() {
+        let mut pm = Pixmap::new(DESK_CELL_W, DESK_CELL_H).expect("pixmap");
+        for mode in [
+            RgbLedMode::Off,
+            RgbLedMode::RainbowWave,
+            RgbLedMode::Breathing,
+            RgbLedMode::ReactiveFlash,
+            RgbLedMode::Static,
+        ] {
+            animate_keyboard_rgb_strip(
+                &mut pm,
+                mode,
+                KeyboardTheme::Dark,
+                1.25,
+                0.7,
+                true,
+                0.85,
+                [244, 188, 68],
+            );
+        }
+    }
+
+    #[test]
+    fn test_keyboard_theme_isolates_cat_master_palette() {
+        let mut cache = SkinnedAtlasCache::new();
+        cache.ensure(SkinId::Orange, None, KeyboardTheme::Dark);
+        let dark_atlas = cache.desk_premul().to_vec();
+        let sheet_w = desk_sheet().width;
+
+        for theme in [
+            KeyboardTheme::RetroBeige,
+            KeyboardTheme::Pastel,
+            KeyboardTheme::Mono,
+        ] {
+            cache.ensure(SkinId::Orange, None, theme);
+            let themed_atlas = cache.desk_premul();
+            let mut changed_cell00 = false;
+
+            for (i, (&a, &b)) in dark_atlas
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .zip(themed_atlas.as_chunks::<4>().0.iter())
+                .enumerate()
+            {
+                let x = (i as u32) % sheet_w;
+                let y = (i as u32) / sheet_w;
+                let in_cell00 = x < DESK_CELL_W && y < DESK_CELL_H;
+                let in_rgb_strip = y == 73 && (14..87).contains(&x);
+                if !in_cell00 || in_rgb_strip {
+                    assert_eq!(
+                        a, b,
+                        "pixel outside cell(0,0) or in RGB strip changed at ({x},{y})"
+                    );
+                } else if a != b {
+                    changed_cell00 = true;
+                }
+            }
+            assert!(changed_cell00, "theme {theme:?} did not change cell(0,0)");
+        }
+
+        // Also verify rendered cat head & CoffeeMug above desk (y < 200 on 360x320 canvas) are identical
+        let mut renderer = Renderer::new();
+        let kb = KeyboardState::default();
+        let pose = Pose::default();
+        let render_for = |theme: KeyboardTheme, r: &mut Renderer| -> Vec<u8> {
+            let opts = DeskRenderOpts {
+                keyboard_theme: theme,
+                desk_prop: DeskProp::CoffeeMug,
+                rgb_led_mode: RgbLedMode::Static,
+                ..DeskRenderOpts::default()
+            };
+            r.render_desk(
+                &pose,
+                &kb,
+                SkinId::Orange,
+                true,
+                BubbleKind::None,
+                0.0,
+                1.0,
+                &opts,
+            )
+            .expect("render")
+            .data()
+            .to_vec()
+        };
+        let dark_img = render_for(KeyboardTheme::Dark, &mut renderer);
+        let stride = (DESK_CANVAS_W as usize) * 4;
+        for theme in [
+            KeyboardTheme::RetroBeige,
+            KeyboardTheme::Pastel,
+            KeyboardTheme::Mono,
+        ] {
+            let img = render_for(theme, &mut renderer);
+            // Cat head & CoffeeMug top region (y in 0..195 -> above desk edge y=45*3+64=199)
+            assert_eq!(&dark_img[..195 * stride], &img[..195 * stride]);
+        }
+    }
+
+    #[test]
+    fn test_skinned_atlas_cache_key_includes_theme() {
+        let mut renderer = Renderer::new();
+        let kb = KeyboardState::default();
+        let pose = Pose::default();
+
+        let render_theme = |theme: KeyboardTheme, r: &mut Renderer| -> Vec<u8> {
+            let opts = DeskRenderOpts {
+                keyboard_theme: theme,
+                rgb_led_mode: RgbLedMode::Off,
+                ..DeskRenderOpts::default()
+            };
+            r.render_desk(
+                &pose,
+                &kb,
+                SkinId::Black,
+                true,
+                BubbleKind::None,
+                0.0,
+                1.0,
+                &opts,
+            )
+            .expect("render")
+            .data()
+            .to_vec()
+        };
+
+        let dark_1 = render_theme(KeyboardTheme::Dark, &mut renderer);
+        let retro = render_theme(KeyboardTheme::RetroBeige, &mut renderer);
+        let dark_2 = render_theme(KeyboardTheme::Dark, &mut renderer);
+
+        assert_ne!(dark_1, retro);
+        assert_eq!(dark_1, dark_2);
+    }
+
+    #[test]
+    fn test_rgb_led_modes_pixel_strip_behavior() {
+        let accent = [244, 188, 68];
+        let strip_px = |mode: RgbLedMode, phase: f32, flash: f32, x: u32| -> [u8; 4] {
+            let mut pm = Pixmap::new(DESK_CELL_W, DESK_CELL_H).expect("pixmap");
+            animate_keyboard_rgb_strip(
+                &mut pm,
+                mode,
+                KeyboardTheme::Dark,
+                phase,
+                0.0,
+                false,
+                flash,
+                accent,
+            );
+            let off = ((73 * DESK_CELL_W + x) * 4) as usize;
+            let d = pm.data();
+            [d[off], d[off + 1], d[off + 2], d[off + 3]]
+        };
+
+        // Off matches dark recess
+        assert_eq!(strip_px(RgbLedMode::Off, 0.0, 1.0, 50), [36, 40, 50, 255]);
+        // Static uniformly matches accent
+        assert_eq!(
+            strip_px(RgbLedMode::Static, 0.0, 0.0, 20),
+            [accent[0], accent[1], accent[2], 255]
+        );
+        assert_eq!(
+            strip_px(RgbLedMode::Static, 2.0, 0.0, 80),
+            [accent[0], accent[1], accent[2], 255]
+        );
+        // ReactiveFlash brighter at 1.0 than 0.0
+        let f_hi = strip_px(RgbLedMode::ReactiveFlash, 0.0, 1.0, 50);
+        let f_lo = strip_px(RgbLedMode::ReactiveFlash, 0.0, 0.0, 50);
+        assert!(f_hi[0] > f_lo[0]);
+        // RainbowWave shifts with phase
+        assert_ne!(
+            strip_px(RgbLedMode::RainbowWave, 0.0, 0.0, 30),
+            strip_px(RgbLedMode::RainbowWave, 1.2, 0.0, 30)
+        );
+        // Breathing varies with phase
+        assert_ne!(
+            strip_px(RgbLedMode::Breathing, 0.0, 0.0, 50),
+            strip_px(RgbLedMode::Breathing, 1.1, 0.0, 50)
+        );
+    }
+
+    #[test]
+    fn test_desk_visual_key_static_no_redundant_redraw() {
+        let pose = Pose::default();
+        for mode in [RgbLedMode::Off, RgbLedMode::Static] {
+            let opts1 = DeskRenderOpts {
+                rgb_led_mode: mode,
+                rgb_phase: 0.1,
+                ..DeskRenderOpts::default()
+            };
+            let opts2 = DeskRenderOpts {
+                rgb_led_mode: mode,
+                rgb_phase: 1.9,
+                ..DeskRenderOpts::default()
+            };
+            let k1 = DeskVisualKey::from_state(
+                (100, 100),
+                255,
+                1.0,
+                true,
+                &pose,
+                SkinId::Black,
+                BubbleKind::None,
+                0.0,
+                &opts1,
+                true,
+            );
+            let k2 = DeskVisualKey::from_state(
+                (100, 100),
+                255,
+                1.0,
+                true,
+                &pose,
+                SkinId::Black,
+                BubbleKind::None,
+                0.0,
+                &opts2,
+                true,
+            );
+            assert_eq!(k1, k2);
+        }
+    }
+
+    #[test]
+    fn test_flip_rgba_horizontal_roundtrip() {
+        let mut buf = vec![0u8; (DESK_CELL_W * DESK_CELL_H * 4) as usize];
+        for (i, b) in buf.iter_mut().enumerate() {
+            *b = ((i * 53 + 17) % 251) as u8;
+        }
+        let orig = buf.clone();
+        flip_rgba_horizontal_in_place(&mut buf, DESK_CELL_W, DESK_CELL_H);
+        assert_ne!(buf, orig);
+        flip_rgba_horizontal_in_place(&mut buf, DESK_CELL_W, DESK_CELL_H);
+        assert_eq!(buf, orig);
+    }
+
+    #[test]
+    fn test_desk_flip_horizontal_preserves_text_overlays() {
+        let mut renderer = Renderer::new();
+        let mut kb = KeyboardState::default();
+        kb.push_event(meomeo_core::InputEvent::KeyDown {
+            scan: 0x38,
+            vk: 0x12,
+            extended: false,
+        });
+        kb.push_event(meomeo_core::InputEvent::KeyDown {
+            scan: 0x0F,
+            vk: 0x09,
+            extended: false,
+        });
+        let _ = kb.take_snapshot();
+
+        let pose = Pose::default();
+        let hud = PomodoroHud {
+            phase: PomodoroPhase::Focus,
+            paused: false,
+            progress: 0.5,
+            label: "24:59 #2/4".to_string(),
+        };
+        let opts_norm = DeskRenderOpts {
+            show_key_popups: true,
+            show_kpm_badge: true,
+            kpm: 90,
+            desk_prop: DeskProp::CoffeeMug,
+            desk_flip_horizontal: false,
+            pomodoro_hud: Some(hud.clone()),
+            rgb_led_mode: RgbLedMode::Static,
+            ..DeskRenderOpts::default()
+        };
+        let opts_flip = DeskRenderOpts {
+            desk_flip_horizontal: true,
+            ..opts_norm.clone()
+        };
+
+        let img_norm = renderer
+            .render_desk(
+                &pose,
+                &kb,
+                SkinId::Black,
+                true,
+                BubbleKind::None,
+                0.0,
+                1.0,
+                &opts_norm,
+            )
+            .expect("normal")
+            .data()
+            .to_vec();
+        let img_flip = renderer
+            .render_desk(
+                &pose,
+                &kb,
+                SkinId::Black,
+                true,
+                BubbleKind::None,
+                0.0,
+                1.0,
+                &opts_flip,
+            )
+            .expect("flipped")
+            .data()
+            .to_vec();
+
+        // Sprite area (CoffeeMug on desk) changed due to flip
+        assert_ne!(img_norm, img_flip);
+        // Bottom Pomodoro HUD + KPM badge overlay region (y = 294..311) is unflipped and byte-identical
+        let stride = (DESK_CANVAS_W as usize) * 4;
+        assert_eq!(
+            &img_norm[294 * stride..311 * stride],
+            &img_flip[294 * stride..311 * stride]
+        );
+    }
+
+    #[test]
+    fn test_desk_visual_key_changes_on_flip_toggle() {
+        let pose = Pose::default();
+        let opts_a = DeskRenderOpts {
+            desk_flip_horizontal: false,
+            ..DeskRenderOpts::default()
+        };
+        let opts_b = DeskRenderOpts {
+            desk_flip_horizontal: true,
+            ..DeskRenderOpts::default()
+        };
+        let k0 = DeskVisualKey::from_state(
+            (0, 0),
+            255,
+            1.0,
+            true,
+            &pose,
+            SkinId::Black,
+            BubbleKind::None,
+            0.0,
+            &opts_a,
+            true,
+        );
+        let k1 = DeskVisualKey::from_state(
+            (0, 0),
+            255,
+            1.0,
+            true,
+            &pose,
+            SkinId::Black,
+            BubbleKind::None,
+            0.0,
+            &opts_b,
+            true,
+        );
+        assert_ne!(k0, k1);
     }
 }

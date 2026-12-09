@@ -89,6 +89,7 @@ pub struct Pose {
     pub turbo_typing: bool,
     pub turbo_phase: f32,
     pub pounce_arc: f32,
+    pub reactive_flash: f32,
 }
 
 impl Default for Pose {
@@ -121,6 +122,36 @@ impl Default for Pose {
             turbo_typing: false,
             turbo_phase: 0.0,
             pounce_arc: 0.0,
+            reactive_flash: 0.0,
         }
+    }
+}
+
+impl Pose {
+    /// Returns a copy of `Pose` adjusted for horizontal Desk mirroring when `flip_horizontal` is true.
+    pub fn for_desk_render(mut self, flip_horizontal: bool) -> Self {
+        if !flip_horizontal {
+            return self;
+        }
+        self.gaze.0 = -self.gaze.0;
+        if let DeskSubPose::Hunting(facing) = self.desk_sub {
+            self.desk_sub = DeskSubPose::Hunting(match facing {
+                Facing::Left => Facing::Right,
+                Facing::Right => Facing::Left,
+            });
+        }
+        let next_left = match self.right_paw_mode {
+            RightPawMode::Raised => LeftPawMode::Raised,
+            RightPawMode::SlapOuter => LeftPawMode::SlapOuter,
+            RightPawMode::SlapInner => LeftPawMode::SlapInner,
+        };
+        let next_right = match self.left_paw_mode {
+            LeftPawMode::Raised => RightPawMode::Raised,
+            LeftPawMode::SlapOuter => RightPawMode::SlapOuter,
+            LeftPawMode::SlapInner => RightPawMode::SlapInner,
+        };
+        self.left_paw_mode = next_left;
+        self.right_paw_mode = next_right;
+        self
     }
 }

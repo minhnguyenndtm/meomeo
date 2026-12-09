@@ -5,8 +5,8 @@ use meomeo_core::pose::{
     DeskSubPose, Facing, LeftPawMode, Pose, RightPawMode, RoamSubPose, ViewMode,
 };
 use meomeo_core::{
-    BubbleKind, DeskProp, HeadAccessory, InputEvent, KeyboardState, PomodoroHud, PomodoroPhase,
-    SkinId,
+    BubbleKind, DeskProp, HeadAccessory, InputEvent, KeyboardState, KeyboardTheme, PomodoroHud,
+    PomodoroPhase, RgbLedMode, SkinId,
 };
 use meomeo_render::{render_desk, render_roam, DeskRenderOpts, Renderer};
 use tiny_skia::{Pixmap, Transform};
@@ -104,7 +104,9 @@ fn run_bench() {
         show_kpm_badge: true,
         kpm: 84,
         rgb_phase: 0.0,
-        rgb_pulse: true,
+        keyboard_theme: KeyboardTheme::Dark,
+        rgb_led_mode: RgbLedMode::RainbowWave,
+        desk_flip_horizontal: false,
         head_accessory: HeadAccessory::Glasses,
         desk_prop: DeskProp::CoffeeMug,
         custom_palette: None,
@@ -555,6 +557,81 @@ fn main() {
         ) {
             save_pixmap(&pm, &out_dir.join(name));
         }
+    }
+
+    for (name, theme, led) in [
+        (
+            "desk_theme_dark.png",
+            KeyboardTheme::Dark,
+            RgbLedMode::RainbowWave,
+        ),
+        (
+            "desk_theme_retro_beige.png",
+            KeyboardTheme::RetroBeige,
+            RgbLedMode::Static,
+        ),
+        (
+            "desk_theme_pastel.png",
+            KeyboardTheme::Pastel,
+            RgbLedMode::Breathing,
+        ),
+        (
+            "desk_theme_mono.png",
+            KeyboardTheme::Mono,
+            RgbLedMode::ReactiveFlash,
+        ),
+    ] {
+        let opts = DeskRenderOpts {
+            keyboard_theme: theme,
+            rgb_led_mode: led,
+            ..DeskRenderOpts::default()
+        };
+        let flash_pose = Pose {
+            reactive_flash: 0.9,
+            ..idle_pose
+        };
+        if let Some(pm) = render_desk(
+            &flash_pose,
+            &kb_empty,
+            SkinId::Orange,
+            true,
+            BubbleKind::None,
+            0.0,
+            2.0,
+            &opts,
+        ) {
+            save_pixmap(&pm, &out_dir.join(name));
+        }
+    }
+
+    let flipped_opts = DeskRenderOpts {
+        show_key_popups: true,
+        show_kpm_badge: true,
+        kpm: 120,
+        keyboard_theme: KeyboardTheme::Pastel,
+        rgb_led_mode: RgbLedMode::RainbowWave,
+        desk_flip_horizontal: true,
+        head_accessory: HeadAccessory::Glasses,
+        desk_prop: DeskProp::CoffeeMug,
+        pomodoro_hud: Some(PomodoroHud {
+            phase: PomodoroPhase::Focus,
+            paused: false,
+            progress: 0.65,
+            label: "08:45 #1/4".to_string(),
+        }),
+        ..DeskRenderOpts::default()
+    };
+    if let Some(pm) = render_desk(
+        &typing_pose,
+        &kb,
+        SkinId::Black,
+        true,
+        BubbleKind::None,
+        0.0,
+        2.0,
+        &flipped_opts,
+    ) {
+        save_pixmap(&pm, &out_dir.join("desk_flipped.png"));
     }
 
     generate_app_icon(Path::new("assets/meomeo.ico"));

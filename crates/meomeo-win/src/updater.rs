@@ -200,6 +200,14 @@ fn hex_lower(bytes: &[u8]) -> String {
     out
 }
 
+pub(crate) fn relaunch_args(launched_with_portable_flag: bool) -> Vec<&'static str> {
+    if launched_with_portable_flag {
+        vec!["--updated", "--portable"]
+    } else {
+        vec!["--updated"]
+    }
+}
+
 fn download_and_install(info: &UpdateInfo) -> Result<(), InstallError> {
     let temp_path = env::temp_dir().join("MeoMeo-update.exe");
     let _ = fs::remove_file(&temp_path);
@@ -256,9 +264,11 @@ fn download_and_install(info: &UpdateInfo) -> Result<(), InstallError> {
         return Err(InstallError::Other(e.to_string()));
     }
 
-    Command::new(&current_exe)
-        .arg("--updated")
-        .spawn()
+    let mut cmd = Command::new(&current_exe);
+    cmd.args(relaunch_args(
+        crate::config_io::data_paths().launched_with_portable_flag,
+    ));
+    cmd.spawn()
         .map_err(|e| InstallError::Other(e.to_string()))?;
 
     Ok(())
@@ -326,4 +336,19 @@ pub fn spawn_update_check(hwnd_raw: isize, lang: Lang, manual: bool) {
                 }
             }));
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_updater_preserves_portable_arg() {
+        let args_portable = relaunch_args(true);
+        assert!(args_portable.contains(&"--updated"));
+        assert!(args_portable.contains(&"--portable"));
+
+        let args_default = relaunch_args(false);
+        assert_eq!(args_default, vec!["--updated"]);
+    }
 }

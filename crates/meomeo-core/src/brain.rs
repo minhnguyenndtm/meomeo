@@ -315,6 +315,7 @@ pub struct CatBrain {
     pounce_start: (f32, f32),
     pounce_cooldown_s: f32,
     last_pounce_arc: f32,
+    reactive_flash: f32,
 }
 
 impl CatBrain {
@@ -378,6 +379,7 @@ impl CatBrain {
             pounce_start: (0.0, 0.0),
             pounce_cooldown_s: 0.0,
             last_pounce_arc: 0.0,
+            reactive_flash: 0.0,
         }
     }
 
@@ -750,6 +752,12 @@ impl CatBrain {
         self.bubble_phase += dt * 2.2;
         if self.heart_remaining_s > 0.0 {
             self.heart_remaining_s = (self.heart_remaining_s - dt).max(0.0);
+        }
+
+        if snap.had_keystroke || !snap.paw_strokes.is_empty() {
+            self.reactive_flash = 1.0;
+        } else {
+            self.reactive_flash = (self.reactive_flash - dt * 4.5).max(0.0);
         }
 
         if snap.pressed_count > 0 || snap.had_keystroke {
@@ -1511,6 +1519,7 @@ impl CatBrain {
                     turbo_typing: mode == DeskMode::Typing && self.turbo_active,
                     turbo_phase: self.turbo_phase,
                     pounce_arc: 0.0,
+                    reactive_flash: self.reactive_flash,
                 };
 
                 let (bubble, bubble_phase) = if self.heart_remaining_s > 0.0 {
@@ -1548,7 +1557,8 @@ impl CatBrain {
                         || self.blink_progress_s >= 0.0
                         || self.heart_remaining_s > 0.0
                         || pet_out.intensity > 0.02
-                        || pose.turbo_typing,
+                        || pose.turbo_typing
+                        || self.reactive_flash > 0.0,
                 }
             }
             BrainState::Leaving { .. } | BrainState::Returning { .. } => {
@@ -2687,5 +2697,108 @@ mod tests {
         assert_eq!(lo, ro);
         assert_eq!(lo, li);
         assert_eq!(li, ri);
+    }
+
+    #[test]
+    fn reactive_flash_spikes_on_keystroke_and_decays_to_zero() {
+        let mut rng = Rng::new(777);
+        let mut brain = CatBrain::new();
+        let tap = InputSnapshot {
+            had_keystroke: true,
+            any_activity: true,
+            wake_action: true,
+            ..Default::default()
+        };
+        let mut env = test_env(&mut rng);
+        let f0 = brain.tick(0.016, &tap, &mut env);
+        assert!((f0.pose.reactive_flash - 1.0).abs() < 1e-4);
+
+        let mut last_flash = f0.pose.reactive_flash;
+        for _ in 0..20 {
+            let mut env = test_env(&mut rng);
+            let f = brain.tick(0.03, &InputSnapshot::default(), &mut env);
+            last_flash = f.pose.reactive_flash;
+        }
+        assert!(last_flash < 1e-4);
+    }
+
+    #[test]
+    fn test_reactive_flash_trigger_and_decay() {
+        let mut rng = Rng::new(901);
+        let mut brain = CatBrain::new();
+        let tap = InputSnapshot {
+            had_keystroke: true,
+            any_activity: true,
+            wake_action: true,
+            ..Default::default()
+        };
+        let mut env = test_env(&mut rng);
+        let first = brain.tick(0.016, &tap, &mut env);
+        assert!((first.pose.reactive_flash - 1.0).abs() < 1e-4);
+
+        let mut prev = first.pose.reactive_flash;
+        for _ in 0..60 {
+            let mut env = test_env(&mut rng);
+            let f = brain.tick(0.016, &InputSnapshot::default(), &mut env);
+            let cur = f.pose.reactive_flash;
+            assert!(cur.is_finite() && (0.0..=1.0).contains(&cur));
+            assert!(cur <= prev + 1e-6);
+            prev = cur;
+        }
+        assert!(prev <= 1e-4);
+    }
+
+    #[test]
+    fn test_desk_flip_inverts_gaze_and_hunting() {
+        let mut rng = Rng::new(902);
+        let mut brain = CatBrain::new();
+        let mut env = test_env(&mut rng);
+        let right_cursor = (env.desk_rect.x + 420.0, env.desk_rect.y + 160.0);
+        env.cursor_pos = right_cursor;
+        env.cursor_rel = (240.0, 0.0);
+        let shake = InputSnapshot {
+            mouse_dx: 90.0,
+            mouse_dy: 0.0,
+            any_activity: true,
+            ..Default::default()
+        };
+        let mut frame = brain.tick(0.016, &shake, &mut env);
+        for _ in 0..25 {
+            let mut env = test_env(&mut rng);
+            env.cursor_pos = right_cursor;
+            env.cursor_rel = (240.0, 0.0);
+            frame = brain.tick(0.016, &shake, &mut env);
+        }
+        assert_eq!(frame.pose.desk_sub, DeskSubPose::Hunting(Facing::Right));
+        assert!(frame.pose.gaze.0 > 0.1);
+
+        let flipped_pose = frame.pose.for_desk_render(true);
+        assert_eq!(flipped_pose.desk_sub, DeskSubPose::Hunting(Facing::Left));
+        assert!(flipped_pose.gaze.0 < -0.1);
+        assert!((flipped_pose.gaze.0 + frame.pose.gaze.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn test_toggle_laser_from_desk_transitions_roam() {
+        let mut rng = Rng::new(903);
+        let mut brain = CatBrain::new();
+        assert!(matches!(brain.state, BrainState::Desk(_)));
+
+        let mut env = test_env(&mut rng);
+        brain.set_laser_active(true, &mut env);
+        assert!(brain.is_laser_active());
+        assert!(matches!(brain.state, BrainState::Leaving { .. }));
+
+        for _ in 0..45 {
+            let mut env = test_env(&mut rng);
+            let _ = brain.tick(0.016, &InputSnapshot::default(), &mut env);
+        }
+        assert!(matches!(
+            brain.state,
+            BrainState::Roam {
+                action: RoamAction::ChaseLaser,
+                ..
+            }
+        ));
     }
 }

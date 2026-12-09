@@ -9,6 +9,52 @@ use crate::pomodoro::parse_ymd_to_days;
 pub const MAX_CUSTOM_SKINS: usize = 16;
 const MAX_CUSTOM_SKIN_BYTES: u64 = 32 * 1024;
 
+/// Tuple describing a monitor's full rect, work rect, and primary flag.
+pub type MonitorGeometry = (i32, i32, i32, i32, i32, i32, i32, i32, bool);
+
+/// Computes a deterministic 64-bit FNV-1a topology hash from monitor geometries.
+/// Order-invariant: sorting guarantees the same hash regardless of enumeration order.
+pub fn hash_display_topology(monitors: &[MonitorGeometry]) -> String {
+    let mut sorted = monitors.to_vec();
+    sorted.sort_unstable();
+
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for &(ml, mt, mr, mb, wl, wt, wr, wb, primary) in &sorted {
+        for v in [ml, mt, mr, mb, wl, wt, wr, wb] {
+            for b in v.to_le_bytes() {
+                hash ^= b as u64;
+                hash = hash.wrapping_mul(0x0100_0000_01b3);
+            }
+        }
+        hash ^= u64::from(primary);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    format!("{hash:016x}")
+}
+
+/// Returns a bright accent RGB color from the active cat skin for `Static` / `Breathing` / `ReactiveFlash` LEDs.
+pub fn skin_static_accent(skin: SkinId, custom: Option<&CustomPalette>) -> [u8; 3] {
+    let c = if let Some(pal) = custom {
+        pal.eye_bright
+    } else {
+        match skin {
+            SkinId::Black => [244, 188, 68],
+            SkinId::Orange => [142, 232, 128],
+            SkinId::White => [146, 218, 255],
+            SkinId::Grey => [156, 234, 170],
+            SkinId::Tuxedo => [138, 238, 152],
+            SkinId::Siamese => [156, 216, 255],
+            SkinId::Calico => [226, 188, 88],
+        }
+    };
+    let luma = 0.299 * c[0] as f32 + 0.587 * c[1] as f32 + 0.114 * c[2] as f32;
+    if luma < 70.0 {
+        [72, 212, 248]
+    } else {
+        c
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum SkinId {
@@ -94,6 +140,214 @@ pub enum DeskIdleMode {
     DozeOnly,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum KeyboardTheme {
+    #[default]
+    Dark,
+    RetroBeige,
+    Pastel,
+    Mono,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RgbLedMode {
+    Off,
+    #[default]
+    RainbowWave,
+    Breathing,
+    ReactiveFlash,
+    Static,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum HotkeyAction {
+    ToggleClickThrough,
+    PomodoroStartPause,
+    ToggleDeskRoam,
+    ToggleLaserPointer,
+}
+
+impl HotkeyAction {
+    pub const ALL: [Self; 4] = [
+        Self::ToggleClickThrough,
+        Self::PomodoroStartPause,
+        Self::ToggleDeskRoam,
+        Self::ToggleLaserPointer,
+    ];
+
+    pub const fn index(self) -> usize {
+        match self {
+            Self::ToggleClickThrough => 0,
+            Self::PomodoroStartPause => 1,
+            Self::ToggleDeskRoam => 2,
+            Self::ToggleLaserPointer => 3,
+        }
+    }
+}
+
+/// Bitmask matching Win32 MOD_* constants (without depending on windows crate).
+/// bit 0: Alt (0x0001), bit 1: Ctrl (0x0002), bit 2: Shift (0x0004), bit 3: Win (0x0008).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct HotkeyBinding {
+    pub modifiers: u32,
+    pub vk: u32,
+}
+
+impl HotkeyBinding {
+    pub const MOD_ALT: u32 = 0x0001;
+    pub const MOD_CTRL: u32 = 0x0002;
+    pub const MOD_SHIFT: u32 = 0x0004;
+    pub const MOD_WIN: u32 = 0x0008;
+    pub const MOD_MASK: u32 = 0x000F;
+
+    pub const fn normalized(self) -> Self {
+        Self {
+            modifiers: self.modifiers & Self::MOD_MASK,
+            vk: self.vk,
+        }
+    }
+
+    pub const fn is_valid(&self) -> bool {
+        if (self.modifiers & Self::MOD_MASK) == 0 {
+            return false;
+        }
+        if self.vk == 0 || self.vk == 0x1B || self.vk > 0xFE {
+            return false;
+        }
+        !matches!(
+            self.vk,
+            0x10..=0x12 | 0x5B | 0x5C | 0xA0..=0xA5
+        )
+    }
+
+    pub fn format_label(&self) -> String {
+        let mut parts: Vec<String> = Vec::with_capacity(5);
+        if (self.modifiers & Self::MOD_CTRL) != 0 {
+            parts.push("Ctrl".to_string());
+        }
+        if (self.modifiers & Self::MOD_ALT) != 0 {
+            parts.push("Alt".to_string());
+        }
+        if (self.modifiers & Self::MOD_SHIFT) != 0 {
+            parts.push("Shift".to_string());
+        }
+        if (self.modifiers & Self::MOD_WIN) != 0 {
+            parts.push("Win".to_string());
+        }
+        let key_name = match self.vk {
+            0x41..=0x5A => {
+                let ch = self.vk as u8 as char;
+                ch.to_string()
+            }
+            0x30..=0x39 => {
+                let ch = self.vk as u8 as char;
+                ch.to_string()
+            }
+            0x70..=0x87 => format!("F{}", self.vk - 0x6F),
+            0x60..=0x69 => format!("Numpad{}", self.vk - 0x60),
+            0x6A => "Numpad*".to_string(),
+            0x6B => "Numpad+".to_string(),
+            0x6D => "Numpad-".to_string(),
+            0x6E => "Numpad.".to_string(),
+            0x6F => "Numpad/".to_string(),
+            0x08 => "Backspace".to_string(),
+            0x09 => "Tab".to_string(),
+            0x0D => "Enter".to_string(),
+            0x20 => "Space".to_string(),
+            0x21 => "PageUp".to_string(),
+            0x22 => "PageDown".to_string(),
+            0x23 => "End".to_string(),
+            0x24 => "Home".to_string(),
+            0x25 => "Left".to_string(),
+            0x26 => "Up".to_string(),
+            0x27 => "Right".to_string(),
+            0x28 => "Down".to_string(),
+            0x2D => "Insert".to_string(),
+            0x2E => "Delete".to_string(),
+            0xBA => ";".to_string(),
+            0xBB => "=".to_string(),
+            0xBC => ",".to_string(),
+            0xBD => "-".to_string(),
+            0xBE => ".".to_string(),
+            0xBF => "/".to_string(),
+            0xC0 => "`".to_string(),
+            0xDB => "[".to_string(),
+            0xDC => "\\".to_string(),
+            0xDD => "]".to_string(),
+            0xDE => "'".to_string(),
+            vk => format!("VK_{vk:02X}"),
+        };
+        parts.push(key_name);
+        parts.join(" + ")
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HotkeyConfig {
+    pub toggle_click_through: Option<HotkeyBinding>,
+    pub pomodoro_start_pause: Option<HotkeyBinding>,
+    pub toggle_desk_roam: Option<HotkeyBinding>,
+    pub toggle_laser_pointer: Option<HotkeyBinding>,
+}
+
+impl Default for HotkeyConfig {
+    fn default() -> Self {
+        Self {
+            // Ctrl (0x2) | Alt (0x1) | Shift (0x4) = 0x7, VK_M = 0x4D
+            toggle_click_through: Some(HotkeyBinding {
+                modifiers: 0x0007,
+                vk: 0x4D,
+            }),
+            pomodoro_start_pause: None,
+            toggle_desk_roam: None,
+            toggle_laser_pointer: None,
+        }
+    }
+}
+
+impl HotkeyConfig {
+    pub const fn get(&self, action: HotkeyAction) -> Option<HotkeyBinding> {
+        match action {
+            HotkeyAction::ToggleClickThrough => self.toggle_click_through,
+            HotkeyAction::PomodoroStartPause => self.pomodoro_start_pause,
+            HotkeyAction::ToggleDeskRoam => self.toggle_desk_roam,
+            HotkeyAction::ToggleLaserPointer => self.toggle_laser_pointer,
+        }
+    }
+
+    pub fn set(&mut self, action: HotkeyAction, binding: Option<HotkeyBinding>) {
+        match action {
+            HotkeyAction::ToggleClickThrough => self.toggle_click_through = binding,
+            HotkeyAction::PomodoroStartPause => self.pomodoro_start_pause = binding,
+            HotkeyAction::ToggleDeskRoam => self.toggle_desk_roam = binding,
+            HotkeyAction::ToggleLaserPointer => self.toggle_laser_pointer = binding,
+        }
+    }
+
+    pub const fn as_array(&self) -> [Option<HotkeyBinding>; 4] {
+        [
+            self.toggle_click_through,
+            self.pomodoro_start_pause,
+            self.toggle_desk_roam,
+            self.toggle_laser_pointer,
+        ]
+    }
+
+    pub fn find_duplicate(
+        &self,
+        target_action: HotkeyAction,
+        binding: HotkeyBinding,
+    ) -> Option<HotkeyAction> {
+        let norm = binding.normalized();
+        HotkeyAction::ALL.into_iter().find(|&action| {
+            action != target_action && self.get(action).map(HotkeyBinding::normalized) == Some(norm)
+        })
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CustomPalette {
     pub outline: [u8; 3],
@@ -143,7 +397,22 @@ pub struct Config {
     pub opacity: f32,
     pub show_key_popups: bool,
     pub show_kpm_badge: bool,
-    pub rgb_keyboard_pulse: bool,
+    #[serde(default)]
+    pub keyboard_theme: KeyboardTheme,
+    #[serde(default)]
+    pub rgb_led_mode: RgbLedMode,
+    /// Flip Desk scene horizontally (180° mirror along vertical axis).
+    #[serde(default)]
+    pub desk_flip_horizontal: bool,
+    /// Legacy field from v0.5.0-v0.8.x. Kept as Option<bool> for one-way migration.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rgb_keyboard_pulse: Option<bool>,
+    #[serde(default)]
+    pub hotkeys: HotkeyConfig,
+    /// Per-monitor-topology desk position memory (key = 16-char hex FNV-1a hash).
+    /// Capped at 16 entries in sanitize().
+    #[serde(default)]
+    pub desk_pos_by_display: std::collections::BTreeMap<String, ScreenPos>,
     pub head_accessory: HeadAccessory,
     pub desk_prop: DeskProp,
     pub roam_zone: RoamZone,
@@ -199,7 +468,12 @@ impl Default for Config {
             opacity: 1.0,
             show_key_popups: true,
             show_kpm_badge: false,
-            rgb_keyboard_pulse: true,
+            keyboard_theme: KeyboardTheme::Dark,
+            rgb_led_mode: RgbLedMode::RainbowWave,
+            desk_flip_horizontal: false,
+            rgb_keyboard_pulse: None,
+            hotkeys: HotkeyConfig::default(),
+            desk_pos_by_display: std::collections::BTreeMap::new(),
             head_accessory: HeadAccessory::None,
             desk_prop: DeskProp::None,
             roam_zone: RoamZone::FullScreen,
@@ -244,6 +518,26 @@ impl Config {
             self.audio_sync_mode = AudioSyncMode::AnyAudio;
         }
         self.sync_system_audio = false;
+        if self.rgb_keyboard_pulse == Some(false) && self.rgb_led_mode == RgbLedMode::RainbowWave {
+            self.rgb_led_mode = RgbLedMode::Off;
+        }
+        self.rgb_keyboard_pulse = None;
+        let mut seen_hotkeys: Vec<HotkeyBinding> = Vec::with_capacity(4);
+        for action in HotkeyAction::ALL {
+            if let Some(binding) = self.hotkeys.get(action) {
+                let norm = binding.normalized();
+                if !norm.is_valid() || seen_hotkeys.contains(&norm) {
+                    self.hotkeys.set(action, None);
+                } else {
+                    self.hotkeys.set(action, Some(norm));
+                    seen_hotkeys.push(norm);
+                }
+            }
+        }
+        self.desk_pos_by_display.retain(|k, _| !k.trim().is_empty());
+        while self.desk_pos_by_display.len() > 16 {
+            let _ = self.desk_pos_by_display.pop_first();
+        }
         self.pomodoro_focus_mins = self.pomodoro_focus_mins.clamp(1, 120);
         self.pomodoro_break_mins = self.pomodoro_break_mins.clamp(1, 60);
         self.pomodoro_long_break_mins = self.pomodoro_long_break_mins.clamp(1, 90);
@@ -384,7 +678,12 @@ skin = "orange"
         assert!((cfg.opacity - 1.0).abs() < f32::EPSILON);
         assert!(cfg.show_key_popups);
         assert!(!cfg.show_kpm_badge);
-        assert!(cfg.rgb_keyboard_pulse);
+        assert_eq!(cfg.keyboard_theme, KeyboardTheme::Dark);
+        assert_eq!(cfg.rgb_led_mode, RgbLedMode::RainbowWave);
+        assert!(!cfg.desk_flip_horizontal);
+        assert!(cfg.rgb_keyboard_pulse.is_none());
+        assert_eq!(cfg.hotkeys, HotkeyConfig::default());
+        assert!(cfg.desk_pos_by_display.is_empty());
         assert!(!cfg.sync_system_audio);
         assert_eq!(cfg.audio_sync_mode, AudioSyncMode::Off);
         assert!(cfg.audio_reactive_visuals);
@@ -604,5 +903,244 @@ pomodoro_current_streak = 3
         };
         high.sanitize();
         assert_eq!(high.turbo_typing_kpm_threshold, 500);
+    }
+
+    #[test]
+    fn legacy_rgb_keyboard_pulse_migrates_to_rgb_led_mode_and_omits_legacy_flag() {
+        let off_toml = r#"
+rgb_keyboard_pulse = false
+"#;
+        let cfg_off = Config::from_toml_str(off_toml).expect("parse legacy rgb=false");
+        assert_eq!(cfg_off.rgb_led_mode, RgbLedMode::Off);
+        assert!(cfg_off.rgb_keyboard_pulse.is_none());
+        let ser_off = cfg_off.to_toml_string().expect("serialize");
+        assert!(!ser_off.contains("rgb_keyboard_pulse"));
+
+        let on_toml = r#"
+rgb_keyboard_pulse = true
+"#;
+        let cfg_on = Config::from_toml_str(on_toml).expect("parse legacy rgb=true");
+        assert_eq!(cfg_on.rgb_led_mode, RgbLedMode::RainbowWave);
+        assert!(cfg_on.rgb_keyboard_pulse.is_none());
+    }
+
+    #[test]
+    fn v08_toml_deserializes_with_v09_defaults() {
+        let v08_toml = r#"
+lang = "en"
+roam_window_perching = true
+turbo_typing_kpm_threshold = 220
+"#;
+        let cfg = Config::from_toml_str(v08_toml).expect("parse v0.8.0 config");
+        assert_eq!(cfg.keyboard_theme, KeyboardTheme::Dark);
+        assert_eq!(cfg.rgb_led_mode, RgbLedMode::RainbowWave);
+        assert!(!cfg.desk_flip_horizontal);
+        assert_eq!(cfg.hotkeys, HotkeyConfig::default());
+        assert!(cfg.desk_pos_by_display.is_empty());
+    }
+
+    #[test]
+    fn hotkey_binding_validation_formatting_and_deduplication() {
+        assert!(!HotkeyBinding {
+            modifiers: 0,
+            vk: 0x4D
+        }
+        .is_valid());
+        assert!(!HotkeyBinding {
+            modifiers: HotkeyBinding::MOD_CTRL,
+            vk: 0x11
+        }
+        .is_valid());
+        assert!(!HotkeyBinding {
+            modifiers: HotkeyBinding::MOD_CTRL,
+            vk: 0x1B
+        }
+        .is_valid());
+
+        let b = HotkeyBinding {
+            modifiers: HotkeyBinding::MOD_CTRL | HotkeyBinding::MOD_ALT | HotkeyBinding::MOD_SHIFT,
+            vk: 0x4D,
+        };
+        assert!(b.is_valid());
+        assert_eq!(b.format_label(), "Ctrl + Alt + Shift + M");
+
+        let dup = HotkeyBinding {
+            modifiers: HotkeyBinding::MOD_CTRL | HotkeyBinding::MOD_SHIFT,
+            vk: 0x78, // F9
+        };
+        assert_eq!(dup.format_label(), "Ctrl + Shift + F9");
+
+        let mut cfg = Config::default();
+        cfg.hotkeys.toggle_click_through = Some(dup);
+        cfg.hotkeys.pomodoro_start_pause = Some(dup);
+        cfg.hotkeys.toggle_desk_roam = Some(HotkeyBinding {
+            modifiers: 0,
+            vk: 0x41,
+        });
+        cfg.sanitize();
+        assert_eq!(cfg.hotkeys.toggle_click_through, Some(dup));
+        assert_eq!(cfg.hotkeys.pomodoro_start_pause, None);
+        assert_eq!(cfg.hotkeys.toggle_desk_roam, None);
+    }
+
+    #[test]
+    fn desk_pos_by_display_is_capped_at_sixteen_entries() {
+        let mut cfg = Config::default();
+        for i in 0..24 {
+            cfg.desk_pos_by_display
+                .insert(format!("topo_{i:02}"), ScreenPos { x: i * 10, y: 20 });
+        }
+        cfg.sanitize();
+        assert_eq!(cfg.desk_pos_by_display.len(), 16);
+    }
+
+    #[test]
+    fn test_config_v050_to_v090_migration() {
+        let old_toml = r#"
+rgb_keyboard_pulse = false
+sync_system_audio = true
+"#;
+        let cfg = Config::from_toml_str(old_toml).expect("parse v0.5.0/v0.8.0 config");
+        assert_eq!(cfg.rgb_led_mode, RgbLedMode::Off);
+        assert!(cfg.rgb_keyboard_pulse.is_none());
+        assert_eq!(cfg.audio_sync_mode, AudioSyncMode::AnyAudio);
+        assert_eq!(cfg.keyboard_theme, KeyboardTheme::Dark);
+        assert!(!cfg.desk_flip_horizontal);
+        assert_eq!(
+            cfg.hotkeys.toggle_click_through,
+            Some(HotkeyBinding {
+                modifiers: 0x0007,
+                vk: 0x4D,
+            })
+        );
+        assert!(cfg.hotkeys.pomodoro_start_pause.is_none());
+        assert!(cfg.hotkeys.toggle_desk_roam.is_none());
+        assert!(cfg.hotkeys.toggle_laser_pointer.is_none());
+    }
+
+    #[test]
+    fn test_config_rgb_pulse_true_migrates_rainbow() {
+        let old_toml = r#"
+rgb_keyboard_pulse = true
+"#;
+        let cfg = Config::from_toml_str(old_toml).expect("parse legacy pulse=true");
+        assert_eq!(cfg.rgb_led_mode, RgbLedMode::RainbowWave);
+        assert!(cfg.rgb_keyboard_pulse.is_none());
+    }
+
+    #[test]
+    fn test_static_led_accent_all_skins_and_custom() {
+        let built_ins = [
+            SkinId::Black,
+            SkinId::Orange,
+            SkinId::White,
+            SkinId::Grey,
+            SkinId::Tuxedo,
+            SkinId::Siamese,
+            SkinId::Calico,
+        ];
+        for skin in built_ins {
+            let c1 = skin_static_accent(skin, None);
+            let c2 = skin_static_accent(skin, None);
+            assert_eq!(c1, c2);
+            assert_ne!(c1, [0, 0, 0]);
+        }
+
+        let dark_custom = CustomPalette {
+            outline: [5, 5, 5],
+            fur_dark: [10, 10, 10],
+            fur_mid: [20, 20, 20],
+            fur_light: [30, 30, 30],
+            eye_dark: [0, 0, 0],
+            eye_mid: [5, 5, 5],
+            eye_bright: [10, 10, 10],
+        };
+        let fallback = skin_static_accent(SkinId::Black, Some(&dark_custom));
+        assert_eq!(fallback, [72, 212, 248]);
+        assert_ne!(fallback, [0, 0, 0]);
+
+        let bright_custom = CustomPalette {
+            eye_bright: [250, 120, 180],
+            ..dark_custom
+        };
+        assert_eq!(
+            skin_static_accent(SkinId::Black, Some(&bright_custom)),
+            [250, 120, 180]
+        );
+    }
+
+    #[test]
+    fn test_hotkey_validation_rules() {
+        // (1) Modifier-only Ctrl+Shift
+        assert!(!HotkeyBinding {
+            modifiers: HotkeyBinding::MOD_CTRL | HotkeyBinding::MOD_SHIFT,
+            vk: 0x11,
+        }
+        .is_valid());
+        // (2) Single key M without modifier
+        assert!(!HotkeyBinding {
+            modifiers: 0,
+            vk: 0x4D,
+        }
+        .is_valid());
+        // (3) Esc
+        assert!(!HotkeyBinding {
+            modifiers: HotkeyBinding::MOD_CTRL,
+            vk: 0x1B,
+        }
+        .is_valid());
+        // (4) Ctrl+Alt+Shift+M
+        let valid = HotkeyBinding {
+            modifiers: HotkeyBinding::MOD_CTRL | HotkeyBinding::MOD_ALT | HotkeyBinding::MOD_SHIFT,
+            vk: 0x4D,
+        };
+        assert!(valid.is_valid());
+        assert_eq!(valid.format_label(), "Ctrl + Alt + Shift + M");
+    }
+
+    #[test]
+    fn test_hotkey_internal_conflict_detection() {
+        let ctrl_alt_p = HotkeyBinding {
+            modifiers: HotkeyBinding::MOD_CTRL | HotkeyBinding::MOD_ALT,
+            vk: 0x50,
+        };
+        let mut cfg = Config::default();
+        cfg.hotkeys.pomodoro_start_pause = Some(ctrl_alt_p);
+        cfg.hotkeys.toggle_desk_roam = Some(ctrl_alt_p);
+
+        assert_eq!(
+            cfg.hotkeys
+                .find_duplicate(HotkeyAction::ToggleDeskRoam, ctrl_alt_p),
+            Some(HotkeyAction::PomodoroStartPause)
+        );
+
+        cfg.sanitize();
+        assert_eq!(cfg.hotkeys.pomodoro_start_pause, Some(ctrl_alt_p));
+        assert_eq!(cfg.hotkeys.toggle_desk_roam, None);
+    }
+
+    #[test]
+    fn test_display_topology_hash_order_invariant() {
+        let m1 = (0, 0, 1920, 1080, 0, 0, 1920, 1040, true);
+        let m2 = (1920, 0, 3840, 1080, 1920, 0, 3840, 1040, false);
+
+        let h1 = hash_display_topology(&[m1, m2]);
+        let h2 = hash_display_topology(&[m2, m1]);
+        assert_eq!(h1, h2);
+        assert_eq!(h1.len(), 16);
+
+        let m2_changed = (1920, 0, 4480, 1440, 1920, 0, 4480, 1400, false);
+        assert_ne!(h1, hash_display_topology(&[m1, m2_changed]));
+    }
+
+    #[test]
+    fn test_display_pos_map_cap_limit() {
+        let mut cfg = Config::default();
+        for i in 0..25 {
+            cfg.desk_pos_by_display
+                .insert(format!("display_{i:02}"), ScreenPos { x: i * 15, y: 40 });
+        }
+        cfg.sanitize();
+        assert!(cfg.desk_pos_by_display.len() <= 16);
     }
 }
