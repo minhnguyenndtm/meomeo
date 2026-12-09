@@ -1,9 +1,12 @@
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
 
-use meomeo_core::{AudioSourceKind, AudioTelemetry};
-
+use meomeo_core::{AudioSourceKind, AudioSyncMode, AudioTelemetry};
+use windows::Media::Control::{
+    GlobalSystemMediaTransportControlsSessionManager,
+    GlobalSystemMediaTransportControlsSessionPlaybackStatus,
+};
 use windows::Win32::Media::Audio::Endpoints::IAudioMeterInformation;
 use windows::Win32::Media::Audio::{eMultimedia, eRender, IMMDeviceEnumerator, MMDeviceEnumerator};
 use windows::Win32::System::Com::{
@@ -33,55 +36,130 @@ unsafe fn acquire_meter() -> Option<IAudioMeterInformation> {
         .ok()
 }
 
+fn query_smtc_playing(
+    manager: &mut Option<GlobalSystemMediaTransportControlsSessionManager>,
+) -> Result<bool, ()> {
+    if manager.is_none() {
+        let op =
+            GlobalSystemMediaTransportControlsSessionManager::RequestAsync().map_err(|_| ())?;
+        let mgr = op.get().map_err(|_| ())?;
+        *manager = Some(mgr);
+    }
+    let Some(mgr) = manager.as_ref() else {
+        return Err(());
+    };
+    let Ok(sessions) = mgr.GetSessions() else {
+        *manager = None;
+        return Err(());
+    };
+    let Ok(count) = sessions.Size() else {
+        *manager = None;
+        return Err(());
+    };
+    for idx in 0..count {
+        if let Ok(session) = sessions.GetAt(idx) {
+            if let Ok(info) = session.GetPlaybackInfo() {
+                if let Ok(status) = info.PlaybackStatus() {
+                    if status == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing {
+                        return Ok(true);
+                    }
+                }
+            }
+        }
+    }
+    Ok(false)
+}
+
 #[derive(Clone)]
 pub struct AudioMonitorHandle {
     is_active: Arc<AtomicBool>,
+    smtc_playing: Arc<AtomicBool>,
     peak_bits: Arc<AtomicU32>,
     source_kind: Arc<AtomicU8>,
+    seq: Arc<AtomicU32>,
+    mode: Arc<AtomicU8>,
+    notifier: Arc<(Mutex<()>, Condvar)>,
 }
 
 impl AudioMonitorHandle {
+    pub fn set_mode(&self, mode: AudioSyncMode) {
+        self.mode.store(mode.to_u8(), Ordering::Relaxed);
+        let (_, cvar) = &*self.notifier;
+        cvar.notify_all();
+    }
+
     pub fn telemetry(&self) -> AudioTelemetry {
         AudioTelemetry {
             is_active: self.is_active.load(Ordering::Relaxed),
+            smtc_playing: self.smtc_playing.load(Ordering::Relaxed),
             peak_level: f32::from_bits(self.peak_bits.load(Ordering::Relaxed)),
             source_kind: AudioSourceKind::from_u8(self.source_kind.load(Ordering::Relaxed)),
+            seq: self.seq.load(Ordering::Relaxed),
         }
     }
 }
 
-pub fn spawn_audio_monitor(enabled: Arc<AtomicBool>) -> AudioMonitorHandle {
+pub fn spawn_audio_monitor(initial_mode: AudioSyncMode) -> AudioMonitorHandle {
     let active = Arc::new(AtomicBool::new(false));
+    let smtc_playing = Arc::new(AtomicBool::new(false));
     let peak_bits = Arc::new(AtomicU32::new(0.0f32.to_bits()));
     let source_kind = Arc::new(AtomicU8::new(AudioSourceKind::Unknown as u8));
+    let seq = Arc::new(AtomicU32::new(0));
+    let mode_atom = Arc::new(AtomicU8::new(initial_mode.to_u8()));
+    let notifier = Arc::new((Mutex::new(()), Condvar::new()));
 
     let active_bg = Arc::clone(&active);
+    let smtc_bg = Arc::clone(&smtc_playing);
     let peak_bg = Arc::clone(&peak_bits);
     let kind_bg = Arc::clone(&source_kind);
+    let seq_bg = Arc::clone(&seq);
+    let mode_bg = Arc::clone(&mode_atom);
+    let notifier_bg = Arc::clone(&notifier);
 
     std::thread::spawn(move || {
         let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || unsafe {
             let _com_guard = ComGuard(CoInitializeEx(None, COINIT_MULTITHREADED).is_ok());
             let mut meter: Option<IAudioMeterInformation> = None;
-            let mut refresh_ticks: u32 = 0;
-            let mut above_count: u32 = 0;
-            let mut below_count: u32 = 0;
+            let mut smtc_mgr: Option<GlobalSystemMediaTransportControlsSessionManager> = None;
+            let mut smtc_available = true;
+            let mut last_meter_refresh = Instant::now() - Duration::from_secs(15);
+            let mut last_smtc_poll = Instant::now() - Duration::from_secs(2);
+            let mut cached_smtc_playing = false;
+
+            let mut is_active_state = false;
+            let mut above_since: Option<Instant> = None;
+            let mut peak_below_since: Option<Instant> = None;
+            let mut smtc_below_since: Option<Instant> = None;
 
             loop {
-                std::thread::sleep(Duration::from_millis(250));
-                if !enabled.load(Ordering::Relaxed) {
+                let mode = AudioSyncMode::from_u8(mode_bg.load(Ordering::Relaxed));
+                if mode == AudioSyncMode::Off {
+                    is_active_state = false;
+                    above_since = None;
+                    peak_below_since = None;
+                    smtc_below_since = None;
+                    cached_smtc_playing = false;
+                    meter = None;
+                    smtc_mgr = None;
+
                     active_bg.store(false, Ordering::Relaxed);
+                    smtc_bg.store(false, Ordering::Relaxed);
                     peak_bg.store(0.0f32.to_bits(), Ordering::Relaxed);
                     kind_bg.store(AudioSourceKind::Unknown as u8, Ordering::Relaxed);
-                    meter = None;
-                    above_count = 0;
-                    below_count = 0;
+
+                    let (lock, cvar) = &*notifier_bg;
+                    if let Ok(guard) = lock.lock() {
+                        let _ = cvar.wait_timeout(guard, Duration::from_millis(500));
+                    }
                     continue;
                 }
 
-                refresh_ticks = refresh_ticks.wrapping_add(1);
-                if meter.is_none() || refresh_ticks.is_multiple_of(40) {
+                let now = Instant::now();
+                if meter.is_none()
+                    || now.duration_since(last_meter_refresh) >= Duration::from_secs(10)
+                {
                     meter = acquire_meter();
+                    last_meter_refresh = now;
                 }
 
                 let (peak, has_meter) = match meter.as_ref().and_then(|m| m.GetPeakValue().ok()) {
@@ -91,28 +169,104 @@ pub fn spawn_audio_monitor(enabled: Arc<AtomicBool>) -> AudioMonitorHandle {
                         (0.0, false)
                     }
                 };
-                peak_bg.store(peak.to_bits(), Ordering::Relaxed);
-                kind_bg.store(
-                    if has_meter {
-                        AudioSourceKind::PeakMeter as u8
-                    } else {
-                        AudioSourceKind::Unknown as u8
-                    },
-                    Ordering::Relaxed,
-                );
 
-                if peak > 0.005 {
-                    above_count = above_count.saturating_add(1);
-                    below_count = 0;
-                    if above_count >= 4 {
-                        active_bg.store(true, Ordering::Relaxed);
+                if mode == AudioSyncMode::MediaOnly && smtc_available {
+                    if now.duration_since(last_smtc_poll) >= Duration::from_millis(500) {
+                        last_smtc_poll = now;
+                        let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                            query_smtc_playing(&mut smtc_mgr)
+                        }));
+                        match res {
+                            Ok(Ok(playing)) => cached_smtc_playing = playing,
+                            Ok(Err(())) => {
+                                cached_smtc_playing = false;
+                                if smtc_mgr.is_none() {
+                                    smtc_available = false;
+                                }
+                            }
+                            Err(_) => {
+                                cached_smtc_playing = false;
+                                smtc_available = false;
+                                smtc_mgr = None;
+                            }
+                        }
                     }
-                } else if peak <= 0.002 {
-                    below_count = below_count.saturating_add(1);
-                    above_count = 0;
-                    if below_count >= 12 {
-                        active_bg.store(false, Ordering::Relaxed);
+                } else {
+                    cached_smtc_playing = false;
+                    smtc_below_since = None;
+                }
+
+                // Wall-clock hysteresis so dynamic polling (250ms vs 33ms) stays consistent.
+                match mode {
+                    AudioSyncMode::Off => {}
+                    AudioSyncMode::MediaOnly => {
+                        let can_activate = cached_smtc_playing && peak > 0.005;
+                        if can_activate {
+                            let start = *above_since.get_or_insert(now);
+                            if now.duration_since(start) >= Duration::from_millis(1000) {
+                                is_active_state = true;
+                            }
+                        } else {
+                            above_since = None;
+                        }
+
+                        if !cached_smtc_playing {
+                            let start = *smtc_below_since.get_or_insert(now);
+                            if now.duration_since(start) >= Duration::from_millis(1500) {
+                                is_active_state = false;
+                            }
+                        } else {
+                            smtc_below_since = None;
+                        }
+
+                        if peak <= 0.002 {
+                            let start = *peak_below_since.get_or_insert(now);
+                            if now.duration_since(start) >= Duration::from_millis(3000) {
+                                is_active_state = false;
+                            }
+                        } else {
+                            peak_below_since = None;
+                        }
                     }
+                    AudioSyncMode::AnyAudio => {
+                        if peak > 0.005 {
+                            let start = *above_since.get_or_insert(now);
+                            peak_below_since = None;
+                            if now.duration_since(start) >= Duration::from_millis(1000) {
+                                is_active_state = true;
+                            }
+                        } else {
+                            above_since = None;
+                            if peak <= 0.002 {
+                                let start = *peak_below_since.get_or_insert(now);
+                                if now.duration_since(start) >= Duration::from_millis(3000) {
+                                    is_active_state = false;
+                                }
+                            } else {
+                                peak_below_since = None;
+                            }
+                        }
+                    }
+                }
+
+                let kind = if mode == AudioSyncMode::MediaOnly && cached_smtc_playing {
+                    AudioSourceKind::SmtcMedia
+                } else if has_meter {
+                    AudioSourceKind::PeakMeter
+                } else {
+                    AudioSourceKind::Unknown
+                };
+
+                active_bg.store(is_active_state, Ordering::Relaxed);
+                smtc_bg.store(cached_smtc_playing, Ordering::Relaxed);
+                peak_bg.store(peak.to_bits(), Ordering::Relaxed);
+                kind_bg.store(kind as u8, Ordering::Relaxed);
+                seq_bg.fetch_add(1, Ordering::Relaxed);
+
+                let sleep_ms = if is_active_state { 33 } else { 250 };
+                let (lock, cvar) = &*notifier_bg;
+                if let Ok(guard) = lock.lock() {
+                    let _ = cvar.wait_timeout(guard, Duration::from_millis(sleep_ms));
                 }
             }
         }));
@@ -120,7 +274,11 @@ pub fn spawn_audio_monitor(enabled: Arc<AtomicBool>) -> AudioMonitorHandle {
 
     AudioMonitorHandle {
         is_active: active,
+        smtc_playing,
         peak_bits,
         source_kind,
+        seq,
+        mode: mode_atom,
+        notifier,
     }
 }

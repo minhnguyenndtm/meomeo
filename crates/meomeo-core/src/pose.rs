@@ -51,6 +51,7 @@ pub enum RoamSubPose {
     Sleep,
     Dragged,
     Jump,
+    Pounce,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -80,6 +81,13 @@ pub struct Pose {
     pub roam_sub: RoamSubPose,
     pub desk_sub: DeskSubPose,
     pub is_curled: bool,
+    pub audio_energy: f32,
+    pub audio_beat_pulse: f32,
+    pub petted_intensity: f32,
+    pub petting_chime_trigger: bool,
+    pub turbo_typing: bool,
+    pub turbo_phase: f32,
+    pub pounce_arc: f32,
 }
 
 impl Default for Pose {
@@ -105,6 +113,13 @@ impl Default for Pose {
             roam_sub: RoamSubPose::Sit,
             desk_sub: DeskSubPose::Idle,
             is_curled: false,
+            audio_energy: 0.0,
+            audio_beat_pulse: 0.0,
+            petted_intensity: 0.0,
+            petting_chime_trigger: false,
+            turbo_typing: false,
+            turbo_phase: 0.0,
+            pounce_arc: 0.0,
         }
     }
 }

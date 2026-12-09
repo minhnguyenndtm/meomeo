@@ -5,11 +5,15 @@ use std::path::PathBuf;
 
 use meomeo_core::{load_custom_skins_from_dir, Config, CustomPalette, Lang};
 use windows::core::{w, PCWSTR};
+use windows::Win32::Foundation::HWND;
 use windows::Win32::Globalization::GetUserDefaultUILanguage;
 use windows::Win32::System::Registry::{
     RegCloseKey, RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW, HKEY,
     HKEY_CURRENT_USER, KEY_READ, KEY_WRITE, REG_SZ,
 };
+use windows::Win32::System::SystemInformation::GetLocalTime;
+use windows::Win32::UI::Shell::ShellExecuteW;
+use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
 const RUN_SUBKEY: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
 const RUN_VALUE: PCWSTR = w!("MeoMeo");
@@ -35,6 +39,53 @@ pub fn skins_dir() -> PathBuf {
 
 pub fn load_custom_skins() -> Vec<(String, CustomPalette)> {
     load_custom_skins_from_dir(&skins_dir())
+}
+
+pub fn open_skins_folder() {
+    let dir = skins_dir();
+    let _ = fs::create_dir_all(&dir);
+    let mut wide: Vec<u16> = dir.to_string_lossy().encode_utf16().collect();
+    wide.push(0);
+    unsafe {
+        let _ = ShellExecuteW(
+            HWND::default(),
+            w!("open"),
+            PCWSTR(wide.as_ptr()),
+            PCWSTR::null(),
+            PCWSTR::null(),
+            SW_SHOWNORMAL,
+        );
+    }
+}
+
+pub fn create_skin_template() -> std::io::Result<(PathBuf, bool)> {
+    let dir = skins_dir();
+    fs::create_dir_all(&dir)?;
+    let path = dir.join("_template.toml");
+    if path.exists() {
+        return Ok((path, false));
+    }
+    let contents = r#"# MeoMeo Custom Skin Template
+# 1. Rename this file from "_template.toml" to e.g. "sakura.toml"
+#    (files starting with '_' are ignored so this template won't clutter menus).
+# 2. Edit the [R, G, B] color values (0..=255) below.
+# 3. Click "Reload skins" in MeoMeo Settings (or reopen the tray menu).
+
+outline = [24, 16, 28]
+fur_dark = [164, 96, 128]
+fur_mid = [232, 162, 194]
+fur_light = [252, 214, 232]
+eye_dark = [32, 54, 96]
+eye_mid = [74, 152, 224]
+eye_bright = [156, 222, 255]
+"#;
+    fs::write(&path, contents)?;
+    Ok((path, true))
+}
+
+pub fn local_date_yyyy_mm_dd() -> String {
+    let st = unsafe { GetLocalTime() };
+    format!("{:04}-{:02}-{:02}", st.wYear, st.wMonth, st.wDay)
 }
 
 pub fn default_system_lang() -> Lang {

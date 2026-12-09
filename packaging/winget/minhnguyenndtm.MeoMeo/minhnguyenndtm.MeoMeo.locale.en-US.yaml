@@ -1,0 +1,20 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.6.0.schema.json
+PackageIdentifier: minhnguyenndtm.MeoMeo
+PackageVersion: 0.8.0
+PackageLocale: en-US
+Publisher: minhnguyenndtm
+PublisherUrl: https://github.com/minhnguyenndtm
+PublisherSupportUrl: https://github.com/minhnguyenndtm/meomeo/issues
+PackageName: MeoMeo
+PackageUrl: https://github.com/minhnguyenndtm/meomeo
+License: MIT
+LicenseUrl: https://github.com/minhnguyenndtm/meomeo/blob/main/LICENSE
+ShortDescription: Minimalist pixel-art desktop cat for Windows with real-time typing, beat-reactive music sync, Pomodoro focus companion, and idle roaming.
+Tags:
+  - desktop-pet
+  - bongo-cat
+  - pomodoro
+  - pixel-art
+  - rust
+ManifestType: defaultLocale
+ManifestVersion: 1.6.0

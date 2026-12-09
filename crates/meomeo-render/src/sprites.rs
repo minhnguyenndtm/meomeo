@@ -254,6 +254,10 @@ impl SkinnedAtlasCache {
     pub fn roam_premul(&self) -> &[u8] {
         &self.roam_premul
     }
+
+    pub fn invalidate(&mut self) {
+        self.key = None;
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -400,6 +404,289 @@ pub fn composite_premul_cell_onto(
                 src_premul[idx + 3],
             ];
             put_premul_pixel(dst, x + offset_x, y + offset_y, px);
+        }
+    }
+}
+
+/// Nearest-neighbor blits a premultiplied roam cell, overlays head accessories on the
+/// unflipped `56x64` grid, and mirrors horizontally if `flip_x` is set.
+#[allow(clippy::too_many_arguments)]
+pub fn blit_roam_cell_with_accessory(
+    pixmap: &mut Pixmap,
+    scratch_cell: &mut Pixmap,
+    src_premul: &[u8],
+    sheet_w: u32,
+    cell_col: u32,
+    cell_row: u32,
+    head_accessory: HeadAccessory,
+    petted_intensity: f32,
+    dst_x: f32,
+    dst_y: f32,
+    zoom: f32,
+    flip_x: bool,
+    tf: Transform,
+) {
+    let ox = cell_col * ROAM_CELL_W;
+    let oy = cell_row * ROAM_CELL_H;
+    let sw = sheet_w as usize;
+    let row_bytes = (ROAM_CELL_W * 4) as usize;
+
+    {
+        let cell_data = scratch_cell.data_mut();
+        for y in 0..ROAM_CELL_H {
+            let src_row_start = ((oy + y) as usize * sw + ox as usize) * 4;
+            let dst_row_start = (y * ROAM_CELL_W * 4) as usize;
+            cell_data[dst_row_start..dst_row_start + row_bytes]
+                .copy_from_slice(&src_premul[src_row_start..src_row_start + row_bytes]);
+        }
+    }
+
+    if petted_intensity > 0.35 {
+        draw_roam_petting_overlay(scratch_cell, cell_col, cell_row, petted_intensity);
+    }
+
+    if head_accessory != HeadAccessory::None {
+        draw_roam_head_accessory(scratch_cell, cell_col, cell_row, head_accessory);
+    }
+
+    if flip_x {
+        let cell_data = scratch_cell.data_mut();
+        for y in 0..ROAM_CELL_H {
+            let row_start = (y * ROAM_CELL_W * 4) as usize;
+            let row_slice = &mut cell_data[row_start..row_start + row_bytes];
+            let (chunks, _) = row_slice.as_chunks_mut::<4>();
+            let w = chunks.len();
+            for x in 0..w / 2 {
+                chunks.swap(x, w - 1 - x);
+            }
+        }
+    }
+
+    let paint = tiny_skia::PixmapPaint {
+        quality: tiny_skia::FilterQuality::Nearest,
+        ..Default::default()
+    };
+    let draw_tf = tf.pre_translate(dst_x, dst_y).pre_scale(zoom, zoom);
+    pixmap.draw_pixmap(0, 0, scratch_cell.as_ref(), &paint, draw_tf, None);
+}
+
+#[derive(Debug, Clone, Copy)]
+struct RoamHeadAnchor {
+    crown_cx: i32,
+    crown_y: i32,
+    eye_cx: i32,
+    eye_y: i32,
+    is_sleep: bool,
+}
+
+fn roam_head_anchor(col: u32, row: u32) -> Option<RoamHeadAnchor> {
+    match (col, row) {
+        // Walk0
+        (0, 0) => Some(RoamHeadAnchor {
+            crown_cx: 38,
+            crown_y: 31,
+            eye_cx: 40,
+            eye_y: 38,
+            is_sleep: false,
+        }),
+        // Walk1
+        (1, 0) => Some(RoamHeadAnchor {
+            crown_cx: 39,
+            crown_y: 30,
+            eye_cx: 41,
+            eye_y: 35,
+            is_sleep: false,
+        }),
+        // Walk2 / Jump
+        (2, 0) => Some(RoamHeadAnchor {
+            crown_cx: 39,
+            crown_y: 31,
+            eye_cx: 41,
+            eye_y: 38,
+            is_sleep: false,
+        }),
+        // Walk3
+        (3, 0) => Some(RoamHeadAnchor {
+            crown_cx: 41,
+            crown_y: 31,
+            eye_cx: 43,
+            eye_y: 38,
+            is_sleep: false,
+        }),
+        // Sit
+        (4, 0) => Some(RoamHeadAnchor {
+            crown_cx: 33,
+            crown_y: 25,
+            eye_cx: 35,
+            eye_y: 32,
+            is_sleep: false,
+        }),
+        // Loaf
+        (0, 1) => Some(RoamHeadAnchor {
+            crown_cx: 37,
+            crown_y: 39,
+            eye_cx: 39,
+            eye_y: 46,
+            is_sleep: false,
+        }),
+        // Groom0
+        (1, 1) => Some(RoamHeadAnchor {
+            crown_cx: 34,
+            crown_y: 28,
+            eye_cx: 35,
+            eye_y: 35,
+            is_sleep: false,
+        }),
+        // Groom1
+        (2, 1) => Some(RoamHeadAnchor {
+            crown_cx: 33,
+            crown_y: 28,
+            eye_cx: 35,
+            eye_y: 35,
+            is_sleep: false,
+        }),
+        // Sleep (curled)
+        (3, 1) => Some(RoamHeadAnchor {
+            crown_cx: 18,
+            crown_y: 41,
+            eye_cx: 16,
+            eye_y: 50,
+            is_sleep: true,
+        }),
+        // Dragged (front-facing)
+        (4, 1) => Some(RoamHeadAnchor {
+            crown_cx: 26,
+            crown_y: 8,
+            eye_cx: 26,
+            eye_y: 12,
+            is_sleep: false,
+        }),
+        _ => None,
+    }
+}
+
+/// Draws crisp native-grid (`56x64`) head accessories onto an unflipped roam cell.
+pub fn draw_roam_head_accessory(cell: &mut Pixmap, col: u32, row: u32, accessory: HeadAccessory) {
+    const OUTLINE: [u8; 4] = [18, 20, 26, 255];
+    const LENS: [u8; 4] = [52, 56, 70, 255];
+    const GLINT_CYAN: [u8; 4] = [72, 212, 248, 255];
+    const WHITE: [u8; 4] = [248, 250, 255, 255];
+    const BOW_DARK: [u8; 4] = [182, 48, 86, 255];
+    const BOW_LIGHT: [u8; 4] = [242, 98, 138, 255];
+    const KNIT_MID: [u8; 4] = [206, 76, 86, 255];
+    const KNIT_DARK: [u8; 4] = [152, 48, 58, 255];
+    const KNIT_CUFF: [u8; 4] = [238, 126, 134, 255];
+
+    let Some(meta) = head_accessory_meta(accessory) else {
+        return;
+    };
+    let Some((ox, oy)) = meta.roam_offset else {
+        return;
+    };
+    let Some(anchor) = roam_head_anchor(col, row) else {
+        return;
+    };
+
+    match accessory {
+        HeadAccessory::None => {}
+        HeadAccessory::Glasses => {
+            if anchor.is_sleep {
+                return;
+            }
+            let cx = anchor.eye_cx + ox;
+            let cy = anchor.eye_y + oy;
+            // Two 5x4 rounded frames separated by a 2px bridge
+            for lx0 in [cx - 6, cx + 2] {
+                for dy in -1i32..=2 {
+                    for dx in 0i32..=4 {
+                        if (dx == 0 || dx == 4) && (dy == -1 || dy == 2) {
+                            continue;
+                        }
+                        let is_rim = dx == 0 || dx == 4 || dy == -1 || dy == 2;
+                        let col = if is_rim { OUTLINE } else { LENS };
+                        put_premul_pixel(cell, lx0 + dx, cy + dy, col);
+                    }
+                }
+                put_premul_pixel(cell, lx0 + 1, cy, GLINT_CYAN);
+                put_premul_pixel(cell, lx0 + 2, cy, WHITE);
+            }
+            // Bridge & short temples
+            put_premul_pixel(cell, cx - 1, cy, OUTLINE);
+            put_premul_pixel(cell, cx, cy, OUTLINE);
+            put_premul_pixel(cell, cx + 1, cy, OUTLINE);
+            put_premul_pixel(cell, cx - 7, cy, OUTLINE);
+            put_premul_pixel(cell, cx + 7, cy, OUTLINE);
+        }
+        HeadAccessory::Bow => {
+            let (bx, by) = if anchor.is_sleep {
+                (22 + ox, 39 + oy)
+            } else {
+                (anchor.crown_cx + 4 + ox, anchor.crown_y + oy)
+            };
+            // 7x5 cute bow with dark outline
+            for dy in -2i32..=2 {
+                for dx in -3i32..=3 {
+                    let is_bow_body = matches!(
+                        (dx.abs(), dy.abs()),
+                        (0, 0) | (0, 1) | (1, 0) | (2, 0) | (2, 1)
+                    );
+                    if is_bow_body {
+                        let col = if dx == 0 { BOW_DARK } else { BOW_LIGHT };
+                        put_premul_pixel(cell, bx + dx, by + dy, col);
+                    } else if (dx.abs() == 3 && dy.abs() <= 1)
+                        || (dx.abs() == 2 && dy.abs() == 2)
+                        || (dx.abs() == 1 && dy.abs() == 1)
+                    {
+                        put_premul_pixel(cell, bx + dx, by + dy, OUTLINE);
+                    }
+                }
+            }
+            put_premul_pixel(cell, bx, by - 1, OUTLINE);
+            put_premul_pixel(cell, bx, by + 1, OUTLINE);
+        }
+        HeadAccessory::Beanie => {
+            if anchor.is_sleep {
+                return;
+            }
+            let cx = anchor.crown_cx + ox;
+            let cy = anchor.crown_y + oy;
+            // Pom-pom (3x2 white with outline)
+            for dx in -1i32..=1 {
+                put_premul_pixel(cell, cx + dx, cy - 6, OUTLINE);
+                put_premul_pixel(cell, cx + dx, cy - 5, WHITE);
+            }
+            put_premul_pixel(cell, cx - 2, cy - 5, OUTLINE);
+            put_premul_pixel(cell, cx + 2, cy - 5, OUTLINE);
+
+            // Knit dome
+            for dy in -4i32..=-1 {
+                let half_w: i32 = match dy {
+                    -4 => 3,
+                    -3 => 4,
+                    _ => 5,
+                };
+                for dx in -(half_w + 1)..=(half_w + 1) {
+                    let is_edge = dx.abs() == half_w + 1 || (dy == -4 && dx.abs() >= half_w);
+                    let col = if is_edge { OUTLINE } else { KNIT_MID };
+                    put_premul_pixel(cell, cx + dx, cy + dy, col);
+                }
+            }
+            // Ribbed cuff (2px tall)
+            for dy in 0i32..=1 {
+                for dx in -6i32..=6 {
+                    let col = if dx.abs() == 6 {
+                        OUTLINE
+                    } else if (dx + 6) % 2 == 0 {
+                        KNIT_CUFF
+                    } else {
+                        KNIT_DARK
+                    };
+                    put_premul_pixel(cell, cx + dx, cy + dy, col);
+                }
+            }
+            for dx in -5i32..=5 {
+                put_premul_pixel(cell, cx + dx, cy + 2, OUTLINE);
+            }
         }
     }
 }
@@ -560,6 +847,131 @@ pub fn draw_relaxed_music_eyes(
         let by = 33 + head_dy;
         put_premul_pixel(dst, bx, by, CAT_PINK_LIGHT);
         put_premul_pixel(dst, bx + 1, by, CAT_PINK_LIGHT);
+    }
+}
+
+#[inline]
+fn sample_premul_pixel(src: &Pixmap, x: i32, y: i32) -> [u8; 4] {
+    let w = src.width() as i32;
+    let h = src.height() as i32;
+    if x < 0 || y < 0 || x >= w || y >= h {
+        return [0, 0, 0, 0];
+    }
+    let idx = ((y * w + x) * 4) as usize;
+    let data = src.data();
+    [data[idx], data[idx + 1], data[idx + 2], data[idx + 3]]
+}
+
+/// Draws `^ ^` happy eyes and rosy cheeks for gentle petting on the `100x80` desk grid.
+/// Colors intentionally bypass `swap_cat_pixel` so they stay consistent on every custom skin.
+pub fn draw_petting_desk_eyes(dst: &mut Pixmap, head_dx: i32, head_dy: i32, intensity: f32) {
+    const SMILE_INK: [u8; 4] = [18, 20, 26, 255];
+    let blush_alpha = (155.0 + 100.0 * intensity.clamp(0.0, 1.0)).round() as u8;
+    let blush = premultiply_rgba([248, 152, 176, blush_alpha]);
+
+    for ex in [39 + head_dx, 61 + head_dx] {
+        let ey = 30 + head_dy;
+        for (ox, oy) in [(-2, 1), (-1, 0), (0, -1), (1, 0), (2, 1)] {
+            put_premul_pixel(dst, ex + ox, ey + oy, SMILE_INK);
+        }
+    }
+
+    for bx_start in [32 + head_dx, 65 + head_dx] {
+        for dy in 33..=34 {
+            for dx in 0..=2 {
+                put_premul_pixel(dst, bx_start + dx, dy + head_dy, blush);
+            }
+        }
+    }
+}
+
+/// Draws focused squint brows (when not petted) and animated pixel spark/sweat particles for Turbo Typing.
+pub fn draw_turbo_desk_overlay(dst: &mut Pixmap, turbo_phase: f32, draw_focused_eyes: bool) {
+    const BROW_INK: [u8; 4] = [18, 20, 26, 255];
+    const SPARK_AMBER: [u8; 4] = [255, 224, 96, 255];
+    const SPARK_ORANGE: [u8; 4] = [255, 148, 72, 255];
+    const SPARK_CYAN: [u8; 4] = [110, 232, 255, 255];
+
+    if draw_focused_eyes {
+        for (px, py) in [(37, 29), (38, 29), (41, 30), (63, 29), (62, 29), (59, 30)] {
+            put_premul_pixel(dst, px, py, BROW_INK);
+        }
+    }
+
+    let step = (turbo_phase.floor() as i32).rem_euclid(4);
+    let left_y = 17 + (step % 2) * 3;
+    let right_y = 20 + ((step + 1) % 2) * 3;
+
+    // Left spark cluster
+    put_premul_pixel(dst, 26, left_y, SPARK_AMBER);
+    put_premul_pixel(dst, 25, left_y + 1, SPARK_ORANGE);
+    put_premul_pixel(dst, 27, left_y + 1, SPARK_AMBER);
+    put_premul_pixel(dst, 26, left_y + 2, SPARK_ORANGE);
+
+    // Right spark / sweat drop cluster
+    put_premul_pixel(dst, 73, right_y, SPARK_CYAN);
+    put_premul_pixel(dst, 72, right_y + 1, SPARK_CYAN);
+    put_premul_pixel(dst, 74, right_y + 1, SPARK_AMBER);
+    put_premul_pixel(dst, 73, right_y + 2, SPARK_ORANGE);
+
+    // Extra side glint alternating per frame
+    if step % 2 == 0 {
+        put_premul_pixel(dst, 29, 14, SPARK_CYAN);
+        put_premul_pixel(dst, 70, 26, SPARK_AMBER);
+    } else {
+        put_premul_pixel(dst, 24, 24, SPARK_ORANGE);
+        put_premul_pixel(dst, 75, 15, SPARK_CYAN);
+    }
+}
+
+/// Draws happy `^ ^` eyes and `[248, 152, 176]` blush onto an unflipped `56x64` roam cell.
+pub fn draw_roam_petting_overlay(cell: &mut Pixmap, col: u32, row: u32, intensity: f32) {
+    const SMILE_INK: [u8; 4] = [18, 20, 26, 255];
+    let Some(anchor) = roam_head_anchor(col, row) else {
+        return;
+    };
+    let blush_alpha = (160.0 + 95.0 * intensity.clamp(0.0, 1.0)).round() as u8;
+    let blush = premultiply_rgba([248, 152, 176, blush_alpha]);
+
+    if !anchor.is_sleep {
+        let fur_px = sample_premul_pixel(cell, anchor.eye_cx, (anchor.eye_y - 2).max(0));
+        let cx = anchor.eye_cx;
+        let cy = anchor.eye_y;
+
+        if fur_px[3] > 0 {
+            for ex in [cx - 4, cx + 4] {
+                for dy in -1..=0 {
+                    for dx in -1..=1 {
+                        if sample_premul_pixel(cell, ex + dx, cy + dy)[3] > 0 {
+                            put_premul_pixel(cell, ex + dx, cy + dy, fur_px);
+                        }
+                    }
+                }
+            }
+        }
+
+        for ex in [cx - 4, cx + 4] {
+            for (ox, oy) in [(-1, 0), (0, -1), (1, 0)] {
+                if sample_premul_pixel(cell, ex + ox, cy + oy)[3] > 0 {
+                    put_premul_pixel(cell, ex + ox, cy + oy, SMILE_INK);
+                }
+            }
+        }
+
+        for bx in [cx - 6, cx + 5] {
+            for dx in 0..=1 {
+                if sample_premul_pixel(cell, bx + dx, cy + 2)[3] > 0 {
+                    put_premul_pixel(cell, bx + dx, cy + 2, blush);
+                }
+            }
+        }
+    } else {
+        let cy = anchor.eye_y;
+        for bx in [anchor.eye_cx - 3, anchor.eye_cx + 2] {
+            if sample_premul_pixel(cell, bx, cy)[3] > 0 {
+                put_premul_pixel(cell, bx, cy, blush);
+            }
+        }
     }
 }
 

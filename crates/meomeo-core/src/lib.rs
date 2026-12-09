@@ -7,18 +7,25 @@ pub mod math;
 pub mod pomodoro;
 pub mod pose;
 
-pub use audio::{AudioSourceKind, AudioTelemetry};
-pub use brain::{ActiveWindow, BrainState, CatBrain, CatFrame, DeskMode, Env, Rect, RoamAction};
+pub use audio::{AudioReactiveOutput, AudioReactiveState, AudioSourceKind, AudioTelemetry};
+pub use brain::{
+    ActiveWindow, BrainState, CatBrain, CatFrame, DeskMode, Env, PerchSubAction, PerchSurface,
+    Rect, RoamAction,
+};
 pub use config::{
-    load_custom_skins_from_dir, Config, CustomPalette, DeskIdleMode, DeskProp, HeadAccessory,
-    RoamZone, ScreenPos, SkinId,
+    load_custom_skins_from_dir, AudioSyncMode, BeatSensitivity, Config, CustomPalette,
+    DeskIdleMode, DeskProp, HeadAccessory, RoamZone, ScreenPos, SkinId,
 };
 pub use i18n::{t, Key, Lang};
 pub use input::{
-    InputEvent, InputSnapshot, KeyPopup, KeyboardState, KpmTracker, MouseButton, PhysicalKey,
+    InputEvent, InputSnapshot, KeyPopup, KeyboardState, KpmTracker, MouseButton, PettingDetector,
+    PettingOutput, PhysicalKey,
 };
 pub use math::{Rng, Spring};
-pub use pomodoro::{PomodoroEvent, PomodoroPhase, PomodoroTimer};
+pub use pomodoro::{
+    format_streak, parse_ymd_to_days, PomodoroEvent, PomodoroHud, PomodoroPhase, PomodoroPreset,
+    PomodoroTimer,
+};
 pub use pose::{
     BubbleKind, DeskSubPose, Facing, LeftPawMode, Pose, RightPawMode, RoamSubPose, ViewMode,
 };

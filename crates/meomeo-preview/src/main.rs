@@ -4,7 +4,10 @@ use std::path::Path;
 use meomeo_core::pose::{
     DeskSubPose, Facing, LeftPawMode, Pose, RightPawMode, RoamSubPose, ViewMode,
 };
-use meomeo_core::{BubbleKind, DeskProp, HeadAccessory, InputEvent, KeyboardState, SkinId};
+use meomeo_core::{
+    BubbleKind, DeskProp, HeadAccessory, InputEvent, KeyboardState, PomodoroHud, PomodoroPhase,
+    SkinId,
+};
 use meomeo_render::{render_desk, render_roam, DeskRenderOpts, Renderer};
 use tiny_skia::{Pixmap, Transform};
 
@@ -105,7 +108,12 @@ fn run_bench() {
         head_accessory: HeadAccessory::Glasses,
         desk_prop: DeskProp::CoffeeMug,
         custom_palette: None,
-        pomodoro_bar: Some((0.65, false, "08:45".to_string())),
+        pomodoro_hud: Some(PomodoroHud {
+            phase: PomodoroPhase::Focus,
+            paused: false,
+            progress: 0.65,
+            label: "08:45 #1/4".to_string(),
+        }),
     };
 
     let mut roam_pose = Pose {
@@ -142,6 +150,7 @@ fn run_bench() {
             black_box(&roam_pose),
             SkinId::Orange,
             None,
+            HeadAccessory::Glasses,
             BubbleKind::Heart,
             (i as f32 * 0.05) % 10.0,
             1.0,
@@ -206,6 +215,25 @@ fn main() {
         &default_opts,
     ) {
         save_pixmap(&pm, &out_dir.join("desk_typing.png"));
+    }
+    let typing_alt_pose = Pose {
+        desk_sub: DeskSubPose::Typing,
+        gaze: (-0.3, 0.5),
+        left_paw_mode: LeftPawMode::Raised,
+        right_paw_mode: RightPawMode::SlapKeyboardLeft,
+        ..Pose::default()
+    };
+    if let Some(pm) = render_desk(
+        &typing_alt_pose,
+        &kb,
+        SkinId::Black,
+        true,
+        BubbleKind::None,
+        0.0,
+        2.0,
+        &default_opts,
+    ) {
+        save_pixmap(&pm, &out_dir.join("desk_typing_alt.png"));
     }
     let kpm_opts = DeskRenderOpts {
         show_kpm_badge: true,
@@ -281,7 +309,15 @@ fn main() {
             walk_phase: (i as f32) * std::f32::consts::FRAC_PI_2,
             ..Pose::default()
         };
-        if let Some(pm) = render_roam(&p, SkinId::Black, None, BubbleKind::None, 0.0, 2.0) {
+        if let Some(pm) = render_roam(
+            &p,
+            SkinId::Black,
+            None,
+            HeadAccessory::None,
+            BubbleKind::None,
+            0.0,
+            2.0,
+        ) {
             save_pixmap(&pm, &out_dir.join(format!("roam_walk_{i}.png")));
         }
     }
@@ -305,7 +341,71 @@ fn main() {
             eye_open,
             ..Pose::default()
         };
-        if let Some(pm) = render_roam(&p, SkinId::Orange, None, bubble, 0.4, 2.0) {
+        if let Some(pm) = render_roam(
+            &p,
+            SkinId::Orange,
+            None,
+            HeadAccessory::None,
+            bubble,
+            0.4,
+            2.0,
+        ) {
+            save_pixmap(&pm, &out_dir.join(name));
+        }
+    }
+
+    // Roam poses with head accessories
+    let roam_acc_cases = [
+        (
+            "roam_walk_glasses.png",
+            Facing::Right,
+            RoamSubPose::Walk,
+            HeadAccessory::Glasses,
+            BubbleKind::None,
+        ),
+        (
+            "roam_walk_left_glasses.png",
+            Facing::Left,
+            RoamSubPose::Walk,
+            HeadAccessory::Glasses,
+            BubbleKind::None,
+        ),
+        (
+            "roam_sit_bow.png",
+            Facing::Right,
+            RoamSubPose::Sit,
+            HeadAccessory::Bow,
+            BubbleKind::Heart,
+        ),
+        (
+            "roam_loaf_beanie.png",
+            Facing::Right,
+            RoamSubPose::Loaf,
+            HeadAccessory::Beanie,
+            BubbleKind::None,
+        ),
+        (
+            "roam_dragged_beanie.png",
+            Facing::Right,
+            RoamSubPose::Dragged,
+            HeadAccessory::Beanie,
+            BubbleKind::None,
+        ),
+        (
+            "roam_sleep_bow.png",
+            Facing::Right,
+            RoamSubPose::Sleep,
+            HeadAccessory::Bow,
+            BubbleKind::Zzz,
+        ),
+    ];
+    for (name, facing, sub, acc, bubble) in roam_acc_cases {
+        let p = Pose {
+            view: ViewMode::Side(facing),
+            roam_sub: sub,
+            ..Pose::default()
+        };
+        if let Some(pm) = render_roam(&p, SkinId::Orange, None, acc, bubble, 0.4, 2.0) {
             save_pixmap(&pm, &out_dir.join(name));
         }
     }
@@ -369,7 +469,12 @@ fn main() {
     }
 
     let pomo_opts = DeskRenderOpts {
-        pomodoro_bar: Some((0.65, false, "08:45".to_string())),
+        pomodoro_hud: Some(PomodoroHud {
+            phase: PomodoroPhase::Focus,
+            paused: false,
+            progress: 0.65,
+            label: "08:45 #1/4".to_string(),
+        }),
         ..DeskRenderOpts::default()
     };
     if let Some(pm) = render_desk(

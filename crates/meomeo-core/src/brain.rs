@@ -1,6 +1,6 @@
-use crate::audio::AudioTelemetry;
-use crate::config::{DeskIdleMode, RoamZone};
-use crate::input::InputSnapshot;
+use crate::audio::{AudioReactiveOutput, AudioReactiveState, AudioTelemetry};
+use crate::config::{BeatSensitivity, DeskIdleMode, RoamZone};
+use crate::input::{InputSnapshot, PettingDetector, PettingOutput};
 use crate::math::{lerp, smoothstep, Rng, Spring};
 use crate::pose::{
     BubbleKind, DeskSubPose, Facing, LeftPawMode, Pose, RightPawMode, RoamSubPose, ViewMode,
@@ -22,6 +22,26 @@ const MUSIC_BEAT_RAD_S: f32 = (110.0 / 60.0) * std::f32::consts::TAU;
 
 const ROAM_WALK_SPEED_PX_S: f32 = 95.0;
 const RETURN_RUN_SPEED_PX_S: f32 = 210.0;
+const ROAM_FEET_OFFSET_Y: f32 = 188.0;
+const LASER_CHASE_SPEED_PX_S: f32 = 185.0;
+const POUNCE_TRIGGER_DIST_PX: f32 = 55.0;
+const POUNCE_DURATION_S: f32 = 0.55;
+const POUNCE_COOLDOWN_S: f32 = 1.2;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PerchSurface {
+    pub id: u64,
+    pub left: i32,
+    pub right: i32,
+    pub top: i32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PerchSubAction {
+    Sit,
+    Loaf,
+    Sleep,
+}
 
 #[derive(Debug, Clone, Copy)]
 pub struct Rect {
@@ -72,8 +92,20 @@ pub struct Env<'a> {
     pub desk_idle_mode: DeskIdleMode,
     /// Where the cat is allowed to roam when idle.
     pub roam_zone: RoamZone,
+    /// Allow roaming cat to hop onto top edges of visible windows.
+    pub roam_window_perching: bool,
+    /// Enable gentle cursor petting detection on head hitboxes.
+    pub petting_enabled: bool,
+    /// Enable Turbo Typing animation when KPM sustains above threshold.
+    pub turbo_typing_enabled: bool,
+    /// KPM threshold to enter Turbo Typing mode.
+    pub turbo_typing_kpm_threshold: u32,
     /// Windows system audio telemetry (activity, peak level, source kind).
     pub audio: AudioTelemetry,
+    /// Enable beat-reactive visual response in ListeningMusic.
+    pub audio_reactive_visuals: bool,
+    /// Beat detection sensitivity threshold.
+    pub audio_beat_sensitivity: BeatSensitivity,
     /// True during a Pomodoro Focus phase so the cat stays at the desk.
     pub suppress_auto_roam: bool,
     /// Current UI scale (0.6..=1.5).
@@ -92,12 +124,33 @@ pub enum DeskMode {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum RoamAction {
-    Walk { target_x: f32, target_y: f32 },
+    Walk {
+        target_x: f32,
+        target_y: f32,
+    },
     Sit,
     Loaf,
     Groom,
     Sleep,
     Dragged,
+    MovingToPerch {
+        perch_id: u64,
+        target_x: f32,
+        target_y: f32,
+    },
+    Perched {
+        perch_id: u64,
+        anchor_x: f32,
+        anchor_y: f32,
+        sub_action: PerchSubAction,
+        remaining: f32,
+    },
+    ChaseLaser,
+    Pounce {
+        t: f32,
+        target_x: f32,
+        target_y: f32,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -187,6 +240,28 @@ pub struct CatBrain {
     // Bubble state
     heart_remaining_s: f32,
     bubble_phase: f32,
+    audio_reactive: AudioReactiveState,
+    last_audio_output: AudioReactiveOutput,
+    music_note_cooldown_s: f32,
+    music_note_timer_s: f32,
+    music_note_phase: f32,
+    since_music_onset_s: f32,
+
+    // Living Pet v0.8.0 state
+    perch_surfaces: Vec<PerchSurface>,
+    last_work_area: Rect,
+    last_scale: f32,
+    petting: PettingDetector,
+    last_cursor_pos: Option<(f32, f32)>,
+    turbo_sustain_s: f32,
+    turbo_active: bool,
+    since_last_key_s: f32,
+    turbo_phase: f32,
+    laser_active: bool,
+    laser_pos: (f32, f32),
+    pounce_start: (f32, f32),
+    pounce_cooldown_s: f32,
+    last_pounce_arc: f32,
 }
 
 impl CatBrain {
@@ -224,6 +299,122 @@ impl CatBrain {
             facing: Facing::Right,
             heart_remaining_s: 0.0,
             bubble_phase: 0.0,
+            audio_reactive: AudioReactiveState::new(),
+            last_audio_output: AudioReactiveOutput::default(),
+            music_note_cooldown_s: 0.0,
+            music_note_timer_s: 0.0,
+            music_note_phase: 0.0,
+            since_music_onset_s: 0.0,
+            perch_surfaces: Vec::new(),
+            last_work_area: Rect {
+                x: 0.0,
+                y: 0.0,
+                w: 1920.0,
+                h: 1040.0,
+            },
+            last_scale: 1.0,
+            petting: PettingDetector::new(),
+            last_cursor_pos: None,
+            turbo_sustain_s: 0.0,
+            turbo_active: false,
+            since_last_key_s: 60.0,
+            turbo_phase: 0.0,
+            laser_active: false,
+            laser_pos: (0.0, 0.0),
+            pounce_start: (0.0, 0.0),
+            pounce_cooldown_s: 0.0,
+            last_pounce_arc: 0.0,
+        }
+    }
+
+    pub fn is_laser_active(&self) -> bool {
+        self.laser_active
+    }
+
+    pub fn update_laser_pos(&mut self, pos: (f32, f32)) {
+        self.laser_pos = pos;
+    }
+
+    pub fn set_laser_active(&mut self, active: bool, env: &mut Env<'_>) {
+        if active {
+            self.laser_active = true;
+            self.laser_pos = env.cursor_pos;
+            self.pounce_cooldown_s = 0.0;
+            self.last_pounce_arc = 0.0;
+            if matches!(self.state, BrainState::Desk(_)) {
+                self.begin_leaving(env);
+            } else if matches!(
+                self.state,
+                BrainState::Roam { .. } | BrainState::Returning { .. }
+            ) {
+                self.state = BrainState::Roam {
+                    action: RoamAction::ChaseLaser,
+                    remaining: 999.0,
+                };
+            }
+        } else {
+            self.laser_active = false;
+            self.last_pounce_arc = 0.0;
+            if matches!(
+                self.state,
+                BrainState::Roam {
+                    action: RoamAction::ChaseLaser | RoamAction::Pounce { .. },
+                    ..
+                }
+            ) {
+                self.state = BrainState::Roam {
+                    action: RoamAction::Sit,
+                    remaining: 2.5,
+                };
+            }
+        }
+    }
+
+    pub fn sync_perch_surfaces(&mut self, surfaces: &[PerchSurface]) {
+        self.perch_surfaces.clear();
+        self.perch_surfaces.extend_from_slice(surfaces);
+
+        match self.state {
+            BrainState::Roam {
+                action:
+                    RoamAction::Perched {
+                        perch_id,
+                        anchor_x,
+                        anchor_y,
+                        ..
+                    },
+                ..
+            } => {
+                let valid = surfaces.iter().find(|s| s.id == perch_id).is_some_and(|s| {
+                    (s.top as f32 - anchor_y).abs() <= 12.0
+                        && anchor_x >= (s.left + 40) as f32
+                        && anchor_x <= (s.right - 40) as f32
+                });
+                if !valid {
+                    let rw = ROAM_CANVAS_W * self.last_scale;
+                    let rh = ROAM_CANVAS_H * self.last_scale;
+                    let min_x = self.last_work_area.x;
+                    let max_x = (self.last_work_area.x + self.last_work_area.w - rw).max(min_x);
+                    let min_y = self.last_work_area.y;
+                    let max_y = (self.last_work_area.y + self.last_work_area.h - rh).max(min_y);
+                    let target_x = self.roam_x.clamp(min_x, max_x);
+                    let target_y = (self.roam_y + 120.0 * self.last_scale).clamp(min_y, max_y);
+                    self.state = BrainState::Roam {
+                        action: RoamAction::Walk { target_x, target_y },
+                        remaining: 3.0,
+                    };
+                }
+            }
+            BrainState::Roam {
+                action: RoamAction::MovingToPerch { perch_id, .. },
+                ..
+            } if !surfaces.iter().any(|s| s.id == perch_id) => {
+                self.state = BrainState::Roam {
+                    action: RoamAction::Sit,
+                    remaining: 0.5,
+                };
+            }
+            _ => {}
         }
     }
 
@@ -396,6 +587,62 @@ impl CatBrain {
     }
 
     fn pick_next_roam_action(&mut self, env: &mut Env<'_>) {
+        if self.laser_active {
+            self.state = BrainState::Roam {
+                action: RoamAction::ChaseLaser,
+                remaining: 999.0,
+            };
+            return;
+        }
+
+        if env.roam_window_perching
+            && env.roam_zone == RoamZone::FullScreen
+            && !self.perch_surfaces.is_empty()
+        {
+            let cur_cx = self.roam_x + (ROAM_CANVAS_W * 0.5) * env.scale;
+            let cur_cy = self.roam_y + ROAM_FEET_OFFSET_Y * env.scale;
+            let valid: Vec<PerchSurface> = self
+                .perch_surfaces
+                .iter()
+                .copied()
+                .filter(|s| {
+                    (s.right - s.left) >= 220
+                        && (s.top as f32) >= env.work_area.y + 60.0
+                        && (s.left as f32) < env.work_area.x + env.work_area.w - 80.0
+                        && (s.right as f32) > env.work_area.x + 80.0
+                })
+                .collect();
+            if !valid.is_empty() && env.rng.next_f32() < 0.35 {
+                if let Some(best) = valid.iter().min_by(|a, b| {
+                    let acx = (a.left + a.right) as f32 * 0.5;
+                    let bcx = (b.left + b.right) as f32 * 0.5;
+                    let ad2 = (acx - cur_cx).powi(2) + (a.top as f32 - cur_cy).powi(2);
+                    let bd2 = (bcx - cur_cx).powi(2) + (b.top as f32 - cur_cy).powi(2);
+                    ad2.total_cmp(&bd2)
+                }) {
+                    let min_ax = (best.left + 40) as f32;
+                    let max_ax = (best.right - 40) as f32;
+                    let anchor_x = if max_ax > min_ax {
+                        env.rng.range_f32(min_ax, max_ax)
+                    } else {
+                        (best.left + best.right) as f32 * 0.5
+                    };
+                    let target_x = anchor_x - (ROAM_CANVAS_W * 0.5) * env.scale;
+                    let target_y = best.top as f32 - ROAM_FEET_OFFSET_Y * env.scale;
+                    self.facing_from_dx(target_x - self.roam_x);
+                    self.state = BrainState::Roam {
+                        action: RoamAction::MovingToPerch {
+                            perch_id: best.id,
+                            target_x,
+                            target_y,
+                        },
+                        remaining: 8.0,
+                    };
+                    return;
+                }
+            }
+        }
+
         let roll = env.rng.next_f32();
         let (action, duration) = if roll < 0.40 {
             let rw = ROAM_CANVAS_W * env.scale;
@@ -443,12 +690,47 @@ impl CatBrain {
     pub fn tick(&mut self, dt: f32, snap: &InputSnapshot, env: &mut Env<'_>) -> CatFrame {
         let dt = dt.clamp(0.001, 0.1);
         self.time_s += dt;
+        self.last_work_area = env.work_area;
+        self.last_scale = env.scale;
+        self.pounce_cooldown_s = (self.pounce_cooldown_s - dt).max(0.0);
         self.bubble_phase += dt * 2.2;
         if self.heart_remaining_s > 0.0 {
             self.heart_remaining_s = (self.heart_remaining_s - dt).max(0.0);
         }
 
+        if snap.pressed_count > 0 || snap.had_keystroke {
+            self.since_last_key_s = 0.0;
+        } else {
+            self.since_last_key_s = (self.since_last_key_s + dt).min(60.0);
+        }
+
+        let turbo_thresh = env.turbo_typing_kpm_threshold.clamp(100, 500);
+        let turbo_exit_thresh = (turbo_thresh * 3) / 4;
+        if !env.turbo_typing_enabled || !matches!(self.state, BrainState::Desk(_)) {
+            self.turbo_sustain_s = 0.0;
+            self.turbo_active = false;
+        } else if !self.turbo_active {
+            if snap.kpm >= turbo_thresh && self.since_last_key_s <= 2.0 {
+                self.turbo_sustain_s += dt;
+                if self.turbo_sustain_s >= 4.0 {
+                    self.turbo_active = true;
+                }
+            } else {
+                self.turbo_sustain_s = 0.0;
+            }
+        } else if snap.kpm < turbo_exit_thresh || self.since_last_key_s > 2.0 {
+            self.turbo_active = false;
+            self.turbo_sustain_s = 0.0;
+        }
+
         self.manual_music_grace_s = (self.manual_music_grace_s - dt).max(0.0);
+        self.music_note_cooldown_s = (self.music_note_cooldown_s - dt).max(0.0);
+        self.music_note_timer_s = (self.music_note_timer_s - dt).max(0.0);
+        self.music_note_phase += dt * 2.2;
+        self.since_music_onset_s = (self.since_music_onset_s + dt).min(30.0);
+        self.last_audio_output =
+            self.audio_reactive
+                .update(dt, env.audio, env.audio_beat_sensitivity);
 
         // Update idle timer
         if snap.any_activity {
@@ -529,7 +811,7 @@ impl CatBrain {
                         DeskMode::Hunting
                     } else if self.manual_music && self.manual_music_grace_s > 0.0 {
                         DeskMode::ListeningMusic
-                    } else if has_input {
+                    } else if has_input || self.turbo_active {
                         self.manual_music = false;
                         DeskMode::Typing
                     } else if self.manual_music
@@ -563,9 +845,34 @@ impl CatBrain {
                             }
                         }
                     };
+                    if mode == DeskMode::Typing && self.turbo_active {
+                        self.turbo_phase = (self.turbo_phase + dt * 6.0) % 4.0;
+                    }
                     if mode == DeskMode::ListeningMusic {
-                        self.music_beat_phase = (self.music_beat_phase + dt * MUSIC_BEAT_RAD_S)
-                            .rem_euclid(std::f32::consts::TAU);
+                        let bpm = if env.audio.is_active && env.audio_reactive_visuals {
+                            self.last_audio_output.bpm_estimate
+                        } else {
+                            MUSIC_BEAT_RAD_S * 60.0 / std::f32::consts::TAU
+                        };
+                        let rad_s = (bpm / 60.0) * std::f32::consts::TAU;
+                        self.music_beat_phase =
+                            (self.music_beat_phase + dt * rad_s).rem_euclid(std::f32::consts::TAU);
+                        if env.audio.is_active && env.audio_reactive_visuals {
+                            if self.last_audio_output.beat_hit {
+                                self.since_music_onset_s = 0.0;
+                                if self.music_note_cooldown_s <= 0.0 {
+                                    self.music_note_timer_s = 1.8;
+                                    self.music_note_phase = 0.0;
+                                    self.music_note_cooldown_s = 2.0;
+                                }
+                            }
+                        } else {
+                            self.since_music_onset_s = 0.0;
+                            self.music_note_timer_s = 0.0;
+                        }
+                    } else {
+                        self.since_music_onset_s = 0.0;
+                        self.music_note_timer_s = 0.0;
                     }
                     self.state = BrainState::Desk(mode);
                 }
@@ -577,14 +884,21 @@ impl CatBrain {
                 end_x,
                 end_y,
             } => {
-                if snap.wake_action {
+                if snap.wake_action && !self.laser_active {
                     self.begin_returning();
                 } else {
                     t += dt / 0.55;
                     if t >= 1.0 {
                         self.roam_x = end_x;
                         self.roam_y = end_y;
-                        self.pick_next_roam_action(env);
+                        if self.laser_active {
+                            self.state = BrainState::Roam {
+                                action: RoamAction::ChaseLaser,
+                                remaining: 999.0,
+                            };
+                        } else {
+                            self.pick_next_roam_action(env);
+                        }
                     } else {
                         let s = smoothstep(t);
                         let arc = -4.0 * t * (t - 1.0) * 34.0 * env.scale;
@@ -604,7 +918,7 @@ impl CatBrain {
                 action,
                 mut remaining,
             } => {
-                if snap.wake_action {
+                if snap.wake_action && !self.laser_active {
                     self.begin_returning();
                 } else {
                     remaining -= dt;
@@ -646,6 +960,181 @@ impl CatBrain {
                                 self.pick_next_roam_action(env);
                             } else {
                                 self.state = BrainState::Roam { action, remaining };
+                            }
+                        }
+                        RoamAction::MovingToPerch {
+                            perch_id,
+                            target_x,
+                            target_y,
+                        } => {
+                            if !env.roam_window_perching {
+                                self.pick_next_roam_action(env);
+                            } else {
+                                let dx = target_x - self.roam_x;
+                                let dy = target_y - self.roam_y;
+                                let d = (dx * dx + dy * dy).sqrt();
+                                let step = ROAM_WALK_SPEED_PX_S * env.scale * dt;
+                                if d <= step.max(2.0) {
+                                    if let Some(surface) = self
+                                        .perch_surfaces
+                                        .iter()
+                                        .copied()
+                                        .find(|s| s.id == perch_id && (s.right - s.left) >= 220)
+                                    {
+                                        self.roam_x = target_x;
+                                        self.roam_y =
+                                            surface.top as f32 - ROAM_FEET_OFFSET_Y * env.scale;
+                                        let anchor_x =
+                                            self.roam_x + (ROAM_CANVAS_W * 0.5) * env.scale;
+                                        let anchor_y = surface.top as f32;
+                                        let sub_roll = env.rng.next_f32();
+                                        let sub_action = if sub_roll < 0.40 {
+                                            PerchSubAction::Sit
+                                        } else if sub_roll < 0.75 {
+                                            PerchSubAction::Loaf
+                                        } else {
+                                            PerchSubAction::Sleep
+                                        };
+                                        let dur = env.rng.range_f32(5.0, 11.0);
+                                        self.state = BrainState::Roam {
+                                            action: RoamAction::Perched {
+                                                perch_id,
+                                                anchor_x,
+                                                anchor_y,
+                                                sub_action,
+                                                remaining: dur,
+                                            },
+                                            remaining: dur,
+                                        };
+                                    } else {
+                                        self.pick_next_roam_action(env);
+                                    }
+                                } else {
+                                    self.facing_from_dx(dx);
+                                    self.roam_x += (dx / d) * step;
+                                    self.roam_y += (dy / d) * step;
+                                    self.walk_phase += dt * 9.0;
+                                    if remaining <= 0.0 {
+                                        self.pick_next_roam_action(env);
+                                    } else {
+                                        self.state = BrainState::Roam { action, remaining };
+                                    }
+                                }
+                            }
+                        }
+                        RoamAction::Perched {
+                            perch_id,
+                            anchor_x,
+                            anchor_y,
+                            sub_action,
+                            remaining: mut perch_rem,
+                        } => {
+                            if !env.roam_window_perching {
+                                self.pick_next_roam_action(env);
+                            } else {
+                                perch_rem -= dt;
+                                if perch_rem <= 0.0 {
+                                    self.pick_next_roam_action(env);
+                                } else {
+                                    self.state = BrainState::Roam {
+                                        action: RoamAction::Perched {
+                                            perch_id,
+                                            anchor_x,
+                                            anchor_y,
+                                            sub_action,
+                                            remaining: perch_rem,
+                                        },
+                                        remaining: perch_rem,
+                                    };
+                                }
+                            }
+                        }
+                        RoamAction::ChaseLaser => {
+                            if !self.laser_active {
+                                self.state = BrainState::Roam {
+                                    action: RoamAction::Sit,
+                                    remaining: 2.5,
+                                };
+                            } else {
+                                let rw = ROAM_CANVAS_W * env.scale;
+                                let rh = ROAM_CANVAS_H * env.scale;
+                                let min_x = env.work_area.x;
+                                let max_x = (env.work_area.x + env.work_area.w - rw).max(min_x);
+                                let min_y = env.work_area.y;
+                                let max_y = (env.work_area.y + env.work_area.h - rh).max(min_y);
+                                let tx = (self.laser_pos.0 - (ROAM_CANVAS_W * 0.5) * env.scale)
+                                    .clamp(min_x, max_x);
+                                let ty = if env.roam_zone == RoamZone::TaskbarEdge {
+                                    max_y
+                                } else {
+                                    (self.laser_pos.1 - 140.0 * env.scale).clamp(min_y, max_y)
+                                };
+                                let dx = tx - self.roam_x;
+                                let dy = ty - self.roam_y;
+                                let d = (dx * dx + dy * dy).sqrt();
+                                self.facing_from_dx(dx);
+                                if d < POUNCE_TRIGGER_DIST_PX * env.scale
+                                    && self.pounce_cooldown_s <= 0.0
+                                {
+                                    self.pounce_start = (self.roam_x, self.roam_y);
+                                    self.last_pounce_arc = 0.0;
+                                    self.state = BrainState::Roam {
+                                        action: RoamAction::Pounce {
+                                            t: 0.0,
+                                            target_x: tx,
+                                            target_y: ty,
+                                        },
+                                        remaining: POUNCE_DURATION_S,
+                                    };
+                                } else if d > 4.0 {
+                                    let step = (LASER_CHASE_SPEED_PX_S * env.scale * dt).min(d);
+                                    self.roam_x += (dx / d) * step;
+                                    self.roam_y += (dy / d) * step;
+                                    self.walk_phase += dt * 9.0 * 1.8;
+                                }
+                            }
+                        }
+                        RoamAction::Pounce {
+                            mut t,
+                            target_x,
+                            target_y,
+                        } => {
+                            t += dt / POUNCE_DURATION_S;
+                            self.facing_from_dx(target_x - self.pounce_start.0);
+                            if t >= 1.0 {
+                                self.roam_x = target_x;
+                                self.roam_y = target_y;
+                                self.pounce_cooldown_s = POUNCE_COOLDOWN_S;
+                                self.last_pounce_arc = 0.0;
+                                if self.laser_active {
+                                    self.state = BrainState::Roam {
+                                        action: RoamAction::ChaseLaser,
+                                        remaining: 999.0,
+                                    };
+                                } else {
+                                    self.state = BrainState::Roam {
+                                        action: RoamAction::Sit,
+                                        remaining: 2.5,
+                                    };
+                                }
+                            } else {
+                                if t >= 0.18 {
+                                    let leap_u = ((t - 0.18) / 0.82).clamp(0.0, 1.0);
+                                    let s = smoothstep(leap_u);
+                                    self.roam_x = lerp(self.pounce_start.0, target_x, s);
+                                    self.roam_y = lerp(self.pounce_start.1, target_y, s);
+                                    self.last_pounce_arc = 4.0 * leap_u * (1.0 - leap_u);
+                                } else {
+                                    self.last_pounce_arc = 0.0;
+                                }
+                                self.state = BrainState::Roam {
+                                    action: RoamAction::Pounce {
+                                        t,
+                                        target_x,
+                                        target_y,
+                                    },
+                                    remaining: (1.0 - t) * POUNCE_DURATION_S,
+                                };
                             }
                         }
                     }
@@ -709,8 +1198,54 @@ impl CatBrain {
             }
         }
 
+        let (pdx, pdy) = if let Some(prev) = self.last_cursor_pos {
+            let cdx = env.cursor_pos.0 - prev.0;
+            let cdy = env.cursor_pos.1 - prev.1;
+            if cdx.abs() > f32::EPSILON || cdy.abs() > f32::EPSILON {
+                (cdx, cdy)
+            } else {
+                (snap.mouse_dx, snap.mouse_dy)
+            }
+        } else {
+            (snap.mouse_dx, snap.mouse_dy)
+        };
+        self.last_cursor_pos = Some(env.cursor_pos);
+
+        let in_head_hitbox = match self.state {
+            BrainState::Desk(_) => {
+                let cx = env.cursor_pos.0;
+                let cy = env.cursor_pos.1;
+                cx >= env.desk_rect.x + 114.0 * env.scale
+                    && cx <= env.desk_rect.x + 246.0 * env.scale
+                    && cy >= env.desk_rect.y + 96.0 * env.scale
+                    && cy <= env.desk_rect.y + 196.0 * env.scale
+            }
+            BrainState::Roam { action, .. }
+                if !matches!(
+                    action,
+                    RoamAction::Dragged | RoamAction::ChaseLaser | RoamAction::Pounce { .. }
+                ) =>
+            {
+                let cx = env.cursor_pos.0;
+                let cy = env.cursor_pos.1;
+                cx >= self.roam_x + 36.0 * env.scale
+                    && cx <= self.roam_x + 164.0 * env.scale
+                    && cy >= self.roam_y + 44.0 * env.scale
+                    && cy <= self.roam_y + 176.0 * env.scale
+            }
+            _ => false,
+        };
+        let pet_enabled = env.petting_enabled && !self.hunting && !self.laser_active;
+        let pet_out = self
+            .petting
+            .update(dt, in_head_hitbox, pdx, pdy, pet_enabled);
+        if pet_out.heart_trigger {
+            self.heart_remaining_s = self.heart_remaining_s.max(1.1);
+            self.bubble_phase = 0.0;
+        }
+
         // Compute Pose & output frame
-        self.build_frame(dt, snap, env)
+        self.build_frame(dt, snap, env, pet_out)
     }
 
     fn update_blink(&mut self, dt: f32, env: &mut Env<'_>, dozing: bool) -> f32 {
@@ -741,7 +1276,13 @@ impl CatBrain {
         }
     }
 
-    fn build_frame(&mut self, dt: f32, snap: &InputSnapshot, env: &mut Env<'_>) -> CatFrame {
+    fn build_frame(
+        &mut self,
+        dt: f32,
+        snap: &InputSnapshot,
+        env: &mut Env<'_>,
+        pet_out: PettingOutput,
+    ) -> CatFrame {
         match self.state {
             BrainState::Desk(mode) => {
                 // Head tracks cursor relative to DeskWindow head anchor
@@ -828,6 +1369,18 @@ impl CatBrain {
                     RightPawMode::Raised
                 };
 
+                let reactive_active = mode == DeskMode::ListeningMusic
+                    && env.audio.is_active
+                    && env.audio_reactive_visuals;
+                let (audio_energy, audio_beat_pulse) = if reactive_active {
+                    (
+                        self.last_audio_output.energy,
+                        self.last_audio_output.beat_pulse,
+                    )
+                } else {
+                    (0.0, 0.0)
+                };
+
                 let pose = Pose {
                     view: ViewMode::Front3Q,
                     body_dx: 0.0,
@@ -853,26 +1406,49 @@ impl CatBrain {
                     roam_sub: RoamSubPose::Sit,
                     desk_sub,
                     is_curled: false,
+                    audio_energy,
+                    audio_beat_pulse,
+                    petted_intensity: pet_out.intensity,
+                    petting_chime_trigger: pet_out.chime_trigger,
+                    turbo_typing: mode == DeskMode::Typing && self.turbo_active,
+                    turbo_phase: self.turbo_phase,
+                    pounce_arc: 0.0,
+                };
+
+                let (bubble, bubble_phase) = if self.heart_remaining_s > 0.0 {
+                    (BubbleKind::Heart, self.bubble_phase)
+                } else {
+                    match mode {
+                        DeskMode::Dozing => (BubbleKind::Zzz, self.bubble_phase),
+                        DeskMode::ListeningMusic => {
+                            if reactive_active {
+                                if self.music_note_timer_s > 0.0 {
+                                    (BubbleKind::MusicNote, self.music_note_phase)
+                                } else if self.since_music_onset_s > 3.5 {
+                                    (BubbleKind::MusicNote, self.bubble_phase)
+                                } else {
+                                    (BubbleKind::None, self.bubble_phase)
+                                }
+                            } else {
+                                (BubbleKind::MusicNote, self.bubble_phase)
+                            }
+                        }
+                        _ => (BubbleKind::None, self.bubble_phase),
+                    }
                 };
 
                 CatFrame {
                     active_window: ActiveWindow::Desk,
                     roam_pos: Self::home_roam_pos(env),
                     pose,
-                    bubble: if self.heart_remaining_s > 0.0 {
-                        BubbleKind::Heart
-                    } else {
-                        match mode {
-                            DeskMode::Dozing => BubbleKind::Zzz,
-                            DeskMode::ListeningMusic => BubbleKind::MusicNote,
-                            _ => BubbleKind::None,
-                        }
-                    },
-                    bubble_phase: self.bubble_phase,
+                    bubble,
+                    bubble_phase,
                     high_activity: matches!(mode, DeskMode::Typing | DeskMode::Hunting)
                         || snap.any_activity
                         || self.blink_progress_s >= 0.0
-                        || self.heart_remaining_s > 0.0,
+                        || self.heart_remaining_s > 0.0
+                        || pet_out.intensity > 0.02
+                        || pose.turbo_typing,
                 }
             }
             BrainState::Leaving { .. } | BrainState::Returning { .. } => {
@@ -893,6 +1469,8 @@ impl CatBrain {
                     tail_phase: self.tail_phase,
                     tail_amp: 0.8,
                     roam_sub,
+                    petted_intensity: pet_out.intensity,
+                    petting_chime_trigger: pet_out.chime_trigger,
                     ..Pose::default()
                 };
                 CatFrame {
@@ -905,13 +1483,23 @@ impl CatBrain {
                 }
             }
             BrainState::Roam { action, .. } => {
-                let (roam_sub, sleeping, curled, tail_speed) = match action {
-                    RoamAction::Walk { .. } => (RoamSubPose::Walk, false, false, 3.2),
-                    RoamAction::Sit => (RoamSubPose::Sit, false, false, 1.6),
-                    RoamAction::Loaf => (RoamSubPose::Loaf, false, false, 1.1),
-                    RoamAction::Groom => (RoamSubPose::Groom, false, false, 1.4),
-                    RoamAction::Sleep => (RoamSubPose::Sleep, true, true, 0.5),
-                    RoamAction::Dragged => (RoamSubPose::Dragged, false, false, 5.5),
+                let (roam_sub, sleeping, curled, tail_speed, pounce_arc) = match action {
+                    RoamAction::Walk { .. }
+                    | RoamAction::MovingToPerch { .. }
+                    | RoamAction::ChaseLaser => (RoamSubPose::Walk, false, false, 3.2, 0.0),
+                    RoamAction::Sit => (RoamSubPose::Sit, false, false, 1.6, 0.0),
+                    RoamAction::Loaf => (RoamSubPose::Loaf, false, false, 1.1, 0.0),
+                    RoamAction::Groom => (RoamSubPose::Groom, false, false, 1.4, 0.0),
+                    RoamAction::Sleep => (RoamSubPose::Sleep, true, true, 0.5, 0.0),
+                    RoamAction::Dragged => (RoamSubPose::Dragged, false, false, 5.5, 0.0),
+                    RoamAction::Pounce { .. } => {
+                        (RoamSubPose::Pounce, false, false, 6.0, self.last_pounce_arc)
+                    }
+                    RoamAction::Perched { sub_action, .. } => match sub_action {
+                        PerchSubAction::Sit => (RoamSubPose::Sit, false, false, 1.6, 0.0),
+                        PerchSubAction::Loaf => (RoamSubPose::Loaf, false, false, 1.1, 0.0),
+                        PerchSubAction::Sleep => (RoamSubPose::Sleep, true, true, 0.5, 0.0),
+                    },
                 };
                 self.tail_phase += dt * tail_speed;
                 let blink = self.update_blink(dt, env, sleeping);
@@ -927,7 +1515,15 @@ impl CatBrain {
 
                 let pose = Pose {
                     view: ViewMode::Side(self.facing),
-                    body_dy: if matches!(action, RoamAction::Sleep | RoamAction::Loaf) {
+                    body_dy: if matches!(
+                        action,
+                        RoamAction::Sleep
+                            | RoamAction::Loaf
+                            | RoamAction::Perched {
+                                sub_action: PerchSubAction::Sleep | PerchSubAction::Loaf,
+                                ..
+                            }
+                    ) {
                         4.0
                     } else {
                         (self.time_s * 2.0).sin() * 0.6
@@ -944,6 +1540,9 @@ impl CatBrain {
                     groom_phase: self.groom_phase,
                     roam_sub,
                     is_curled: curled,
+                    petted_intensity: pet_out.intensity,
+                    petting_chime_trigger: pet_out.chime_trigger,
+                    pounce_arc,
                     ..Pose::default()
                 };
 
@@ -955,8 +1554,14 @@ impl CatBrain {
                     bubble_phase: self.bubble_phase,
                     high_activity: matches!(
                         action,
-                        RoamAction::Walk { .. } | RoamAction::Groom | RoamAction::Dragged
-                    ) || self.heart_remaining_s > 0.0,
+                        RoamAction::Walk { .. }
+                            | RoamAction::MovingToPerch { .. }
+                            | RoamAction::Groom
+                            | RoamAction::Dragged
+                            | RoamAction::ChaseLaser
+                            | RoamAction::Pounce { .. }
+                    ) || self.heart_remaining_s > 0.0
+                        || pet_out.intensity > 0.02,
                 }
             }
         }
@@ -992,7 +1597,13 @@ mod tests {
             idle_minutes: 1,
             desk_idle_mode: DeskIdleMode::MusicThenDoze,
             roam_zone: RoamZone::FullScreen,
+            roam_window_perching: true,
+            petting_enabled: true,
+            turbo_typing_enabled: true,
+            turbo_typing_kpm_threshold: 200,
             audio: AudioTelemetry::default(),
+            audio_reactive_visuals: true,
+            audio_beat_sensitivity: BeatSensitivity::Normal,
             suppress_auto_roam: false,
             scale: 1.0,
             rng,
@@ -1379,8 +1990,10 @@ mod tests {
             env.idle_minutes = 1;
             env.audio = AudioTelemetry {
                 is_active: true,
+                smtc_playing: false,
                 peak_level: 0.25,
                 source_kind: crate::audio::AudioSourceKind::PeakMeter,
+                seq: 1,
             };
             env.suppress_auto_roam = true;
             brain.tick(0.1, &snap_idle, &mut env);
@@ -1419,5 +2032,304 @@ mod tests {
         let expected_y = env.work_area.y + env.work_area.h - ROAM_CANVAS_H;
         assert!((frame.roam_pos.0 - env.work_area.x).abs() < 1e-3);
         assert!((frame.roam_pos.1 - expected_y).abs() < 1e-3);
+    }
+
+    #[test]
+    fn reactive_visuals_disabled_zeroes_audio_pose_fields() {
+        let mut rng = Rng::new(111);
+        let mut brain = CatBrain::new();
+        brain.toggle_manual_music();
+        let snap = InputSnapshot::default();
+        let mut env = test_env(&mut rng);
+        env.audio = AudioTelemetry {
+            is_active: true,
+            smtc_playing: true,
+            peak_level: 0.9,
+            source_kind: crate::audio::AudioSourceKind::SmtcMedia,
+            seq: 1,
+        };
+        env.audio_reactive_visuals = false;
+        let frame = brain.tick(0.033, &snap, &mut env);
+        assert_eq!(frame.pose.audio_energy, 0.0);
+        assert_eq!(frame.pose.audio_beat_pulse, 0.0);
+        assert_eq!(frame.bubble, BubbleKind::MusicNote);
+    }
+
+    #[test]
+    fn turbo_typing_activates_after_four_seconds_and_uses_hysteresis() {
+        let mut rng = Rng::new(201);
+        let mut brain = CatBrain::new();
+        let high_snap = InputSnapshot {
+            kpm: 210,
+            had_keystroke: true,
+            any_activity: true,
+            wake_action: true,
+            ..Default::default()
+        };
+
+        // Below 4.0s -> not turbo yet
+        for _ in 0..35 {
+            let mut env = test_env(&mut rng);
+            let f = brain.tick(0.1, &high_snap, &mut env);
+            assert!(!f.pose.turbo_typing);
+        }
+
+        // Cross 4.0s -> turbo activates
+        let mut active = false;
+        for _ in 0..10 {
+            let mut env = test_env(&mut rng);
+            let f = brain.tick(0.1, &high_snap, &mut env);
+            if f.pose.turbo_typing {
+                active = true;
+                break;
+            }
+        }
+        assert!(active);
+
+        // Drop KPM to 170 (>= 150 hysteresis floor) with ongoing keystrokes -> stays active
+        let mid_snap = InputSnapshot {
+            kpm: 170,
+            had_keystroke: true,
+            any_activity: true,
+            wake_action: true,
+            ..Default::default()
+        };
+        let mut env = test_env(&mut rng);
+        let f_mid = brain.tick(0.1, &mid_snap, &mut env);
+        assert!(f_mid.pose.turbo_typing);
+
+        // Drop KPM below 150 -> turns off
+        let low_snap = InputSnapshot {
+            kpm: 140,
+            had_keystroke: true,
+            any_activity: true,
+            wake_action: true,
+            ..Default::default()
+        };
+        let f_low = brain.tick(0.1, &low_snap, &mut env);
+        assert!(!f_low.pose.turbo_typing);
+
+        // Re-enable and verify idle > 2.0s turns off
+        for _ in 0..45 {
+            let mut env = test_env(&mut rng);
+            brain.tick(0.1, &high_snap, &mut env);
+        }
+        assert!(brain.turbo_active);
+        let idle_snap = InputSnapshot {
+            kpm: 210,
+            ..Default::default()
+        };
+        for _ in 0..22 {
+            let mut env = test_env(&mut rng);
+            brain.tick(0.1, &idle_snap, &mut env);
+        }
+        assert!(!brain.turbo_active);
+    }
+
+    #[test]
+    fn window_perching_selects_valid_surface_and_exits_when_window_moves_or_vanishes() {
+        let mut rng = Rng::new(301);
+        let mut brain = CatBrain::new();
+        let surf = PerchSurface {
+            id: 42,
+            left: 300,
+            right: 900,
+            top: 400,
+        };
+        brain.sync_perch_surfaces(&[surf]);
+
+        let mut entered_perch = false;
+        for _ in 0..40 {
+            let mut env = test_env(&mut rng);
+            brain.pick_next_roam_action(&mut env);
+            if matches!(
+                brain.state,
+                BrainState::Roam {
+                    action: RoamAction::MovingToPerch { perch_id: 42, .. },
+                    ..
+                }
+            ) {
+                entered_perch = true;
+                break;
+            }
+        }
+        assert!(entered_perch);
+
+        // Force directly into Perched and verify sync_perch_surfaces reactions
+        brain.state = BrainState::Roam {
+            action: RoamAction::Perched {
+                perch_id: 42,
+                anchor_x: 600.0,
+                anchor_y: 400.0,
+                sub_action: PerchSubAction::Sit,
+                remaining: 8.0,
+            },
+            remaining: 8.0,
+        };
+
+        // Small jitter <= 12px keeps perch
+        brain.sync_perch_surfaces(&[PerchSurface {
+            id: 42,
+            left: 300,
+            right: 900,
+            top: 408,
+        }]);
+        assert!(matches!(
+            brain.state,
+            BrainState::Roam {
+                action: RoamAction::Perched { .. },
+                ..
+            }
+        ));
+
+        // Vertical move > 12px breaks perch
+        brain.sync_perch_surfaces(&[PerchSurface {
+            id: 42,
+            left: 300,
+            right: 900,
+            top: 460,
+        }]);
+        assert!(!matches!(
+            brain.state,
+            BrainState::Roam {
+                action: RoamAction::Perched { .. },
+                ..
+            }
+        ));
+
+        // Horizontal slide out of bounds breaks perch
+        brain.state = BrainState::Roam {
+            action: RoamAction::Perched {
+                perch_id: 42,
+                anchor_x: 600.0,
+                anchor_y: 400.0,
+                sub_action: PerchSubAction::Loaf,
+                remaining: 8.0,
+            },
+            remaining: 8.0,
+        };
+        brain.sync_perch_surfaces(&[PerchSurface {
+            id: 42,
+            left: 700,
+            right: 1200,
+            top: 400,
+        }]);
+        assert!(!matches!(
+            brain.state,
+            BrainState::Roam {
+                action: RoamAction::Perched { .. },
+                ..
+            }
+        ));
+
+        // Missing surface breaks perch
+        brain.state = BrainState::Roam {
+            action: RoamAction::Perched {
+                perch_id: 42,
+                anchor_x: 600.0,
+                anchor_y: 400.0,
+                sub_action: PerchSubAction::Sleep,
+                remaining: 8.0,
+            },
+            remaining: 8.0,
+        };
+        brain.sync_perch_surfaces(&[]);
+        assert!(!matches!(
+            brain.state,
+            BrainState::Roam {
+                action: RoamAction::Perched { .. },
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn laser_pointer_leaves_desk_chases_pounces_and_stops_cleanly() {
+        let mut rng = Rng::new(401);
+        let mut brain = CatBrain::new();
+        let snap_idle = InputSnapshot::default();
+
+        {
+            let mut env = test_env(&mut rng);
+            env.cursor_pos = (600.0, 500.0);
+            brain.set_laser_active(true, &mut env);
+        }
+        assert!(brain.is_laser_active());
+        assert!(matches!(brain.state, BrainState::Leaving { .. }));
+
+        // Finish Leaving -> enters ChaseLaser
+        for _ in 0..40 {
+            let mut env = test_env(&mut rng);
+            env.cursor_pos = (400.0, 500.0);
+            brain.update_laser_pos(env.cursor_pos);
+            brain.tick(0.05, &snap_idle, &mut env);
+            if matches!(
+                brain.state,
+                BrainState::Roam {
+                    action: RoamAction::ChaseLaser,
+                    ..
+                }
+            ) {
+                break;
+            }
+        }
+        assert!(matches!(
+            brain.state,
+            BrainState::Roam {
+                action: RoamAction::ChaseLaser,
+                ..
+            }
+        ));
+
+        // Run toward laser until distance < 55px triggers Pounce
+        let mut saw_pounce = false;
+        for _ in 0..160 {
+            let mut env = test_env(&mut rng);
+            env.cursor_pos = (400.0, 500.0);
+            brain.update_laser_pos(env.cursor_pos);
+            let f = brain.tick(0.033, &snap_idle, &mut env);
+            if matches!(f.pose.roam_sub, RoamSubPose::Pounce) {
+                saw_pounce = true;
+                break;
+            }
+        }
+        assert!(saw_pounce);
+
+        // Turn off laser -> exits cleanly to Sit
+        {
+            let mut env = test_env(&mut rng);
+            brain.set_laser_active(false, &mut env);
+        }
+        assert!(!brain.is_laser_active());
+        assert!(matches!(
+            brain.state,
+            BrainState::Roam {
+                action: RoamAction::Sit,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn desk_cursor_petting_triggers_intensity_and_heart() {
+        let mut rng = Rng::new(501);
+        let mut brain = CatBrain::new();
+        let snap = InputSnapshot::default();
+
+        // Sweep cursor back and forth over desk cat head hitbox (x: 1314..1446, y: 696..796)
+        let mut peak = 0.0f32;
+        let mut saw_heart = false;
+        for i in 0..40 {
+            let mut env = test_env(&mut rng);
+            let offset = if i % 2 == 0 { 12.0 } else { -12.0 };
+            env.cursor_pos = (1380.0 + offset, 740.0);
+            let f = brain.tick(0.02, &snap, &mut env);
+            peak = peak.max(f.pose.petted_intensity);
+            if f.bubble == BubbleKind::Heart {
+                saw_heart = true;
+            }
+        }
+        assert!(peak > 0.35, "expected petting intensity > 0.35, got {peak}");
+        assert!(saw_heart);
     }
 }

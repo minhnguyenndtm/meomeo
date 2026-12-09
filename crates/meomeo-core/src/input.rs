@@ -606,6 +606,7 @@ pub struct KeyboardState {
     pub wake_action: bool,
     /// True if any input (including mouse move) happened since last tick (resets desk idle timer).
     pub any_activity: bool,
+    pending_keystroke: bool,
 }
 
 impl KeyboardState {
@@ -699,6 +700,7 @@ impl KeyboardState {
                     }
                     self.total_keystrokes += 1;
                     self.kpm.record_keystroke();
+                    self.pending_keystroke = true;
                     self.last_pressed = Some(pk);
                     let (kx, ky) = find_keycap(pk)
                         .map(|c| c.desk_center())
@@ -758,6 +760,7 @@ impl KeyboardState {
                 } else {
                     self.total_keystrokes += 1;
                     self.kpm.record_keystroke();
+                    self.pending_keystroke = true;
                 }
             }
             InputEvent::KeyUp { scan, vk, extended } => {
@@ -826,11 +829,14 @@ impl KeyboardState {
             mouse_right_down: self.mouse_right_down,
             wake_action: self.wake_action,
             any_activity: self.any_activity,
+            kpm: self.kpm.current_kpm(),
+            had_keystroke: self.pending_keystroke,
         };
         self.pending_mouse_dx = 0.0;
         self.pending_mouse_dy = 0.0;
         self.wake_action = false;
         self.any_activity = false;
+        self.pending_keystroke = false;
         snap
     }
 }
@@ -846,6 +852,102 @@ pub struct InputSnapshot {
     pub mouse_right_down: bool,
     pub wake_action: bool,
     pub any_activity: bool,
+    pub kpm: u32,
+    pub had_keystroke: bool,
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct PettingOutput {
+    pub intensity: f32,
+    pub heart_trigger: bool,
+    pub chime_trigger: bool,
+    pub active: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct PettingDetector {
+    stroke_distance_px: f32,
+    petted_timer_s: f32,
+    intensity: crate::math::Spring,
+    heart_cooldown_s: f32,
+    chime_cooldown_s: f32,
+}
+
+impl Default for PettingDetector {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl PettingDetector {
+    pub const fn new() -> Self {
+        Self {
+            stroke_distance_px: 0.0,
+            petted_timer_s: 0.0,
+            intensity: crate::math::Spring::new(0.0),
+            heart_cooldown_s: 0.0,
+            chime_cooldown_s: 0.0,
+        }
+    }
+
+    pub fn update(
+        &mut self,
+        dt: f32,
+        in_hitbox: bool,
+        dx: f32,
+        dy: f32,
+        enabled: bool,
+    ) -> PettingOutput {
+        let dt = dt.clamp(0.001, 0.1);
+        self.petted_timer_s = (self.petted_timer_s - dt).max(0.0);
+        self.heart_cooldown_s = (self.heart_cooldown_s - dt).max(0.0);
+        self.chime_cooldown_s = (self.chime_cooldown_s - dt).max(0.0);
+
+        if !enabled {
+            self.stroke_distance_px = 0.0;
+            self.petted_timer_s = 0.0;
+        } else if in_hitbox {
+            let dist = (dx * dx + dy * dy).sqrt();
+            let speed = dist / dt;
+            if (60.0..=1400.0).contains(&speed) {
+                self.stroke_distance_px += dist;
+                if self.stroke_distance_px >= 140.0 {
+                    self.petted_timer_s = 1.6;
+                    self.stroke_distance_px = self.stroke_distance_px.min(180.0);
+                }
+            } else if speed > 1400.0 {
+                // Fast cursor shakes belong to Hunting, not gentle petting.
+                self.stroke_distance_px = 0.0;
+            } else {
+                self.stroke_distance_px = (self.stroke_distance_px - dt * 120.0).max(0.0);
+            }
+        } else {
+            self.stroke_distance_px = (self.stroke_distance_px - dt * 200.0).max(0.0);
+        }
+
+        let active = self.petted_timer_s > 0.0;
+        let target = if active { 1.0 } else { 0.0 };
+        let intensity = self.intensity.step(target, 12.0, dt).clamp(0.0, 1.0);
+        let heart_trigger = if active && self.heart_cooldown_s <= 0.0 {
+            self.heart_cooldown_s = 0.9;
+            true
+        } else {
+            false
+        };
+        let chime_trigger = if active && self.chime_cooldown_s <= 0.0 {
+            self.chime_cooldown_s = 3.5;
+            true
+        } else {
+            false
+        };
+
+        PettingOutput {
+            intensity,
+            heart_trigger,
+            chime_trigger,
+            active,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1110,5 +1212,46 @@ mod tests {
         }
         assert_eq!(kb.total_keystrokes, 1);
         assert_eq!(kb.kpm.current_kpm(), 1);
+    }
+
+    #[test]
+    fn petting_detector_distinguishes_gentle_strokes_from_idle_and_fast_shakes() {
+        let mut det = PettingDetector::new();
+
+        // Stationary cursor inside hitbox does not trigger petting.
+        for _ in 0..30 {
+            let out = det.update(0.016, true, 0.0, 0.0, true);
+            assert!(!out.active);
+            assert!(out.intensity < 0.01);
+        }
+
+        // Fast shake (~3000 px/s) yields to Hunting and does not trigger petting.
+        for _ in 0..30 {
+            let out = det.update(0.016, true, 48.0, 0.0, true);
+            assert!(!out.active);
+            assert!(out.intensity < 0.01);
+        }
+
+        // Gentle strokes (~500 px/s) inside hitbox trigger petting & decay once stopped.
+        let mut saw_chime = false;
+        let mut saw_heart = false;
+        for _ in 0..30 {
+            let out = det.update(0.016, true, 8.0, 0.0, true);
+            saw_chime |= out.chime_trigger;
+            saw_heart |= out.heart_trigger;
+        }
+        let peak = det.update(0.016, true, 8.0, 0.0, true);
+        assert!(peak.active);
+        assert!(peak.intensity > 0.35);
+        assert!(saw_chime);
+        assert!(saw_heart);
+
+        // Stop moving and let timer + spring decay back to 0.
+        for _ in 0..160 {
+            det.update(0.016, true, 0.0, 0.0, true);
+        }
+        let calm = det.update(0.016, true, 0.0, 0.0, true);
+        assert!(!calm.active);
+        assert!(calm.intensity < 0.02);
     }
 }

@@ -1,5 +1,6 @@
 use meomeo_core::{
-    t, Config, CustomPalette, DeskIdleMode, DeskProp, HeadAccessory, Key, Lang, RoamZone, SkinId,
+    t, AudioSyncMode, BeatSensitivity, Config, CustomPalette, DeskIdleMode, DeskProp,
+    HeadAccessory, Key, Lang, PomodoroPhase, PomodoroPreset, RoamZone, SkinId,
 };
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{HINSTANCE, HWND, POINT};
@@ -9,8 +10,8 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, IsWindow, LoadIconW,
-    SetForegroundWindow, TrackPopupMenu, HICON, HMENU, MF_CHECKED, MF_POPUP, MF_SEPARATOR,
-    MF_STRING, MF_UNCHECKED, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_RIGHTBUTTON, WM_APP,
+    SetForegroundWindow, TrackPopupMenu, HICON, HMENU, MF_CHECKED, MF_GRAYED, MF_POPUP,
+    MF_SEPARATOR, MF_STRING, MF_UNCHECKED, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_RIGHTBUTTON, WM_APP,
 };
 
 pub const WM_TRAYICON: u32 = WM_APP + 1;
@@ -18,6 +19,8 @@ pub const TRAY_ICON_ID: u32 = 1;
 
 pub const CMD_TOGGLE_ROAM: u16 = 1001;
 pub const CMD_TOGGLE_MUSIC: u16 = 1002;
+pub const CMD_OPEN_SETTINGS: u16 = 1003;
+pub const CMD_TOGGLE_LASER: u16 = 1004;
 pub const CMD_SIZE_60: u16 = 1010;
 pub const CMD_SIZE_80: u16 = 1011;
 pub const CMD_SIZE_100: u16 = 1012;
@@ -61,21 +64,65 @@ pub const CMD_OPACITY_100: u16 = 1060;
 pub const CMD_OPACITY_85: u16 = 1061;
 pub const CMD_OPACITY_70: u16 = 1062;
 pub const CMD_OPACITY_50: u16 = 1063;
-pub const CMD_SYNC_SYSTEM_AUDIO: u16 = 1082;
-pub const CMD_TOGGLE_POMODORO: u16 = 1083;
+pub const CMD_AUDIO_OFF: u16 = 1082;
+pub const CMD_AUDIO_MEDIA_ONLY: u16 = 1083;
+pub const CMD_AUDIO_ANY: u16 = 1084;
+pub const CMD_AUDIO_REACTIVE: u16 = 1085;
+pub const CMD_POMO_STATUS: u16 = 1086;
+pub const CMD_POMO_START_OR_PAUSE: u16 = 1087;
+pub const CMD_POMO_SKIP: u16 = 1088;
+pub const CMD_POMO_STOP: u16 = 1089;
+pub const CMD_POMO_PRESET_CLASSIC: u16 = 1090;
+pub const CMD_POMO_PRESET_DEEP: u16 = 1091;
+pub const CMD_POMO_PRESET_SPRINT: u16 = 1092;
+pub const CMD_POMO_AUTO_REPEAT: u16 = 1093;
+pub const CMD_POMO_SOUND: u16 = 1094;
+pub const CMD_BEAT_SENS_LOW: u16 = 1095;
+pub const CMD_BEAT_SENS_NORMAL: u16 = 1096;
+pub const CMD_BEAT_SENS_HIGH: u16 = 1097;
 pub const CMD_CUSTOM_SKIN_NONE: u16 = 1100;
 pub const CMD_CUSTOM_SKIN_BASE: u16 = 1101;
+pub const CMD_OPEN_SKINS_FOLDER: u16 = 1120;
 pub const CMD_QUIT: u16 = 1099;
 
-/// Unified application command decoupled from Win32 menu IDs for reuse by future Settings UI.
+#[derive(Debug, Clone)]
+pub struct PomodoroMenuState {
+    pub phase: PomodoroPhase,
+    pub paused: bool,
+    pub status_line: String,
+}
+
+/// Unified application command decoupled from Win32 menu IDs for reuse by Settings UI.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum AppCommand {
+    OpenSettings,
     ToggleRoam,
     ToggleMusic,
-    ToggleSyncSystemAudio,
-    TogglePomodoro,
+    ToggleLaserPointer,
+    ToggleWindowPerching,
+    TogglePetting,
+    TogglePettingSound,
+    ToggleTurboTyping,
+    SetTurboKpmThreshold(u32),
+    SetAudioSyncMode(AudioSyncMode),
+    ToggleAudioReactiveVisuals,
+    SetBeatSensitivity(BeatSensitivity),
+    PomodoroStartOrTogglePause,
+    PomodoroSkipPhase,
+    PomodoroStop,
+    PomodoroSetPreset(PomodoroPreset),
+    SetPomodoroCustom {
+        focus: u32,
+        short_break: u32,
+        long_break: u32,
+        sessions: u32,
+    },
+    TogglePomodoroAutoRepeat,
+    TogglePomodoroSound,
     SetScale(f32),
+    SetScaleLive(f32),
     SetOpacity(f32),
+    SetOpacityLive(f32),
     SetIdleMinutes(u32),
     SetDeskIdleMode(DeskIdleMode),
     SetSkin(SkinId),
@@ -92,6 +139,10 @@ pub enum AppCommand {
     ResetPosition,
     ToggleFullClickThrough,
     ToggleLaunchAtLogin,
+    ToggleAutoUpdateCheck,
+    OpenSkinsFolder,
+    CreateSkinTemplate,
+    ReloadCustomSkins,
     CheckUpdates,
     Quit,
 }
@@ -99,10 +150,25 @@ pub enum AppCommand {
 impl AppCommand {
     pub fn from_menu_id(id: u16) -> Option<Self> {
         match id {
+            CMD_OPEN_SETTINGS => Some(Self::OpenSettings),
             CMD_TOGGLE_ROAM => Some(Self::ToggleRoam),
             CMD_TOGGLE_MUSIC => Some(Self::ToggleMusic),
-            CMD_SYNC_SYSTEM_AUDIO => Some(Self::ToggleSyncSystemAudio),
-            CMD_TOGGLE_POMODORO => Some(Self::TogglePomodoro),
+            CMD_TOGGLE_LASER => Some(Self::ToggleLaserPointer),
+            CMD_AUDIO_OFF => Some(Self::SetAudioSyncMode(AudioSyncMode::Off)),
+            CMD_AUDIO_MEDIA_ONLY => Some(Self::SetAudioSyncMode(AudioSyncMode::MediaOnly)),
+            CMD_AUDIO_ANY => Some(Self::SetAudioSyncMode(AudioSyncMode::AnyAudio)),
+            CMD_AUDIO_REACTIVE => Some(Self::ToggleAudioReactiveVisuals),
+            CMD_BEAT_SENS_LOW => Some(Self::SetBeatSensitivity(BeatSensitivity::Low)),
+            CMD_BEAT_SENS_NORMAL => Some(Self::SetBeatSensitivity(BeatSensitivity::Normal)),
+            CMD_BEAT_SENS_HIGH => Some(Self::SetBeatSensitivity(BeatSensitivity::High)),
+            CMD_POMO_START_OR_PAUSE => Some(Self::PomodoroStartOrTogglePause),
+            CMD_POMO_SKIP => Some(Self::PomodoroSkipPhase),
+            CMD_POMO_STOP => Some(Self::PomodoroStop),
+            CMD_POMO_PRESET_CLASSIC => Some(Self::PomodoroSetPreset(PomodoroPreset::Classic)),
+            CMD_POMO_PRESET_DEEP => Some(Self::PomodoroSetPreset(PomodoroPreset::DeepWork)),
+            CMD_POMO_PRESET_SPRINT => Some(Self::PomodoroSetPreset(PomodoroPreset::Sprint)),
+            CMD_POMO_AUTO_REPEAT => Some(Self::TogglePomodoroAutoRepeat),
+            CMD_POMO_SOUND => Some(Self::TogglePomodoroSound),
             CMD_SIZE_60 => Some(Self::SetScale(0.60)),
             CMD_SIZE_80 => Some(Self::SetScale(0.80)),
             CMD_SIZE_100 => Some(Self::SetScale(1.00)),
@@ -131,6 +197,7 @@ impl AppCommand {
             x if (CMD_CUSTOM_SKIN_BASE..CMD_CUSTOM_SKIN_BASE + 16).contains(&x) => {
                 Some(Self::SelectCustomSkin((x - CMD_CUSTOM_SKIN_BASE) as usize))
             }
+            CMD_OPEN_SKINS_FOLDER => Some(Self::OpenSkinsFolder),
             CMD_ACC_NONE => Some(Self::SetHeadAccessory(HeadAccessory::None)),
             CMD_ACC_GLASSES => Some(Self::SetHeadAccessory(HeadAccessory::Glasses)),
             CMD_ACC_BEANIE => Some(Self::SetHeadAccessory(HeadAccessory::Beanie)),
@@ -229,8 +296,15 @@ pub unsafe fn show_tray_balloon(hwnd: HWND, title: &str, body: &str) {
 }
 
 unsafe fn add_item(menu: HMENU, id: u16, label: &str, checked: bool) {
+    add_item_with_state(menu, id, label, checked, true);
+}
+
+unsafe fn add_item_with_state(menu: HMENU, id: u16, label: &str, checked: bool, enabled: bool) {
     let w = to_wide_null(label);
-    let flags = MF_STRING | if checked { MF_CHECKED } else { MF_UNCHECKED };
+    let mut flags = MF_STRING | if checked { MF_CHECKED } else { MF_UNCHECKED };
+    if !enabled {
+        flags |= MF_GRAYED;
+    }
     let _ = AppendMenuW(menu, flags, id as usize, PCWSTR(w.as_ptr()));
 }
 
@@ -244,7 +318,8 @@ pub unsafe fn show_context_menu(
     cfg: &Config,
     is_roaming: bool,
     is_listening_music: bool,
-    pomodoro_active: bool,
+    is_laser_active: bool,
+    pomo: &PomodoroMenuState,
     custom_skins: &[(String, CustomPalette)],
 ) {
     if hwnd.0.is_null() || !IsWindow(hwnd).as_bool() {
@@ -270,91 +345,130 @@ pub unsafe fn show_context_menu(
     add_item(menu, CMD_TOGGLE_MUSIC, music_label, is_listening_music);
     add_item(
         menu,
-        CMD_SYNC_SYSTEM_AUDIO,
-        t(lang, Key::SyncSystemAudio),
-        cfg.sync_system_audio,
+        CMD_TOGGLE_LASER,
+        t(lang, Key::LaserPointer),
+        is_laser_active,
     );
-    let pomo_label = if pomodoro_active {
-        t(lang, Key::PomodoroStop)
-    } else {
-        t(lang, Key::PomodoroStart)
-    };
-    add_item(menu, CMD_TOGGLE_POMODORO, pomo_label, pomodoro_active);
-    let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
 
-    // Size submenu
-    if let Ok(sub_size) = CreatePopupMenu() {
-        let sizes = [
-            (CMD_SIZE_60, "60%", 0.60f32),
-            (CMD_SIZE_80, "80%", 0.80),
-            (CMD_SIZE_100, "100%", 1.00),
-            (CMD_SIZE_125, "125%", 1.25),
-            (CMD_SIZE_150, "150%", 1.50),
-        ];
-        for (id, label, val) in sizes {
-            add_item(sub_size, id, label, (cfg.scale - val).abs() < 0.04);
-        }
-        add_submenu(menu, sub_size, t(lang, Key::Size));
-    }
-
-    // Opacity submenu
-    if let Ok(sub_opacity) = CreatePopupMenu() {
-        let opacities = [
-            (CMD_OPACITY_100, Key::Opacity100, 1.00f32),
-            (CMD_OPACITY_85, Key::Opacity85, 0.85),
-            (CMD_OPACITY_70, Key::Opacity70, 0.70),
-            (CMD_OPACITY_50, Key::Opacity50, 0.50),
-        ];
-        for (id, k, val) in opacities {
-            add_item(
-                sub_opacity,
-                id,
-                t(lang, k),
-                (cfg.opacity - val).abs() < 0.05,
-            );
-        }
-        add_submenu(menu, sub_opacity, t(lang, Key::Opacity));
-    }
-
-    // Idle time submenu
-    if let Ok(sub_idle) = CreatePopupMenu() {
-        let idles = [
-            (CMD_IDLE_1, Key::Idle1Min, 1u32),
-            (CMD_IDLE_3, Key::Idle3Min, 3),
-            (CMD_IDLE_5, Key::Idle5Min, 5),
-            (CMD_IDLE_10, Key::Idle10Min, 10),
-            (CMD_IDLE_NEVER, Key::IdleNever, 0),
-        ];
-        for (id, k, mins) in idles {
-            add_item(sub_idle, id, t(lang, k), cfg.idle_minutes == mins);
-        }
-        add_submenu(menu, sub_idle, t(lang, Key::IdleTime));
-    }
-
-    // Desk idle behavior submenu
-    if let Ok(sub_behavior) = CreatePopupMenu() {
+    // Audio Sync submenu
+    if let Ok(sub_audio) = CreatePopupMenu() {
         let modes = [
+            (CMD_AUDIO_OFF, Key::AudioSyncOff, AudioSyncMode::Off),
             (
-                CMD_IDLE_MODE_MUSIC_DOZE,
-                Key::IdleModeMusicThenDoze,
-                DeskIdleMode::MusicThenDoze,
+                CMD_AUDIO_MEDIA_ONLY,
+                Key::AudioSyncMediaOnly,
+                AudioSyncMode::MediaOnly,
             ),
             (
-                CMD_IDLE_MODE_MUSIC_ONLY,
-                Key::IdleModeMusicOnly,
-                DeskIdleMode::MusicOnly,
-            ),
-            (
-                CMD_IDLE_MODE_DOZE_ONLY,
-                Key::IdleModeDozeOnly,
-                DeskIdleMode::DozeOnly,
+                CMD_AUDIO_ANY,
+                Key::AudioSyncAnyAudio,
+                AudioSyncMode::AnyAudio,
             ),
         ];
-        for (id, k, mode) in modes {
-            add_item(sub_behavior, id, t(lang, k), cfg.desk_idle_mode == mode);
+        for (id, k, m) in modes {
+            add_item(sub_audio, id, t(lang, k), cfg.audio_sync_mode == m);
         }
-        add_submenu(menu, sub_behavior, t(lang, Key::DeskIdleBehavior));
+        let _ = AppendMenuW(sub_audio, MF_SEPARATOR, 0, None);
+        add_item(
+            sub_audio,
+            CMD_AUDIO_REACTIVE,
+            t(lang, Key::AudioReactiveVisuals),
+            cfg.audio_reactive_visuals,
+        );
+        if let Ok(sub_sens) = CreatePopupMenu() {
+            let sens_list = [
+                (
+                    CMD_BEAT_SENS_LOW,
+                    Key::BeatSensitivityLow,
+                    BeatSensitivity::Low,
+                ),
+                (
+                    CMD_BEAT_SENS_NORMAL,
+                    Key::BeatSensitivityNormal,
+                    BeatSensitivity::Normal,
+                ),
+                (
+                    CMD_BEAT_SENS_HIGH,
+                    Key::BeatSensitivityHigh,
+                    BeatSensitivity::High,
+                ),
+            ];
+            for (id, k, sens) in sens_list {
+                add_item(sub_sens, id, t(lang, k), cfg.audio_beat_sensitivity == sens);
+            }
+            add_submenu(sub_audio, sub_sens, t(lang, Key::BeatSensitivity));
+        }
+        add_submenu(menu, sub_audio, t(lang, Key::AudioSync));
     }
+
+    // Pomodoro submenu
+    if let Ok(sub_pomo) = CreatePopupMenu() {
+        let pomo_active = pomo.phase != PomodoroPhase::Off;
+        add_item_with_state(sub_pomo, CMD_POMO_STATUS, &pomo.status_line, false, false);
+        let start_pause_label = if !pomo_active {
+            t(lang, Key::PomodoroStartFocus)
+        } else if pomo.paused {
+            t(lang, Key::PomodoroResume)
+        } else {
+            t(lang, Key::PomodoroPause)
+        };
+        add_item(sub_pomo, CMD_POMO_START_OR_PAUSE, start_pause_label, false);
+        add_item_with_state(
+            sub_pomo,
+            CMD_POMO_SKIP,
+            t(lang, Key::PomodoroSkipPhase),
+            false,
+            pomo_active,
+        );
+        add_item_with_state(
+            sub_pomo,
+            CMD_POMO_STOP,
+            t(lang, Key::PomodoroStop),
+            false,
+            pomo_active,
+        );
+        let _ = AppendMenuW(sub_pomo, MF_SEPARATOR, 0, None);
+        if let Ok(sub_preset) = CreatePopupMenu() {
+            let active_preset = PomodoroPreset::from_config(cfg);
+            let presets = [
+                (
+                    CMD_POMO_PRESET_CLASSIC,
+                    Key::PomodoroPresetClassic,
+                    PomodoroPreset::Classic,
+                ),
+                (
+                    CMD_POMO_PRESET_DEEP,
+                    Key::PomodoroPresetDeep,
+                    PomodoroPreset::DeepWork,
+                ),
+                (
+                    CMD_POMO_PRESET_SPRINT,
+                    Key::PomodoroPresetSprint,
+                    PomodoroPreset::Sprint,
+                ),
+            ];
+            for (id, k, preset) in presets {
+                add_item(sub_preset, id, t(lang, k), active_preset == Some(preset));
+            }
+            add_submenu(sub_pomo, sub_preset, t(lang, Key::PomodoroPreset));
+        }
+        add_item(
+            sub_pomo,
+            CMD_POMO_AUTO_REPEAT,
+            t(lang, Key::PomodoroAutoRepeat),
+            cfg.pomodoro_auto_repeat,
+        );
+        add_item(
+            sub_pomo,
+            CMD_POMO_SOUND,
+            t(lang, Key::PomodoroSoundEnabled),
+            cfg.pomodoro_sound_enabled,
+        );
+        add_submenu(menu, sub_pomo, t(lang, Key::PomodoroMenu));
+    }
+
+    let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
+    add_item(menu, CMD_OPEN_SETTINGS, t(lang, Key::SettingsMenu), false);
 
     // Skin submenu
     if let Ok(sub_skin) = CreatePopupMenu() {
@@ -396,6 +510,13 @@ pub unsafe fn show_context_menu(
                 add_submenu(sub_skin, sub_custom, t(lang, Key::CustomSkins));
             }
         }
+        let _ = AppendMenuW(sub_skin, MF_SEPARATOR, 0, None);
+        add_item(
+            sub_skin,
+            CMD_OPEN_SKINS_FOLDER,
+            t(lang, Key::OpenSkinsFolder),
+            false,
+        );
         add_submenu(menu, sub_skin, t(lang, Key::Skin));
     }
 
@@ -413,81 +534,6 @@ pub unsafe fn show_context_menu(
         add_submenu(menu, sub_acc, t(lang, Key::HeadAccessory));
     }
 
-    // Desk prop submenu
-    if let Ok(sub_prop) = CreatePopupMenu() {
-        let props = [
-            (CMD_PROP_NONE, Key::PropNone, DeskProp::None),
-            (CMD_PROP_COFFEE, Key::PropCoffeeMug, DeskProp::CoffeeMug),
-            (CMD_PROP_PLANT, Key::PropMiniPlant, DeskProp::MiniPlant),
-        ];
-        for (id, k, p) in props {
-            add_item(sub_prop, id, t(lang, k), cfg.desk_prop == p);
-        }
-        add_submenu(menu, sub_prop, t(lang, Key::DeskProp));
-    }
-
-    // Roam zone submenu
-    if let Ok(sub_rz) = CreatePopupMenu() {
-        let zones = [
-            (
-                CMD_ROAM_ZONE_FULL,
-                Key::RoamZoneFullScreen,
-                RoamZone::FullScreen,
-            ),
-            (
-                CMD_ROAM_ZONE_TASKBAR,
-                Key::RoamZoneTaskbarEdge,
-                RoamZone::TaskbarEdge,
-            ),
-        ];
-        for (id, k, z) in zones {
-            add_item(sub_rz, id, t(lang, k), cfg.roam_zone == z);
-        }
-        add_submenu(menu, sub_rz, t(lang, Key::RoamZone));
-    }
-
-    // Language submenu
-    if let Ok(sub_lang) = CreatePopupMenu() {
-        add_item(
-            sub_lang,
-            CMD_LANG_VI,
-            t(lang, Key::LangVi),
-            lang == Lang::Vi,
-        );
-        add_item(
-            sub_lang,
-            CMD_LANG_EN,
-            t(lang, Key::LangEn),
-            lang == Lang::En,
-        );
-        add_submenu(menu, sub_lang, t(lang, Key::Language));
-    }
-
-    let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
-    add_item(
-        menu,
-        CMD_AUTO_HIDE_FULLSCREEN,
-        t(lang, Key::AutoHideFullscreen),
-        cfg.auto_hide_fullscreen,
-    );
-    add_item(
-        menu,
-        CMD_SHOW_KEY_POPUPS,
-        t(lang, Key::ShowKeyPopups),
-        cfg.show_key_popups,
-    );
-    add_item(
-        menu,
-        CMD_SHOW_KPM_BADGE,
-        t(lang, Key::ShowKpmBadge),
-        cfg.show_kpm_badge,
-    );
-    add_item(
-        menu,
-        CMD_RGB_PULSE,
-        t(lang, Key::RgbKeyboardPulse),
-        cfg.rgb_keyboard_pulse,
-    );
     add_item(menu, CMD_RESET_POSITION, t(lang, Key::ResetPosition), false);
     let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
     add_item(
@@ -495,12 +541,6 @@ pub unsafe fn show_context_menu(
         CMD_FULL_CLICK_THROUGH,
         t(lang, Key::FullClickThrough),
         cfg.full_click_through,
-    );
-    add_item(
-        menu,
-        CMD_LAUNCH_AT_LOGIN,
-        t(lang, Key::LaunchAtLogin),
-        cfg.launch_at_login,
     );
     add_item(
         menu,
