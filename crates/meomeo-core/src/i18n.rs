@@ -163,6 +163,9 @@ pub enum Key {
     GentleNudge,
     GentleNudgeMinutes,
     PomodoroChartTitle,
+    MuteAllSounds,
+    FirstRunTitle,
+    FirstRunBody,
 }
 
 pub fn t(lang: Lang, key: Key) -> &'static str {
@@ -522,5 +525,15 @@ pub fn t(lang: Lang, key: Key) -> &'static str {
         (Lang::En, Key::GentleNudgeMinutes) => "Nudge after (min)",
         (Lang::Vi, Key::PomodoroChartTitle) => "Lịch sử 7 ngày gần nhất",
         (Lang::En, Key::PomodoroChartTitle) => "Last 7 days",
+        (Lang::Vi, Key::MuteAllSounds) => "Tắt tất cả âm thanh",
+        (Lang::En, Key::MuteAllSounds) => "Mute all sounds",
+        (Lang::Vi, Key::FirstRunTitle) => "Chào mừng đến với MeoMeo!",
+        (Lang::En, Key::FirstRunTitle) => "Welcome to MeoMeo!",
+        (Lang::Vi, Key::FirstRunBody) => {
+            "Chuột phải vào mèo hoặc icon khay hệ thống để mở Cài đặt. Nhấn Ctrl+Alt+Shift+M để bật/tắt Click xuyên."
+        }
+        (Lang::En, Key::FirstRunBody) => {
+            "Right-click the cat or tray icon for Settings. Press Ctrl+Alt+Shift+M to toggle Click-Through."
+        }
     }
 }

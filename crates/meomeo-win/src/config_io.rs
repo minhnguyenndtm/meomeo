@@ -190,46 +190,116 @@ pub fn default_system_lang() -> Lang {
     }
 }
 
-pub fn load_config() -> Config {
-    let path = config_path();
-    if let Ok(content) = fs::read_to_string(&path) {
+#[derive(Debug, Clone)]
+pub struct LoadedConfig {
+    pub cfg: Config,
+    pub is_first_run: bool,
+    #[allow(dead_code)]
+    pub recovered_from_backup: bool,
+}
+
+pub(crate) fn backup_path_for(path: &Path) -> PathBuf {
+    path.with_extension("toml.bak")
+}
+
+pub(crate) fn load_config_from_path(path: &Path, default_lang: Lang) -> LoadedConfig {
+    if let Ok(content) = fs::read_to_string(path) {
         if let Ok(mut cfg) = Config::from_toml_str(&content) {
-            cfg.launch_at_login = is_launch_at_login_enabled();
-            return cfg;
+            if !content.contains("first_run_seen") {
+                cfg.first_run_seen = true;
+            }
+            return LoadedConfig {
+                is_first_run: !cfg.first_run_seen,
+                cfg,
+                recovered_from_backup: false,
+            };
         }
     }
-    let mut cfg = Config {
-        lang: default_system_lang(),
+
+    let bak_path = backup_path_for(path);
+    if let Ok(bak_content) = fs::read_to_string(&bak_path) {
+        if let Ok(mut cfg) = Config::from_toml_str(&bak_content) {
+            cfg.first_run_seen = true;
+            save_config_to_path(&cfg, path);
+            return LoadedConfig {
+                cfg,
+                is_first_run: false,
+                recovered_from_backup: true,
+            };
+        }
+    }
+
+    let existed = path.exists() || bak_path.exists();
+    let cfg = Config {
+        lang: default_lang,
+        first_run_seen: existed,
         ..Config::default()
     };
-    cfg.launch_at_login = is_launch_at_login_enabled();
-    cfg
+    LoadedConfig {
+        cfg,
+        is_first_run: !existed,
+        recovered_from_backup: false,
+    }
+}
+
+pub fn load_config_with_status() -> LoadedConfig {
+    let mut loaded = load_config_from_path(&config_path(), default_system_lang());
+    loaded.cfg.launch_at_login = is_launch_at_login_enabled();
+    loaded
 }
 
 pub fn save_config(cfg: &Config) {
-    save_config_to_path(cfg, &config_path());
+    let _ = save_config_to_path(cfg, &config_path());
 }
 
-pub(crate) fn save_config_to_path(cfg: &Config, path: &Path) {
+fn write_verified_temp(path: &Path, contents: &str) -> std::io::Result<()> {
+    let mut file = fs::File::create(path)?;
+    file.write_all(contents.as_bytes())?;
+    file.flush()?;
+    file.sync_all()
+}
+
+fn replace_file_atomic(src: &Path, dst: &Path) -> bool {
+    if fs::rename(src, dst).is_ok() {
+        return true;
+    }
+    let copied = fs::copy(src, dst).is_ok();
+    let _ = fs::remove_file(src);
+    copied
+}
+
+pub(crate) fn save_config_to_path(cfg: &Config, path: &Path) -> bool {
     if let Some(parent) = path.parent() {
         let _ = fs::create_dir_all(parent);
     }
     let Ok(text) = cfg.to_toml_string() else {
-        return;
+        return false;
     };
+    if Config::from_toml_str(&text).is_err() {
+        return false;
+    }
+
     let tmp_path = path.with_extension("toml.tmp");
-    let wrote = fs::File::create(&tmp_path).and_then(|mut f| {
-        f.write_all(text.as_bytes())?;
-        f.flush()
-    });
-    if wrote.is_err() {
+    if write_verified_temp(&tmp_path, &text).is_err() {
         let _ = fs::remove_file(&tmp_path);
-        return;
+        return false;
     }
-    if fs::rename(&tmp_path, path).is_err() {
-        let _ = fs::copy(&tmp_path, path);
-        let _ = fs::remove_file(&tmp_path);
+
+    if path.is_file() {
+        if let Ok(old_text) = fs::read_to_string(path) {
+            if Config::from_toml_str(&old_text).is_ok() {
+                let bak_path = backup_path_for(path);
+                let bak_tmp = path.with_extension("toml.bak.tmp");
+                if write_verified_temp(&bak_tmp, &old_text).is_ok() {
+                    let _ = replace_file_atomic(&bak_tmp, &bak_path);
+                } else {
+                    let _ = fs::remove_file(&bak_tmp);
+                }
+            }
+        }
     }
+
+    replace_file_atomic(&tmp_path, path)
 }
 
 pub fn cleanup_old_exe() {
@@ -357,6 +427,122 @@ mod tests {
         assert_eq!(reloaded.keyboard_theme, KeyboardTheme::Pastel);
         assert_eq!(reloaded.rgb_led_mode, RgbLedMode::ReactiveFlash);
         assert!(reloaded.desk_flip_horizontal);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_config_backup_and_recovery_from_corrupt_primary() {
+        let uniq = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(1);
+        let dir = std::env::temp_dir().join(format!("meomeo_bak_recover_{uniq}"));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("create temp dir");
+        let path = dir.join("config.toml");
+
+        let v1 = Config {
+            skin: meomeo_core::SkinId::Orange,
+            mute_all_sounds: true,
+            first_run_seen: true,
+            ..Config::default()
+        };
+        assert!(save_config_to_path(&v1, &path));
+
+        let v2 = Config {
+            skin: meomeo_core::SkinId::Calico,
+            mute_all_sounds: false,
+            first_run_seen: true,
+            ..Config::default()
+        };
+        assert!(save_config_to_path(&v2, &path));
+        assert!(backup_path_for(&path).is_file());
+
+        // Corrupt primary file
+        fs::write(&path, "not valid toml = [[[").expect("corrupt primary");
+
+        let loaded = load_config_from_path(&path, Lang::En);
+        assert!(loaded.recovered_from_backup);
+        assert!(!loaded.is_first_run);
+        assert_eq!(loaded.cfg.skin, meomeo_core::SkinId::Orange);
+        assert!(loaded.cfg.mute_all_sounds);
+
+        // Primary should now be repaired
+        let repaired_raw = fs::read_to_string(&path).expect("read repaired primary");
+        let repaired = Config::from_toml_str(&repaired_raw).expect("parse repaired primary");
+        assert_eq!(repaired.skin, meomeo_core::SkinId::Orange);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_corrupt_primary_does_not_clobber_healthy_backup() {
+        let uniq = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(2);
+        let dir = std::env::temp_dir().join(format!("meomeo_bak_noclobber_{uniq}"));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("create temp dir");
+        let path = dir.join("config.toml");
+        let bak_path = backup_path_for(&path);
+
+        let v1 = Config {
+            skin: meomeo_core::SkinId::Tuxedo,
+            first_run_seen: true,
+            ..Config::default()
+        };
+        assert!(save_config_to_path(&v1, &path));
+        let v2 = Config {
+            skin: meomeo_core::SkinId::Siamese,
+            first_run_seen: true,
+            ..Config::default()
+        };
+        assert!(save_config_to_path(&v2, &path));
+
+        // Corrupt primary while healthy backup (v1) exists
+        fs::write(&path, "corrupted = ===").expect("corrupt primary");
+
+        let v3 = Config {
+            skin: meomeo_core::SkinId::White,
+            first_run_seen: true,
+            ..Config::default()
+        };
+        assert!(save_config_to_path(&v3, &path));
+
+        let bak_raw = fs::read_to_string(&bak_path).expect("read backup");
+        let bak_cfg = Config::from_toml_str(&bak_raw).expect("backup must stay valid TOML");
+        assert_eq!(bak_cfg.skin, meomeo_core::SkinId::Tuxedo);
+
+        let cur_raw = fs::read_to_string(&path).expect("read primary");
+        let cur_cfg = Config::from_toml_str(&cur_raw).expect("primary must have v3");
+        assert_eq!(cur_cfg.skin, meomeo_core::SkinId::White);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_first_run_vs_legacy_upgrade() {
+        let uniq = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(3);
+        let dir = std::env::temp_dir().join(format!("meomeo_first_run_{uniq}"));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("create temp dir");
+        let path = dir.join("config.toml");
+
+        let fresh = load_config_from_path(&path, Lang::En);
+        assert!(fresh.is_first_run);
+        assert!(!fresh.recovered_from_backup);
+        assert_eq!(fresh.cfg.lang, Lang::En);
+
+        fs::write(&path, "lang = \"vi\"\nscale = 1.0\n").expect("write legacy");
+        let upgraded = load_config_from_path(&path, Lang::En);
+        assert!(!upgraded.is_first_run);
+        assert!(upgraded.cfg.first_run_seen);
+        assert_eq!(upgraded.cfg.lang, Lang::Vi);
 
         let _ = fs::remove_dir_all(&dir);
     }

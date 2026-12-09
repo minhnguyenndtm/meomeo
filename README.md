@@ -2,7 +2,7 @@
 
 **English** · [Tiếng Việt](README.vi.md)
 
-A tiny native Windows desktop pixel cat (~1.8 MB) that sits behind a horizontal RGB mechanical keyboard while you work or game — and hops down to roam around your desktop when you step away.
+A tiny native Windows desktop pixel cat (~2.1 MB) that sits behind a horizontal RGB mechanical keyboard while you work or game — and hops down to roam around your desktop when you step away.
 
 <p align="center">
   <img src="docs/screenshots/desk_idle.png" width="30%" alt="MeoMeo sitting at desk"/>
@@ -15,6 +15,12 @@ A tiny native Windows desktop pixel cat (~1.8 MB) that sits behind a horizontal 
   <img src="docs/screenshots/roam_walk_0.png" width="22%" alt="MeoMeo walking"/>
   <img src="docs/screenshots/roam_sleep.png" width="22%" alt="MeoMeo sleeping"/>
 </p>
+<p align="center">
+  <img src="docs/screenshots/desk_theme_pastel.png" width="23%" alt="MeoMeo pastel keyboard theme"/>
+  <img src="docs/screenshots/desk_flipped.png" width="23%" alt="MeoMeo flipped desk"/>
+  <img src="docs/screenshots/desk_crown.png" width="23%" alt="MeoMeo mini crown and desk lamp"/>
+  <img src="docs/screenshots/desk_nudge.png" width="23%" alt="MeoMeo gentle hydration nudge"/>
+</p>
 
 ## Features
 
@@ -23,16 +29,16 @@ A tiny native Windows desktop pixel cat (~1.8 MB) that sits behind a horizontal 
 - **Cursor eye-tracking, Petting & directional hunting** — the cat's pupils smoothly follow your cursor; gently stroke the cat's head to trigger happy `^ ^` eyes, blush, and an optional synthesized soft purr; shake the mouse fast and it leans toward the cursor side with dilated boba eyes.
 - **Smart Audio Sync & Beat-Reactive headphones** — after 10s of inactivity (or anytime via the menu toggle), the cat puts on dark RGB-LED headphones and sways with floating music notes. Choose *Audio Sync* mode (*Off*, *Media only* via Windows SMTC + Core Audio, or *Any audio* via Core Audio peak) and *Beat sensitivity* (*Low* / *Normal* / *High*) so head bobs, headphone LEDs, and keyboard RGB pulse to the beat.
 - **Living Pet roaming, Window Perching & Laser Pointer** — after `N` minutes of inactivity (default 3 min; configurable 1/3/5/10/Never), the cat jumps off the desk to walk, sit, loaf, groom, and curl up to sleep with floating `Zzz`s. Enable *Window Perching* so the cat hops onto visible window top edges, switch *Roam zone* between *Full screen* or *Along Taskbar*, or launch *Laser Pointer* mode (`Esc` to exit) so the cat chases and pounces on the cursor dot.
-- **Enhanced Pomodoro Focus Companion** — 3 built-in presets (`25/5/15`, `50/10/20`, `15/3/10`) plus custom intervals, *Pause / Resume*, *Skip phase*, *Long Break*, auto-repeat, daily focus stats & streak tracking, 4-state HUD bar, and synthesized RAM WAV completion chimes.
-- **7 built-in skins, layered accessories (Desk & Roam) & custom TOML palettes** — Classic Black, Orange, White, Grey Tabby, Tuxedo, Siamese, and Calico; equip *Glasses*, *Beanie*, or *Ribbon bow* (rendered in both Desk and Roam modes), place a *Coffee mug* or *Mini plant* on the desk, or create/edit custom `.toml` palettes in `%APPDATA%\MeoMeo\skins\`.
-- **Native 4-tab Settings window & privacy controls** — DPI-aware Win32 Settings window (*General*, *Appearance*, *Audio Sync*, *Pomodoro*) with live sliders, *Auto-hide in fullscreen*, *Opacity* (50%–100%), *Show key popups* privacy toggle, *Show typing speed (KPM)* badge, and *Reset desk position*.
-- **Click-through & tray controls** — transparent regions pass clicks through; toggle **Full Click-Through** anytime with `Ctrl + Alt + Shift + M` or by launching `MeoMeo` again.
-- **Verified self-updater** — checks GitHub Releases, previews release notes, and verifies the SHA-256 checksum before installing.
+- **Enhanced Pomodoro Focus Companion** — 3 built-in presets (`25/5/15`, `50/10/20`, `15/3/10`) plus custom intervals, *Pause / Resume*, *Skip phase*, *Long Break*, auto-repeat, daily focus stats & streak tracking, a 7-day history bar chart, 4-state HUD bar, and synthesized RAM WAV completion chimes.
+- **Daily Rhythm & Gentle Nudge** — adapts to your local time of day (morning stretch between `05:00–10:59`, late-night yawn and faster dozing between `23:00–04:59`) and shows a calm hydration/break nudge after sustained typing when Pomodoro is off.
+- **Setup & Desk Master: Themes, RGB Modes, Flip & Accessories** — 7 built-in skins, 4 keyboard themes (*Dark*, *Retro Beige*, *Pastel*, *Mono*), 5 RGB LED modes (*Off*, *Rainbow Wave*, *Breathing*, *Reactive Flash*, *Static*), *Flip Desk horizontally (180°)*, head accessories (*Glasses*, *Beanie*, *Ribbon bow*, *Mini crown* in both Desk and Roam), desk props (*Coffee mug*, *Mini plant*, *Desk lamp*, *Pixel cactus*), and custom `.toml` palettes in `skins\`.
+- **Native 5-tab Settings window, Hotkeys & Portable Mode** — Per-Monitor DPIv2 Win32 Settings window (*General*, *Appearance*, *Audio Sync*, *Pomodoro*, *Hotkeys*), 4 customizable global hotkeys, multi-monitor display topology position memory (`WM_DISPLAYCHANGE` + `WM_DPICHANGED`), Windows Battery Saver adaptive throttling, *Auto-hide in fullscreen*, *Opacity* (40%–100%), *Show key popups* privacy toggle, *Show typing speed (KPM)* badge, *Mute all sounds*, and Portable Mode (`--portable` or `meomeo.portable`).
+- **Click-through, Atomic Config & Verified Self-Updater** — transparent regions pass clicks through; toggle **Full Click-Through** anytime with `Ctrl + Alt + Shift + M` or by launching `MeoMeo` again. Config saves use atomic writes with `.bak` auto-recovery, and the self-updater checks GitHub Releases (delayed 15s on startup) with SHA-256 verification.
 
 ## Download & Run (Windows x64)
 
-1. Download `MeoMeo-Windows-x64.exe` from the [Latest Release](https://github.com/minhnguyenndtm/meomeo/releases/latest).
-2. Double-click to run (single portable file, lives in the system tray).
+1. Download `MeoMeo-Windows-x64.exe` (single executable) — or `MeoMeo-Windows-x64-Portable.zip` when attached to a tagged release (you can also place an empty `meomeo.portable` file next to the `.exe`) — from the [Latest Release](https://github.com/minhnguyenndtm/meomeo/releases/latest).
+2. Double-click to run (lives in the system tray). Scoop and Winget manifest templates are also provided in `packaging/`.
 
 > **Windows SmartScreen notice:** Because the binary is not commercially code-signed, Windows SmartScreen may show *"Windows protected your PC"*. Click **More info → Run anyway**.
 >
@@ -40,18 +46,16 @@ A tiny native Windows desktop pixel cat (~1.8 MB) that sits behind a horizontal 
 
 ## Usage
 
-- **Right-click the cat**, click the **system tray icon**, or press `Ctrl + Alt + Shift + M` to open the menu:
-  - *Settings...* (4-tab native settings window for General, Appearance, Audio Sync, and Pomodoro)
+- **Right-click the cat**, click the **system tray icon**, or press `Ctrl + Alt + Shift + M` to toggle Full Click-Through and open the menu:
   - *Send cat roaming* / *Call cat back to desk*
-  - *Laser Pointer* (`Esc` to cancel)
   - *Put on headphones now* / *Take off headphones*
-  - *Audio Sync* (*Off* / *Media only* / *Any audio*) & *Beat sensitivity* (*Low* / *Normal* / *High*)
-  - *Pomodoro* (*25/5/15*, *50/10/20*, *15/3/10*, *Pause / Resume*, *Skip phase*, *Stop*)
-  - *Size* (60% – 150%) & *Opacity* (50% – 100%)
-  - *Coat (Skin)* (7 built-in + *Custom skins* & *Open skins folder* in `%APPDATA%\MeoMeo\skins\`)
-  - *Head accessory* (*Glasses* / *Beanie* / *Ribbon bow*) & *Desk prop* (*Coffee mug* / *Mini plant*)
-  - *Language* (Tiếng Việt / English)
-  - *Full Click-Through* (`Ctrl + Alt + Shift + M`), *Launch at login*, *Check for updates*
+  - *Laser Pointer* (`Esc` to cancel)
+  - *Audio Sync* (*Off* / *Media only* / *Any audio*, *Beat Reactive Visuals*, *Beat sensitivity* *Low* / *Normal* / *High*)
+  - *Pomodoro* (*Start / Pause / Resume*, *Skip phase*, *Stop*, presets `25/5/15`, `50/10/20`, `15/3/10`, *Auto-repeat*, *Phase chime*)
+  - *Settings...* (5-tab native settings window: *General* — Language, Scale `60%–150%`, Opacity `40%–100%`, Idle & Roam zone, Window Perching, Petting, Daily Rhythm, Gentle Nudge; *Appearance* — Skins, Head accessories, Desk props, Keyboard themes, RGB LED modes, Flip Desk, Turbo Typing; *Audio Sync* & *Mute all sounds*; *Pomodoro* custom intervals & 7-day chart; *Hotkeys*)
+  - *Coat (Skin)* (7 built-in + *Custom skins* & *Open skins folder* in `%APPDATA%\MeoMeo\skins\` or `skins\` in Portable mode)
+  - *Head accessory* (*None* / *Glasses* / *Beanie* / *Ribbon bow* / *Mini crown*)
+  - *Reset desk position*, *Mute all sounds*, *Full Click-Through* (`Ctrl + Alt + Shift + M`), *Check for updates*, *Quit*
 - **Left-drag** the cat on the desk or while roaming to move it anywhere on your monitors.
 - To exit **Full Click-Through**, press `Ctrl + Alt + Shift + M`, use the tray icon, or double-click `MeoMeo-Windows-x64.exe` again.
 

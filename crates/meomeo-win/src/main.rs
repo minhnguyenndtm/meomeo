@@ -45,7 +45,7 @@ mod win_app {
     use windows::core::{w, PCWSTR};
     use windows::Win32::Foundation::{
         CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HINSTANCE, HWND, LPARAM, LRESULT, POINT,
-        WPARAM,
+        RECT, WPARAM,
     };
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::System::Threading::CreateMutexW;
@@ -60,23 +60,24 @@ mod win_app {
         IsChild, IsDialogMessageW, IsWindow, KillTimer, PostMessageW, PostQuitMessage,
         RegisterClassExW, RegisterWindowMessageW, SetTimer, SetWindowPos, ShowWindow,
         TranslateMessage, CS_HREDRAW, CS_VREDRAW, HWND_TOPMOST, MSG, SWP_NOACTIVATE, SWP_NOSIZE,
-        SW_HIDE, SW_SHOWNOACTIVATE, WM_COMMAND, WM_DESTROY, WM_DISPLAYCHANGE, WM_HOTKEY, WM_INPUT,
-        WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_RBUTTONUP, WM_TIMER, WNDCLASSEXW,
-        WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+        SW_HIDE, SW_SHOWNOACTIVATE, WM_COMMAND, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED,
+        WM_HOTKEY, WM_INPUT, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_RBUTTONUP, WM_TIMER,
+        WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
     };
 
     use crate::audio_sync::{spawn_audio_monitor, AudioMonitorHandle};
     use crate::chime::{play_chime_async, ChimeKind};
     use crate::config_io::{
         cleanup_old_exe, crash_log_path, create_skin_template, data_paths, init_data_paths,
-        load_config, load_custom_skins, local_date_and_hour, local_date_yyyy_mm_dd,
+        load_config_with_status, load_custom_skins, local_date_and_hour, local_date_yyyy_mm_dd,
         open_skins_folder, save_config, set_launch_at_login,
     };
     use crate::display::compute_display_topology_hash;
     use crate::hotkeys;
     use crate::layered::{
-        clamp_pos_to_nearest_monitor, default_desk_pos, is_fullscreen_app_active,
-        set_click_through, window_dpi_scale, work_area_at_point, LayeredSurface,
+        clamp_pos_to_nearest_monitor, default_desk_pos, is_battery_saver_active,
+        is_fullscreen_app_active, set_click_through, window_dpi_scale, work_area_at_point,
+        LayeredSurface,
     };
     use crate::raw_input::{handle_raw_input, register_raw_input, sync_win32_modifiers};
     use crate::settings_ui::{self, SettingsSnapshot};
@@ -140,7 +141,9 @@ mod win_app {
         roam_visible: bool,
         rgb_phase: f32,
         hidden_by_fullscreen: bool,
+        battery_saver: bool,
         last_fs_check: Instant,
+        last_power_check: Instant,
         last_perch_scan: Instant,
         last_local_time_sync: Instant,
         audio_monitor: AudioMonitorHandle,
@@ -426,7 +429,7 @@ mod win_app {
                         t(app.cfg.lang, Key::PomodoroFocusDoneTitle),
                         t(app.cfg.lang, body_key),
                     ));
-                    if app.cfg.pomodoro_sound_enabled {
+                    if !app.cfg.mute_all_sounds && app.cfg.pomodoro_sound_enabled {
                         chime = Some(ChimeKind::FocusComplete);
                     }
                 }
@@ -443,7 +446,7 @@ mod win_app {
                         t(app.cfg.lang, Key::PomodoroBreakDoneTitle),
                         t(app.cfg.lang, body_key),
                     ));
-                    if app.cfg.pomodoro_sound_enabled {
+                    if !app.cfg.mute_all_sounds && app.cfg.pomodoro_sound_enabled {
                         chime = Some(ChimeKind::BreakComplete);
                     }
                 }
@@ -573,7 +576,7 @@ mod win_app {
                     t(app.cfg.lang, Key::PomodoroFocusDoneTitle),
                     t(app.cfg.lang, body_key),
                 ));
-                if app.cfg.pomodoro_sound_enabled {
+                if !app.cfg.mute_all_sounds && app.cfg.pomodoro_sound_enabled {
                     chime = Some(ChimeKind::FocusComplete);
                 }
             }
@@ -590,7 +593,7 @@ mod win_app {
                     t(app.cfg.lang, Key::PomodoroBreakDoneTitle),
                     t(app.cfg.lang, body_key),
                 ));
-                if app.cfg.pomodoro_sound_enabled {
+                if !app.cfg.mute_all_sounds && app.cfg.pomodoro_sound_enabled {
                     chime = Some(ChimeKind::BreakComplete);
                 }
             }
@@ -598,7 +601,11 @@ mod win_app {
         }
 
         let frame = app.brain.tick(dt, &snap, &mut env);
-        if frame.pose.petting_chime_trigger && app.cfg.petting_sound_enabled && chime.is_none() {
+        if frame.pose.petting_chime_trigger
+            && !app.cfg.mute_all_sounds
+            && app.cfg.petting_sound_enabled
+            && chime.is_none()
+        {
             chime = Some(ChimeKind::SoftPurr);
         }
         let sync_settings = if matches!(pomo_ev, PomodoroEvent::FocusComplete { .. }) {
@@ -622,6 +629,9 @@ mod win_app {
             };
             if frame.pose.turbo_typing {
                 rgb_speed *= 1.8;
+            }
+            if app.battery_saver {
+                rgb_speed *= 0.5;
             }
             app.rgb_phase = (app.rgb_phase + dt * rgb_speed).rem_euclid(4.0);
         }
@@ -719,14 +729,13 @@ mod win_app {
             && matches!(frame.pose.desk_sub, DeskSubPose::Dozing)
             && frame.bubble != BubbleKind::Heart;
 
-        // Adaptive timer throttling: 16ms active, 100ms static dozing/sleeping/loaf/sit, 33ms calm/music
-        let desired_ms = if frame.high_activity || !app.kb.popups.is_empty() {
-            16
-        } else if is_static_desk || is_static_roam {
-            100
-        } else {
-            33
-        };
+        // Adaptive timer throttling: 16ms active, 100ms static, 33ms calm (scaled when Battery Saver is active)
+        let desired_ms = crate::compute_desired_timer_ms(
+            frame.high_activity,
+            !app.kb.popups.is_empty(),
+            is_static_desk || is_static_roam,
+            app.battery_saver,
+        );
         let new_timer_ms = if desired_ms != app.timer_ms {
             app.timer_ms = desired_ms;
             Some(desired_ms)
@@ -842,6 +851,16 @@ mod win_app {
     }
 
     unsafe fn tick_and_render_with_force(force_render: bool) {
+        let need_power_check =
+            try_with_app(|app| app.last_power_check.elapsed().as_secs() >= 5).unwrap_or(false);
+        if need_power_check {
+            let bs = is_battery_saver_active();
+            try_with_app(|app| {
+                app.battery_saver = bs;
+                app.last_power_check = Instant::now();
+            });
+        }
+
         let need_time_sync =
             try_with_app(|app| app.last_local_time_sync.elapsed().as_secs() >= 30).unwrap_or(false);
         if need_time_sync {
@@ -1196,6 +1215,9 @@ mod win_app {
                 eff.click_through =
                     Some((app.desk_hwnd, app.roam_hwnd, app.cfg.full_click_through));
             }
+            AppCommand::ToggleMuteAllSounds => {
+                app.cfg.mute_all_sounds = !app.cfg.mute_all_sounds;
+            }
             AppCommand::ToggleLaunchAtLogin => {
                 let target = !app.cfg.launch_at_login;
                 if set_launch_at_login(target) {
@@ -1397,9 +1419,10 @@ mod win_app {
             WM_INPUT => {
                 let wake_timer = try_with_app(|app| {
                     handle_raw_input(lparam, &mut app.kb);
-                    if !app.hidden_by_fullscreen && app.timer_ms > 33 && app.kb.any_activity {
-                        app.timer_ms = 16;
-                        Some((app.desk_hwnd, 16u32))
+                    let wake_ms = if app.battery_saver { 33u32 } else { 16u32 };
+                    if !app.hidden_by_fullscreen && app.timer_ms > wake_ms && app.kb.any_activity {
+                        app.timer_ms = wake_ms;
+                        Some((app.desk_hwnd, wake_ms))
                     } else {
                         None
                     }
@@ -1613,6 +1636,46 @@ mod win_app {
                     );
                     tick_and_render_with_force(true);
                 }
+                LRESULT(0)
+            }
+            WM_DPICHANGED => {
+                let suggested_pos = if lparam.0 != 0 {
+                    let r = &*(lparam.0 as *const RECT);
+                    Some((r.left, r.top))
+                } else {
+                    None
+                };
+                let moved = try_with_app(|app| {
+                    if app.dragging_desk {
+                        return None;
+                    }
+                    if let Some((sx, sy)) = suggested_pos {
+                        app.desk_x = sx;
+                        app.desk_y = sy;
+                    }
+                    let _ = clamp_desk_pos_in_app(app);
+                    if app.cfg.desk_pos.is_some() {
+                        app.cfg.desk_pos = Some(ScreenPos {
+                            x: app.desk_x,
+                            y: app.desk_y,
+                        });
+                        save_config(&app.cfg);
+                    }
+                    Some((app.desk_hwnd, app.desk_x, app.desk_y))
+                })
+                .flatten();
+                if let Some((desk_hwnd, dx, dy)) = moved {
+                    let _ = SetWindowPos(
+                        desk_hwnd,
+                        HWND_TOPMOST,
+                        dx,
+                        dy,
+                        0,
+                        0,
+                        SWP_NOSIZE | SWP_NOACTIVATE,
+                    );
+                }
+                tick_and_render_with_force(true);
                 LRESULT(0)
             }
             WM_RBUTTONUP => {
@@ -1867,6 +1930,10 @@ mod win_app {
                 }
                 LRESULT(0)
             }
+            WM_DPICHANGED => {
+                tick_and_render_with_force(true);
+                LRESULT(0)
+            }
             _ => DefWindowProcW(hwnd, msg, wparam, lparam),
         }
     }
@@ -1906,7 +1973,9 @@ mod win_app {
             }
             let _mutex = mutex_handle;
 
-            let mut cfg = load_config();
+            let loaded = load_config_with_status();
+            let mut cfg = loaded.cfg;
+            let show_first_run = loaded.is_first_run;
             let Ok(hinst) = GetModuleHandleW(None) else {
                 return;
             };
@@ -2020,6 +2089,7 @@ mod win_app {
             let custom_skins = load_custom_skins();
             let mut brain = CatBrain::new();
             brain.set_local_date_and_hour(&local_today, local_hour);
+            let initial_battery_saver = is_battery_saver_active();
 
             APP.with(|cell| {
                 *cell.borrow_mut() = Some(AppState {
@@ -2037,7 +2107,9 @@ mod win_app {
                     roam_visible: false,
                     rgb_phase: 0.0,
                     hidden_by_fullscreen: false,
+                    battery_saver: initial_battery_saver,
                     last_fs_check: Instant::now(),
+                    last_power_check: Instant::now(),
                     last_perch_scan: Instant::now(),
                     last_local_time_sync: Instant::now(),
                     audio_monitor,
@@ -2056,6 +2128,20 @@ mod win_app {
             tick_and_render_with_force(true);
             let _ = ShowWindow(desk_hwnd, SW_SHOWNOACTIVATE);
             SetTimer(desk_hwnd, TIMER_ID, 33, None);
+            if show_first_run {
+                let first_run_info = try_with_app(|app| {
+                    app.cfg.first_run_seen = true;
+                    save_config(&app.cfg);
+                    app.cfg.lang
+                });
+                if let Some(lang) = first_run_info {
+                    show_tray_balloon(
+                        desk_hwnd,
+                        t(lang, Key::FirstRunTitle),
+                        t(lang, Key::FirstRunBody),
+                    );
+                }
+            }
             if let Some(lang) = auto_check_lang {
                 updater::spawn_update_check(desk_hwnd.0 as isize, lang, false);
             }
@@ -2080,7 +2166,57 @@ mod win_app {
     }
 }
 
+pub(crate) fn compute_desired_timer_ms(
+    high_activity: bool,
+    has_popups: bool,
+    is_static: bool,
+    battery_saver: bool,
+) -> u32 {
+    if battery_saver {
+        if high_activity || has_popups {
+            33
+        } else if is_static {
+            200
+        } else {
+            66
+        }
+    } else if high_activity || has_popups {
+        16
+    } else if is_static {
+        100
+    } else {
+        33
+    }
+}
+
 fn main() {
     #[cfg(target_os = "windows")]
     win_app::run();
+}
+
+#[cfg(all(test, target_os = "windows"))]
+mod tests {
+    use super::compute_desired_timer_ms;
+    use crate::tray::{AppCommand, CMD_MUTE_ALL_SOUNDS};
+
+    #[test]
+    fn test_adaptive_timer_battery_saver() {
+        assert_eq!(compute_desired_timer_ms(true, false, false, false), 16);
+        assert_eq!(compute_desired_timer_ms(false, true, false, false), 16);
+        assert_eq!(compute_desired_timer_ms(false, false, true, false), 100);
+        assert_eq!(compute_desired_timer_ms(false, false, false, false), 33);
+
+        assert_eq!(compute_desired_timer_ms(true, false, false, true), 33);
+        assert_eq!(compute_desired_timer_ms(false, true, false, true), 33);
+        assert_eq!(compute_desired_timer_ms(false, false, true, true), 200);
+        assert_eq!(compute_desired_timer_ms(false, false, false, true), 66);
+    }
+
+    #[test]
+    fn test_mute_all_sounds_menu_command() {
+        assert_eq!(
+            AppCommand::from_menu_id(CMD_MUTE_ALL_SOUNDS),
+            Some(AppCommand::ToggleMuteAllSounds)
+        );
+    }
 }

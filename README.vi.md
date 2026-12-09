@@ -2,7 +2,7 @@
 
 [English](README.md) · **Tiếng Việt**
 
-Chú mèo pixel native siêu nhẹ cho Windows (~1.8 MB): ngồi sau bàn phím cơ RGB nằm ngang gõ bằng cả 2 tay theo thao tác thật của bạn khi làm việc hoặc chơi game — đeo tai nghe lắc lư nghe nhạc khi bạn nghỉ tay, và tự nhảy xuống đi dạo, nằm ngủ trên màn hình.
+Chú mèo pixel native siêu nhẹ cho Windows (~2.1 MB): ngồi sau bàn phím cơ RGB nằm ngang gõ bằng cả 2 tay theo thao tác thật của bạn khi làm việc hoặc chơi game — đeo tai nghe lắc lư nghe nhạc khi bạn nghỉ tay, và tự nhảy xuống đi dạo, nằm ngủ trên màn hình.
 
 <p align="center">
   <img src="docs/screenshots/desk_idle.png" width="30%" alt="MeoMeo ngồi bàn phím"/>
@@ -15,6 +15,12 @@ Chú mèo pixel native siêu nhẹ cho Windows (~1.8 MB): ngồi sau bàn phím 
   <img src="docs/screenshots/roam_walk_0.png" width="22%" alt="MeoMeo đi dạo"/>
   <img src="docs/screenshots/roam_sleep.png" width="22%" alt="MeoMeo ngủ cuộn tròn"/>
 </p>
+<p align="center">
+  <img src="docs/screenshots/desk_theme_pastel.png" width="23%" alt="MeoMeo bàn phím Pastel"/>
+  <img src="docs/screenshots/desk_flipped.png" width="23%" alt="MeoMeo lật ngang Desk"/>
+  <img src="docs/screenshots/desk_crown.png" width="23%" alt="MeoMeo vương miện và đèn bàn"/>
+  <img src="docs/screenshots/desk_nudge.png" width="23%" alt="MeoMeo nhắc nghỉ mắt uống nước"/>
+</p>
 
 ## Tính năng
 
@@ -23,16 +29,16 @@ Chú mèo pixel native siêu nhẹ cho Windows (~1.8 MB): ngồi sau bàn phím 
 - **Mắt nhìn theo chuột, Vuốt ve (Petting) & Săn mồi theo bên** — đồng tử mèo liếc mượt theo con trỏ chuột; vuốt nhẹ lên đầu mèo để hiện mắt cười `^ ^`, má hồng kèm tiếng gừ nhẹ tùy chọn; lắc chuột nhanh để mèo nghiêng người về phía con trỏ với đôi mắt tròn long lanh.
 - **Smart Audio Sync & Tai nghe LED bám nhịp** — sau 10 giây nghỉ tay (hoặc bật/tắt ngay trong menu), mèo đeo tai nghe có LED và lắc lư theo nhạc kèm nốt nhạc bay lên. Chọn chế độ *Đồng bộ âm thanh* (*Tắt* / *Chỉ Media* qua Windows SMTC + Core Audio / *Mọi âm thanh* qua Core Audio peak) và *Độ nhạy nhịp* (*Thấp* / *Vừa* / *Cao*) để đầu mèo, LED tai nghe và dải RGB bàn phím phản ứng theo nhịp beat.
 - **Living Pet: Đậu mép cửa sổ & Đèn Laser** — sau `N` phút không thao tác (mặc định 3 phút; chỉnh được 1/3/5/10/Không bao giờ), mèo nhảy khỏi bàn phím để đi dạo, ngồi, nằm cuộn bánh mì, liếm lông và cuộn tròn ngủ với bóng `Zzz`. Bật *Đậu lên cửa sổ* để mèo tự nhảy lên cạnh trên các cửa sổ đang mở, chọn *Vùng đi dạo* (*Toàn màn hình* / *Dọc thanh Taskbar*), hoặc bật chế độ *Đèn Laser* (bấm `Esc` để tắt) để mèo chạy đuổi và vồ đốm laser theo trỏ chuột.
-- **Pomodoro Focus nâng cao** — 3 preset (`25/5/15`, `50/10/20`, `15/3/10`) cùng tùy chỉnh thời gian riêng, *Tạm dừng / Tiếp tục*, *Chuyển pha*, *Nghỉ dài*, tự động lặp, thống kê & chuỗi ngày (*Streak*) trong ngày, thanh HUD 4 màu trạng thái và âm báo WAV tổng hợp trực tiếp trong RAM.
-- **7 bộ lông có sẵn, phụ kiện cả Desk & Roam, Skin tùy chỉnh** — Mèo đen, Cam, Trắng, Mướp xám, Tuxedo, Xiêm và Tam thể; đeo *Kính ngầu*, *Mũ len*, *Nơ xinh* (hỗ trợ cả ở chế độ Desk lẫn khi đi dạo Roam), đặt *Ly cà phê* hoặc *Chậu cây nhỏ* trên bàn, hoặc tạo/chỉnh bảng màu `.toml` trong `%APPDATA%\MeoMeo\skins\`.
-- **Cửa sổ Cài đặt native 4 tab & bảo vệ riêng tư** — Cửa sổ *Cài đặt...* chuẩn DPI (*Chung*, *Giao diện*, *Âm thanh*, *Pomodoro*), *Tự ẩn khi toàn màn hình*, *Độ mờ* (50%–100%), *Hiện phím bấm*, *Hiện tốc độ gõ (KPM)* và *Đưa mèo về góc mặc định*.
-- **Click xuyên qua & điều khiển khay hệ thống** — vùng trong suốt tự động click xuyên; bật/tắt **Click xuyên hoàn toàn** bằng `Ctrl + Alt + Shift + M` hoặc mở lại file `.exe`.
-- **Tự động cập nhật an toàn** — kiểm tra GitHub Releases, xem trước tóm tắt thay đổi và đối chiếu mã kiểm tra SHA-256 trước khi cài.
+- **Pomodoro Focus nâng cao** — 3 preset (`25/5/15`, `50/10/20`, `15/3/10`) cùng tùy chỉnh thời gian riêng, *Tạm dừng / Tiếp tục*, *Chuyển pha*, *Nghỉ dài*, tự động lặp, thống kê & chuỗi ngày (*Streak*) trong ngày, biểu đồ cột lịch sử 7 ngày, thanh HUD 4 màu trạng thái và âm báo WAV tổng hợp trực tiếp trong RAM.
+- **Nhịp sinh học & Nhắc nghỉ nhẹ nhàng (Daily Rhythm & Gentle Nudge)** — tự điều chỉnh theo giờ địa phương (duỗi vai buổi sáng `05:00–10:59`, ngáp và buồn ngủ nhanh hơn vào ban đêm `23:00–04:59`) và nhắc uống nước/nghỉ mắt nhẹ nhàng khi gõ liên tục ngoài phiên Pomodoro.
+- **Setup & Desk Master: Chủ đề bàn phím, LED RGB, Lật ngang & Phụ kiện** — 7 bộ lông có sẵn, 4 chủ đề bàn phím (*Tối*, *Cổ điển*, *Pastel*, *Đơn sắc*), 5 chế độ LED RGB (*Tắt*, *Cầu vồng*, *Nhịp thở*, *Chớp theo phím*, *Màu tĩnh*), *Lật ngang Desk (180°)*, phụ kiện đầu (*Kính ngầu*, *Mũ len*, *Nơ xinh*, *Vương miện mini* ở cả Desk & Roam), đồ trên bàn (*Ly cà phê*, *Chậu cây nhỏ*, *Đèn bàn nhỏ*, *Xương rồng pixel*) và skin `.toml` tùy chỉnh trong `skins\`.
+- **Cửa sổ Cài đặt native 5 tab, Phím tắt & Chế độ Portable** — Cửa sổ *Cài đặt...* chuẩn DPI (*Chung*, *Ngoại hình*, *Âm thanh*, *Pomodoro*, *Phím tắt*), 4 phím tắt toàn cục tùy chỉnh, ghi nhớ vị trí Desk theo từng cấu hình màn hình (`WM_DISPLAYCHANGE` + `WM_DPICHANGED`), tự giảm nhịp khi bật Windows Battery Saver, *Tự ẩn khi toàn màn hình*, *Độ mờ* (40%–100%), *Hiện phím bấm*, *Hiện tốc độ gõ (KPM)*, *Tắt tất cả âm thanh* và chế độ Portable (`--portable` hoặc `meomeo.portable`).
+- **Click xuyên qua, Lưu cấu hình an toàn & Tự động cập nhật** — vùng trong suốt tự động click xuyên; bật/tắt **Click xuyên hoàn toàn** bằng `Ctrl + Alt + Shift + M` hoặc mở lại file `.exe`. Lưu `config.toml` nguyên tử kèm bản dự phòng `.bak` tự khôi phục khi lỗi, và tự kiểm tra cập nhật GitHub Releases (trì hoãn 15s sau khi mở) kèm đối chiếu SHA-256.
 
 ## Tải về và sử dụng (Windows x64)
 
-1. Tải file `MeoMeo-Windows-x64.exe` tại trang [Latest Release](https://github.com/minhnguyenndtm/meomeo/releases/latest).
-2. Nháy đúp để chạy ngay (1 file duy nhất, không cần cài đặt).
+1. Tải file `MeoMeo-Windows-x64.exe` (1 file duy nhất) — hoặc `MeoMeo-Windows-x64-Portable.zip` trên các bản phát hành có đính kèm gói Portable (bạn cũng có thể tự tạo file trống `meomeo.portable` cạnh file `.exe`) — tại trang [Latest Release](https://github.com/minhnguyenndtm/meomeo/releases/latest).
+2. Nháy đúp để chạy ngay (nằm gọn trong khay hệ thống). Manifest mẫu cho Scoop và Winget có sẵn trong thư mục `packaging/`.
 
 > **Lưu ý Windows SmartScreen:** Vì file `.exe` chưa mua chứng chỉ ký số thương mại, Windows SmartScreen có thể hiện cảnh báo *"Windows protected your PC"*. Bạn chỉ cần bấm **More info → Run anyway**.
 >
@@ -40,18 +46,16 @@ Chú mèo pixel native siêu nhẹ cho Windows (~1.8 MB): ngồi sau bàn phím 
 
 ## Hướng dẫn sử dụng
 
-- **Chuột phải vào mèo**, bấm vào **biểu tượng khay hệ thống**, hoặc nhấn `Ctrl + Alt + Shift + M` để mở menu:
-  - *Cài đặt...* (cửa sổ cấu hình 4 tab: Chung, Giao diện, Âm thanh, Pomodoro)
+- **Chuột phải vào mèo**, bấm vào **biểu tượng khay hệ thống**, hoặc nhấn `Ctrl + Alt + Shift + M` để bật/tắt Click xuyên và mở menu:
   - *Cho mèo đi dạo* / *Gọi mèo về bàn phím*
-  - *Chế độ Laser* (bấm `Esc` để tắt)
   - *Đeo tai nghe ngay* / *Tháo tai nghe*
-  - *Đồng bộ âm thanh* (*Tắt* / *Chỉ Media* / *Mọi âm thanh*) & *Độ nhạy nhịp* (*Thấp* / *Vừa* / *Cao*)
-  - *Pomodoro* (*25/5/15*, *50/10/20*, *15/3/10*, *Tạm dừng / Tiếp tục*, *Chuyển pha*, *Dừng*)
-  - *Kích thước* (60% – 150%) & *Độ mờ* (50% – 100%)
-  - *Bộ lông (Skin)* (7 mẫu có sẵn + *Skin tùy chỉnh* & *Mở thư mục skins* trong `%APPDATA%\MeoMeo\skins\`)
-  - *Phụ kiện đầu* (*Kính ngầu* / *Mũ len* / *Nơ xinh*) & *Đồ trên bàn* (*Ly cà phê* / *Chậu cây nhỏ*)
-  - *Ngôn ngữ* (Tiếng Việt / English)
-  - *Click xuyên hoàn toàn* (`Ctrl + Alt + Shift + M`), *Khởi động cùng Windows*, *Kiểm tra cập nhật*
+  - *Chế độ Laser* (bấm `Esc` để tắt)
+  - *Đồng bộ âm thanh* (*Tắt* / *Chỉ Media* / *Mọi âm thanh*, *Nhún theo nhịp*, *Độ nhạy bắt nhịp* *Thấp* / *Vừa* / *Cao*)
+  - *Pomodoro* (*Bắt đầu / Tạm dừng / Tiếp tục*, *Bỏ qua phiên*, *Dừng*, preset `25/5/15`, `50/10/20`, `15/3/10`, *Tự lặp chu kỳ*, *Âm báo chuyển phiên*)
+  - *Cài đặt...* (cửa sổ native 5 tab: *Chung* — Ngôn ngữ, Kích thước `60%–150%`, Độ mờ `40%–100%`, Thời gian rảnh & Vùng đi dạo, Đậu cửa sổ, Vuốt ve, Nhịp sinh học, Nhắc nghỉ; *Ngoại hình* — Skin, Phụ kiện đầu, Đồ trên bàn, Chủ đề bàn phím, LED RGB, Lật ngang Desk, Turbo Typing; *Âm thanh* & *Tắt tất cả âm thanh*; *Pomodoro* tùy chỉnh & biểu đồ 7 ngày; *Phím tắt*)
+  - *Bộ lông (Skin)* (7 mẫu có sẵn + *Skin tùy chỉnh* & *Mở thư mục skins* trong `%APPDATA%\MeoMeo\skins\` hoặc `skins\` ở chế độ Portable)
+  - *Phụ kiện đầu* (*Không đeo* / *Kính ngầu* / *Mũ len* / *Nơ xinh* / *Vương miện mini*)
+  - *Đưa mèo về góc mặc định*, *Tắt tất cả âm thanh*, *Click xuyên hoàn toàn* (`Ctrl + Alt + Shift + M`), *Kiểm tra cập nhật*, *Thoát*
 - **Giữ chuột trái và kéo** để đặt mèo ở bất kỳ vị trí nào trên màn hình.
 - Khi đang bật *Click xuyên hoàn toàn*, có thể thoát bằng `Ctrl + Alt + Shift + M`, qua icon khay hệ thống, hoặc nháy đúp lại `MeoMeo-Windows-x64.exe`.
 

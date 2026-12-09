@@ -1,8 +1,7 @@
 MeoMeo
 Copyright (c) 2026 MeoMeo contributors
 
-This project references and adapts design ideas and rig geometry parameters
-(360x320 canvas layout, spherical 2.5D head projection constants) from:
+This project references and adapts design ideas and desk geometry references from:
 
   KuroCat (https://github.com/chanke17/KuroCat)
   Copyright (c) chanke17

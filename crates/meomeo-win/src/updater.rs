@@ -276,6 +276,13 @@ fn download_and_install(info: &UpdateInfo) -> Result<(), InstallError> {
 
 pub fn spawn_update_check(hwnd_raw: isize, lang: Lang, manual: bool) {
     std::thread::spawn(move || {
+        if !manual {
+            std::thread::sleep(std::time::Duration::from_secs(15));
+            let hwnd = HWND(hwnd_raw as *mut core::ffi::c_void);
+            if hwnd.0.is_null() || !unsafe { IsWindow(hwnd).as_bool() } {
+                return;
+            }
+        }
         let _ =
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || match check_latest() {
                 Ok(None) => {

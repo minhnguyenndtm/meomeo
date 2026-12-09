@@ -93,6 +93,7 @@ const ID_RAD_AUDIO_MEDIA: i32 = 2302;
 const ID_RAD_AUDIO_ANY: i32 = 2303;
 const ID_CHK_BEAT_VISUALS: i32 = 2304;
 const ID_CB_BEAT_SENS: i32 = 2305;
+const ID_CHK_MUTE_ALL_SOUNDS: i32 = 2306;
 
 // Tab 3 — Pomodoro
 const ID_CB_POMO_PRESET: i32 = 2401;
@@ -201,6 +202,7 @@ struct SettingsControls {
     chk_beat_visuals: HWND,
     lbl_beat_sens: HWND,
     cb_beat_sens: HWND,
+    chk_mute_all_sounds: HWND,
 
     // Pomodoro labels & controls
     lbl_pomo_preset: HWND,
@@ -1461,6 +1463,20 @@ pub unsafe fn open_or_focus(
         ctrl_w,
         cb_drop_h,
     );
+    let chk_mute_all_sounds = create_ctrl(
+        p2,
+        hinst,
+        font,
+        w!("BUTTON"),
+        "",
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | WINDOW_STYLE(BS_AUTOCHECKBOX as u32),
+        Default::default(),
+        ID_CHK_MUTE_ALL_SOUNDS,
+        s(8),
+        s(198),
+        chk_w,
+        s(22),
+    );
 
     // --- Tab 3: Pomodoro ---
     let p3 = pages[3];
@@ -1837,6 +1853,7 @@ pub unsafe fn open_or_focus(
         chk_beat_visuals,
         lbl_beat_sens,
         cb_beat_sens,
+        chk_mute_all_sounds,
         lbl_pomo_preset,
         cb_pomo_preset,
         lbl_pomo_focus,
@@ -2282,6 +2299,8 @@ pub unsafe fn sync_from_snapshot(snap: &SettingsSnapshot) {
         ],
         sens_sel,
     );
+    set_text(c.chk_mute_all_sounds, t(lang, Key::MuteAllSounds));
+    set_checked(c.chk_mute_all_sounds, cfg.mute_all_sounds);
 
     // Tab 3 — Pomodoro
     set_text(c.lbl_pomo_preset, t(lang, Key::PomodoroPreset));
@@ -2722,6 +2741,7 @@ unsafe extern "system" fn settings_wnd_proc(
                     };
                     Some(AppCommand::SetBeatSensitivity(sens))
                 }
+                (ID_CHK_MUTE_ALL_SOUNDS, BN_CLICKED) => Some(AppCommand::ToggleMuteAllSounds),
                 (ID_CB_POMO_PRESET, CBN_SELCHANGE) => match combo_sel(c.cb_pomo_preset) {
                     0 => Some(AppCommand::PomodoroSetPreset(PomodoroPreset::Classic)),
                     1 => Some(AppCommand::PomodoroSetPreset(PomodoroPreset::DeepWork)),

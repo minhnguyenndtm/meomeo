@@ -11,6 +11,7 @@ use windows::Win32::Graphics::Gdi::{
     BITMAPINFOHEADER, BI_RGB, BLENDFUNCTION, DIB_RGB_COLORS, HBITMAP, HDC, HGDIOBJ, MONITORINFO,
     MONITOR_DEFAULTTONEAREST,
 };
+use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Shell::{
     SHQueryUserNotificationState, QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN,
@@ -300,4 +301,9 @@ pub unsafe fn is_fullscreen_app_active(desk_hwnd: HWND, roam_hwnd: HWND) -> bool
     }
     let mr = mi.rcMonitor;
     wr.left <= mr.left && wr.top <= mr.top && wr.right >= mr.right && wr.bottom >= mr.bottom
+}
+
+pub unsafe fn is_battery_saver_active() -> bool {
+    let mut status = SYSTEM_POWER_STATUS::default();
+    GetSystemPowerStatus(&mut status).is_ok() && status.SystemStatusFlag == 1
 }

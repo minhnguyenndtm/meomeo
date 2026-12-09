@@ -16,7 +16,7 @@ pub use config::{
     hash_display_topology, load_custom_skins_from_dir, skin_static_accent, AudioSyncMode,
     BeatSensitivity, Config, CustomPalette, DeskIdleMode, DeskProp, HeadAccessory, HotkeyAction,
     HotkeyBinding, HotkeyConfig, KeyboardTheme, MonitorGeometry, PomodoroDayRecord, RgbLedMode,
-    RoamZone, ScreenPos, SkinId,
+    RoamZone, ScreenPos, SkinId, CONFIG_SCHEMA_VERSION,
 };
 pub use i18n::{t, Key, Lang};
 pub use input::{

@@ -1,12 +1,12 @@
 # yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.6.0.schema.json
 PackageIdentifier: minhnguyenndtm.MeoMeo
-PackageVersion: 0.9.0
+PackageVersion: 0.9.5
 InstallerType: portable
 Commands:
   - meomeo
 Installers:
   - Architecture: x64
-    InstallerUrl: https://github.com/minhnguyenndtm/meomeo/releases/download/v0.9.0/MeoMeo-Windows-x64.exe
-    InstallerSha256: REPLACE_WITH_CI_SHA256_UPPERCASE
+    InstallerUrl: https://github.com/minhnguyenndtm/meomeo/releases/download/v0.9.5/MeoMeo-Windows-x64.exe
+    InstallerSha256: C7AF4D06F35FA8E0FFA90C7CFC89A5CE2714DA542A0B8B9AAC781E39E60FF17C
 ManifestType: installer
 ManifestVersion: 1.6.0

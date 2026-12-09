@@ -63,6 +63,7 @@ pub const CMD_AUTO_HIDE_FULLSCREEN: u16 = 1053;
 pub const CMD_SHOW_KEY_POPUPS: u16 = 1054;
 pub const CMD_SHOW_KPM_BADGE: u16 = 1055;
 pub const CMD_RESET_POSITION: u16 = 1057;
+pub const CMD_MUTE_ALL_SOUNDS: u16 = 1058;
 pub const CMD_OPACITY_100: u16 = 1060;
 pub const CMD_OPACITY_85: u16 = 1061;
 pub const CMD_OPACITY_70: u16 = 1062;
@@ -150,6 +151,7 @@ pub enum AppCommand {
     ResumeHotkeys,
     ResetPosition,
     ToggleFullClickThrough,
+    ToggleMuteAllSounds,
     ToggleLaunchAtLogin,
     ToggleAutoUpdateCheck,
     OpenSkinsFolder,
@@ -228,6 +230,7 @@ impl AppCommand {
             CMD_SHOW_KEY_POPUPS => Some(Self::ToggleShowKeyPopups),
             CMD_SHOW_KPM_BADGE => Some(Self::ToggleShowKpmBadge),
             CMD_RESET_POSITION => Some(Self::ResetPosition),
+            CMD_MUTE_ALL_SOUNDS => Some(Self::ToggleMuteAllSounds),
             CMD_FULL_CLICK_THROUGH => Some(Self::ToggleFullClickThrough),
             CMD_LAUNCH_AT_LOGIN => Some(Self::ToggleLaunchAtLogin),
             CMD_CHECK_UPDATES => Some(Self::CheckUpdates),
@@ -551,6 +554,12 @@ pub unsafe fn show_context_menu(
 
     add_item(menu, CMD_RESET_POSITION, t(lang, Key::ResetPosition), false);
     let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
+    add_item(
+        menu,
+        CMD_MUTE_ALL_SOUNDS,
+        t(lang, Key::MuteAllSounds),
+        cfg.mute_all_sounds,
+    );
     add_item(
         menu,
         CMD_FULL_CLICK_THROUGH,

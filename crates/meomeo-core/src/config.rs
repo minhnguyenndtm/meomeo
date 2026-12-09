@@ -8,6 +8,7 @@ use crate::pomodoro::parse_ymd_to_days;
 
 pub const MAX_CUSTOM_SKINS: usize = 16;
 const MAX_CUSTOM_SKIN_BYTES: u64 = 32 * 1024;
+pub const CONFIG_SCHEMA_VERSION: u32 = 1;
 
 /// Tuple describing a monitor's full rect, work rect, and primary flag.
 pub type MonitorGeometry = (i32, i32, i32, i32, i32, i32, i32, i32, bool);
@@ -386,6 +387,10 @@ fn default_gentle_nudge_minutes() -> u16 {
     50
 }
 
+fn default_schema_version() -> u32 {
+    CONFIG_SCHEMA_VERSION
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PomodoroDayRecord {
     pub date: String,
@@ -396,6 +401,8 @@ pub struct PomodoroDayRecord {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
+    #[serde(default = "default_schema_version")]
+    pub schema_version: u32,
     pub lang: Lang,
     pub scale: f32,
     /// Minutes of inactivity before the cat leaves the desk to roam. 0 = Never.
@@ -471,11 +478,16 @@ pub struct Config {
     pub gentle_nudge_minutes: u16,
     #[serde(default)]
     pub pomodoro_history: Vec<PomodoroDayRecord>,
+    #[serde(default)]
+    pub mute_all_sounds: bool,
+    #[serde(default)]
+    pub first_run_seen: bool,
 }
 
 impl Default for Config {
     fn default() -> Self {
         Self {
+            schema_version: CONFIG_SCHEMA_VERSION,
             lang: Lang::Vi,
             scale: 1.0,
             idle_minutes: 3,
@@ -525,12 +537,17 @@ impl Default for Config {
             gentle_nudge_enabled: true,
             gentle_nudge_minutes: 50,
             pomodoro_history: Vec::new(),
+            mute_all_sounds: false,
+            first_run_seen: false,
         }
     }
 }
 
 impl Config {
     pub fn sanitize(&mut self) {
+        if self.schema_version < CONFIG_SCHEMA_VERSION {
+            self.schema_version = CONFIG_SCHEMA_VERSION;
+        }
         if !self.scale.is_finite() {
             self.scale = 1.0;
         }
@@ -1325,5 +1342,32 @@ gentle_nudge_minutes = 999
         assert_eq!(legacy_cfg.pomodoro_history.len(), 1);
         assert_eq!(legacy_cfg.pomodoro_history[0].sessions, 3);
         assert_eq!(legacy_cfg.pomodoro_history[0].focus_minutes, 75);
+    }
+
+    #[test]
+    fn test_polish_config_defaults_and_migration() {
+        let legacy = r#"
+lang = "vi"
+scale = 1.0
+"#;
+        let parsed_legacy = Config::from_toml_str(legacy).expect("parse legacy config");
+        assert_eq!(parsed_legacy.schema_version, CONFIG_SCHEMA_VERSION);
+        assert!(!parsed_legacy.mute_all_sounds);
+        assert!(!parsed_legacy.first_run_seen);
+
+        let mut zero_schema = Config {
+            schema_version: 0,
+            mute_all_sounds: true,
+            first_run_seen: true,
+            ..Config::default()
+        };
+        zero_schema.sanitize();
+        assert_eq!(zero_schema.schema_version, CONFIG_SCHEMA_VERSION);
+
+        let serialized = zero_schema.to_toml_string().expect("serialize polish cfg");
+        let roundtrip = Config::from_toml_str(&serialized).expect("roundtrip polish cfg");
+        assert_eq!(roundtrip.schema_version, CONFIG_SCHEMA_VERSION);
+        assert!(roundtrip.mute_all_sounds);
+        assert!(roundtrip.first_run_seen);
     }
 }
