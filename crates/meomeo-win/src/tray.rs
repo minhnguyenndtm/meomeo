@@ -1,9 +1,11 @@
-use meomeo_core::{t, Config, DeskIdleMode, DeskProp, HeadAccessory, Key, Lang, RoamZone, SkinId};
+use meomeo_core::{
+    t, Config, CustomPalette, DeskIdleMode, DeskProp, HeadAccessory, Key, Lang, RoamZone, SkinId,
+};
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{HINSTANCE, HWND, POINT};
 use windows::Win32::UI::Shell::{
-    Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY,
-    NOTIFYICONDATAW,
+    Shell_NotifyIconW, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_INFO, NIM_ADD, NIM_DELETE,
+    NIM_MODIFY, NOTIFYICONDATAW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, IsWindow, LoadIconW,
@@ -59,6 +61,10 @@ pub const CMD_OPACITY_100: u16 = 1060;
 pub const CMD_OPACITY_85: u16 = 1061;
 pub const CMD_OPACITY_70: u16 = 1062;
 pub const CMD_OPACITY_50: u16 = 1063;
+pub const CMD_SYNC_SYSTEM_AUDIO: u16 = 1082;
+pub const CMD_TOGGLE_POMODORO: u16 = 1083;
+pub const CMD_CUSTOM_SKIN_NONE: u16 = 1100;
+pub const CMD_CUSTOM_SKIN_BASE: u16 = 1101;
 pub const CMD_QUIT: u16 = 1099;
 
 fn to_wide_null(s: &str) -> Vec<u16> {
@@ -112,6 +118,27 @@ pub unsafe fn remove_tray_icon(hwnd: HWND) {
     let _ = Shell_NotifyIconW(NIM_DELETE, &nid);
 }
 
+pub unsafe fn show_tray_balloon(hwnd: HWND, title: &str, body: &str) {
+    if hwnd.0.is_null() || !IsWindow(hwnd).as_bool() {
+        return;
+    }
+    let mut nid = NOTIFYICONDATAW {
+        cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
+        hWnd: hwnd,
+        uID: TRAY_ICON_ID,
+        uFlags: NIF_INFO,
+        dwInfoFlags: NIIF_INFO,
+        ..Default::default()
+    };
+    let wt = to_wide_null(title);
+    let tlen = wt.len().min(nid.szInfoTitle.len());
+    nid.szInfoTitle[..tlen].copy_from_slice(&wt[..tlen]);
+    let wb = to_wide_null(body);
+    let blen = wb.len().min(nid.szInfo.len());
+    nid.szInfo[..blen].copy_from_slice(&wb[..blen]);
+    let _ = Shell_NotifyIconW(NIM_MODIFY, &nid);
+}
+
 unsafe fn add_item(menu: HMENU, id: u16, label: &str, checked: bool) {
     let w = to_wide_null(label);
     let flags = MF_STRING | if checked { MF_CHECKED } else { MF_UNCHECKED };
@@ -128,6 +155,8 @@ pub unsafe fn show_context_menu(
     cfg: &Config,
     is_roaming: bool,
     is_listening_music: bool,
+    pomodoro_active: bool,
+    custom_skins: &[(String, CustomPalette)],
 ) {
     if hwnd.0.is_null() || !IsWindow(hwnd).as_bool() {
         return;
@@ -150,6 +179,18 @@ pub unsafe fn show_context_menu(
         t(lang, Key::ToggleMusicNow)
     };
     add_item(menu, CMD_TOGGLE_MUSIC, music_label, is_listening_music);
+    add_item(
+        menu,
+        CMD_SYNC_SYSTEM_AUDIO,
+        t(lang, Key::SyncSystemAudio),
+        cfg.sync_system_audio,
+    );
+    let pomo_label = if pomodoro_active {
+        t(lang, Key::PomodoroStop)
+    } else {
+        t(lang, Key::PomodoroStart)
+    };
+    add_item(menu, CMD_TOGGLE_POMODORO, pomo_label, pomodoro_active);
     let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
 
     // Size submenu
@@ -238,7 +279,33 @@ pub unsafe fn show_context_menu(
             (CMD_SKIN_CALICO, Key::SkinCalico, SkinId::Calico),
         ];
         for (id, k, sk) in skins {
-            add_item(sub_skin, id, t(lang, k), cfg.skin == sk);
+            add_item(
+                sub_skin,
+                id,
+                t(lang, k),
+                cfg.custom_skin.is_none() && cfg.skin == sk,
+            );
+        }
+        if !custom_skins.is_empty() {
+            let _ = AppendMenuW(sub_skin, MF_SEPARATOR, 0, None);
+            if let Ok(sub_custom) = CreatePopupMenu() {
+                add_item(
+                    sub_custom,
+                    CMD_CUSTOM_SKIN_NONE,
+                    t(lang, Key::CustomSkinNone),
+                    cfg.custom_skin.is_none(),
+                );
+                for (idx, (name, _)) in custom_skins.iter().take(16).enumerate() {
+                    let id = CMD_CUSTOM_SKIN_BASE + idx as u16;
+                    add_item(
+                        sub_custom,
+                        id,
+                        name,
+                        cfg.custom_skin.as_deref() == Some(name.as_str()),
+                    );
+                }
+                add_submenu(sub_skin, sub_custom, t(lang, Key::CustomSkins));
+            }
         }
         add_submenu(menu, sub_skin, t(lang, Key::Skin));
     }

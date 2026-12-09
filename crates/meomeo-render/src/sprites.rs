@@ -1,7 +1,7 @@
 use std::io::Cursor;
 use std::sync::OnceLock;
 
-use meomeo_core::SkinId;
+use meomeo_core::{CustomPalette, SkinId};
 use tiny_skia::{Color, Paint, Pixmap, Transform};
 
 const DESK_SHEET_BYTES: &[u8] = include_bytes!("../../../assets/sprites/desk.png");
@@ -65,11 +65,27 @@ pub fn roam_sheet() -> &'static SpriteSheet {
 
 /// Exact master-palette swap: desk props, pink ears/nose, and white highlights stay untouched.
 #[inline]
-pub(crate) fn swap_cat_pixel(px: [u8; 4], skin: SkinId) -> [u8; 4] {
-    if px[3] == 0 || skin == SkinId::Black {
+pub(crate) fn swap_cat_pixel(px: [u8; 4], skin: SkinId, custom: Option<&CustomPalette>) -> [u8; 4] {
+    if px[3] == 0 {
         return px;
     }
     let [r, g, b, a] = px;
+    if let Some(pal) = custom {
+        let mapped = match (r, g, b) {
+            (14, 15, 20) => pal.outline,
+            (30, 32, 42) => pal.fur_dark,
+            (46, 50, 62) => pal.fur_mid,
+            (66, 71, 86) => pal.fur_light,
+            (112, 58, 16) => pal.eye_dark,
+            (188, 108, 28) => pal.eye_mid,
+            (244, 188, 68) => pal.eye_bright,
+            _ => [r, g, b],
+        };
+        return [mapped[0], mapped[1], mapped[2], a];
+    }
+    if skin == SkinId::Black {
+        return px;
+    }
     let mapped = match (r, g, b) {
         // CAT_OUTLINE (14, 15, 20)
         (14, 15, 20) => match skin {
@@ -160,6 +176,7 @@ pub fn blit_cell_nearest(
     zoom: f32,
     flip_x: bool,
     skin: SkinId,
+    custom: Option<&CustomPalette>,
     tf: Transform,
 ) {
     let mut cell_pm = Pixmap::new(cell_w, cell_h).expect("cell pixmap");
@@ -170,7 +187,7 @@ pub fn blit_cell_nearest(
     for y in 0..cell_h {
         for x in 0..cell_w {
             let sx = if flip_x { cell_w - 1 - x } else { x };
-            let px = swap_cat_pixel(sheet.pixel(ox + sx, oy + y), skin);
+            let px = swap_cat_pixel(sheet.pixel(ox + sx, oy + y), skin, custom);
             let idx = ((y * cell_w + x) * 4) as usize;
             let a = px[3] as f32 / 255.0;
             cell_data[idx] = ((px[0] as f32) * a).round() as u8;
@@ -227,6 +244,7 @@ pub fn composite_cell_onto(
     flip_x: bool,
     flip_pivot_x: Option<i32>,
     skin: SkinId,
+    custom: Option<&CustomPalette>,
 ) {
     let ox = cell_col * cell_w;
     let oy = cell_row * cell_h;
@@ -239,7 +257,7 @@ pub fn composite_cell_onto(
             if sx < 0 || sx >= cw {
                 continue;
             }
-            let px = swap_cat_pixel(sheet.pixel(ox + sx as u32, oy + y as u32), skin);
+            let px = swap_cat_pixel(sheet.pixel(ox + sx as u32, oy + y as u32), skin, custom);
             put_premul_pixel(dst, x + offset_x, y + offset_y, px);
         }
     }
@@ -249,6 +267,7 @@ pub fn composite_cell_onto(
 pub fn draw_dynamic_desk_eyes(
     dst: &mut Pixmap,
     skin: SkinId,
+    custom: Option<&CustomPalette>,
     gaze: (f32, f32),
     hunting: bool,
     flip_hunting_left: bool,
@@ -260,10 +279,10 @@ pub fn draw_dynamic_desk_eyes(
     const CAT_EYE_WHITE: [u8; 4] = [252, 252, 255, 255];
     const CAT_EYE_BLUE: [u8; 4] = [156, 174, 232, 255];
 
-    let c_out = swap_cat_pixel(CAT_OUTLINE, skin);
-    let c_dark = swap_cat_pixel(CAT_EYE_DARK, skin);
-    let c_mid = swap_cat_pixel(CAT_EYE_MID, skin);
-    let c_bright = swap_cat_pixel(CAT_EYE_BRIGHT, skin);
+    let c_out = swap_cat_pixel(CAT_OUTLINE, skin, custom);
+    let c_dark = swap_cat_pixel(CAT_EYE_DARK, skin, custom);
+    let c_mid = swap_cat_pixel(CAT_EYE_MID, skin, custom);
+    let c_bright = swap_cat_pixel(CAT_EYE_BRIGHT, skin, custom);
 
     let (lx, ly, rx, ry) = if hunting {
         if flip_hunting_left {
@@ -331,10 +350,16 @@ pub fn draw_dynamic_desk_eyes(
 }
 
 /// Draws happy relaxed closed eyes + subtle pink cheek blush for `ListeningMusic`.
-pub fn draw_relaxed_music_eyes(dst: &mut Pixmap, skin: SkinId, head_dx: i32, head_dy: i32) {
+pub fn draw_relaxed_music_eyes(
+    dst: &mut Pixmap,
+    skin: SkinId,
+    custom: Option<&CustomPalette>,
+    head_dx: i32,
+    head_dy: i32,
+) {
     const CAT_OUTLINE: [u8; 4] = [14, 15, 20, 255];
     const CAT_PINK_LIGHT: [u8; 4] = [228, 140, 154, 255];
-    let c_out = swap_cat_pixel(CAT_OUTLINE, skin);
+    let c_out = swap_cat_pixel(CAT_OUTLINE, skin, custom);
 
     for ex in [39 + head_dx, 61 + head_dx] {
         let ey = 30 + head_dy;

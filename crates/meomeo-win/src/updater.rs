@@ -23,6 +23,8 @@ const ASSET: &str = "MeoMeo-Windows-x64.exe";
 struct ReleaseDto {
     tag_name: String,
     #[serde(default)]
+    body: Option<String>,
+    #[serde(default)]
     assets: Vec<AssetDto>,
 }
 
@@ -38,6 +40,7 @@ pub struct UpdateInfo {
     pub version: Version,
     pub download_url: String,
     pub expected_sha256: String,
+    pub release_notes: Option<String>,
 }
 
 #[derive(Debug)]
@@ -148,10 +151,32 @@ pub fn check_latest() -> Result<Option<UpdateInfo>, String> {
         return Err("invalid checksum digest".to_string());
     }
 
+    let release_notes = release.body.as_deref().and_then(|raw| {
+        let mut lines = Vec::new();
+        for line in raw.lines() {
+            let trimmed = line.trim().trim_start_matches('#').trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            lines.push(trimmed);
+            if lines.len() >= 6 {
+                break;
+            }
+        }
+        if lines.is_empty() {
+            None
+        } else {
+            let joined = lines.join("\n");
+            let truncated: String = joined.chars().take(420).collect();
+            Some(truncated)
+        }
+    });
+
     Ok(Some(UpdateInfo {
         version: remote_ver,
         download_url: exe_asset.browser_download_url.clone(),
         expected_sha256,
+        release_notes,
     }))
 }
 
@@ -241,8 +266,12 @@ pub fn spawn_update_check(hwnd_raw: isize, lang: Lang, manual: bool) {
                     }
                 }
                 Ok(Some(info)) => {
-                    let prompt =
+                    let mut prompt =
                         format!("{}\n(v{})", t(lang, Key::UpdateAvailableBody), info.version);
+                    if let Some(notes) = &info.release_notes {
+                        prompt.push_str("\n\n");
+                        prompt.push_str(notes);
+                    }
                     let res = show_msg(
                         lang,
                         Key::UpdateAvailableTitle,

@@ -71,6 +71,10 @@ pub struct Env<'a> {
     pub desk_idle_mode: DeskIdleMode,
     /// Where the cat is allowed to roam when idle.
     pub roam_zone: RoamZone,
+    /// True when Windows system audio output is active.
+    pub system_audio_active: bool,
+    /// True during a Pomodoro Focus phase so the cat stays at the desk.
+    pub suppress_auto_roam: bool,
     /// Current UI scale (0.6..=1.5).
     pub scale: f32,
     pub rng: &'a mut Rng,
@@ -512,7 +516,7 @@ impl CatBrain {
                 } else {
                     env.idle_minutes as f32 * 60.0
                 };
-                if self.idle_s >= threshold_s && !self.manual_music {
+                if !env.suppress_auto_roam && self.idle_s >= threshold_s && !self.manual_music {
                     self.begin_leaving(env);
                 } else {
                     let has_input = snap.pressed_count > 0
@@ -527,7 +531,9 @@ impl CatBrain {
                     } else if has_input {
                         self.manual_music = false;
                         DeskMode::Typing
-                    } else if self.manual_music {
+                    } else if self.manual_music
+                        || (env.system_audio_active && self.desk_action_idle_s >= 1.5)
+                    {
                         DeskMode::ListeningMusic
                     } else {
                         match env.desk_idle_mode {
@@ -985,6 +991,8 @@ mod tests {
             idle_minutes: 1,
             desk_idle_mode: DeskIdleMode::MusicThenDoze,
             roam_zone: RoamZone::FullScreen,
+            system_audio_active: false,
+            suppress_auto_roam: false,
             scale: 1.0,
             rng,
         }
@@ -1356,5 +1364,33 @@ mod tests {
         let frame = brain.tick(0.016, &InputSnapshot::default(), &mut env);
         assert_eq!(frame.bubble, BubbleKind::Heart);
         assert!(frame.high_activity);
+    }
+
+    #[test]
+    fn system_audio_triggers_listening_music_and_suppress_roam_blocks_leaving() {
+        let mut rng = Rng::new(91);
+        let mut brain = CatBrain::new();
+        let snap_idle = InputSnapshot::default();
+
+        // System audio active -> enters ListeningMusic within 2s, and suppress_auto_roam prevents leaving
+        for _ in 0..700 {
+            let mut env = test_env(&mut rng);
+            env.idle_minutes = 1;
+            env.system_audio_active = true;
+            env.suppress_auto_roam = true;
+            brain.tick(0.1, &snap_idle, &mut env);
+        }
+        assert!(matches!(
+            brain.state,
+            BrainState::Desk(DeskMode::ListeningMusic)
+        ));
+
+        // Audio stops -> returns to Idle when below 10s idle threshold
+        brain.desk_action_idle_s = 0.0;
+        let mut env = test_env(&mut rng);
+        env.system_audio_active = false;
+        env.suppress_auto_roam = true;
+        brain.tick(0.033, &snap_idle, &mut env);
+        assert!(matches!(brain.state, BrainState::Desk(DeskMode::Idle)));
     }
 }

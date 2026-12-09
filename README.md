@@ -2,7 +2,7 @@
 
 **English** · [Tiếng Việt](README.vi.md)
 
-A tiny native Windows desktop pixel cat (~1.6 MB) that sits behind a horizontal RGB mechanical keyboard while you work or game — and hops down to roam around your desktop when you step away.
+A tiny native Windows desktop pixel cat (~1.8 MB) that sits behind a horizontal RGB mechanical keyboard while you work or game — and hops down to roam around your desktop when you step away.
 
 <p align="center">
   <img src="docs/screenshots/desk_idle.png" width="30%" alt="MeoMeo sitting at desk"/>
@@ -21,12 +21,13 @@ A tiny native Windows desktop pixel cat (~1.6 MB) that sits behind a horizontal 
 - **Two-paw real-time typing** — reads hardware scan codes via Windows Raw Input (`RIDEV_INPUTSINK`) so the cat slaps both paws onto the horizontal RGB mechanical keyboard even inside full-screen games.
 - **Shortcut chord pop-ups** — dynamic floating keycap badges show individual keys and full modifier combos (`ALT+TAB`, `CTRL+SHIFT+S`, `WIN+D`, `WIN+R`, etc.) with key-repeat blocking and stuck-modifier protection.
 - **Cursor eye-tracking & directional hunting** — the cat's pupils smoothly follow your cursor; shake the mouse fast and it leans toward the cursor side with dilated boba eyes.
-- **Headphones & music mode** — after 10s of inactivity (or anytime via the menu toggle), the cat puts on dark RGB-LED headphones, sways to ~110 BPM with floating music notes, and returns immediately when you type, click, or hunt. Configure *Desk idle behavior* between *Listen to music, then doze*, *Music only*, or *Doze only*.
-- **Automatic desktop roaming** — after `N` minutes of inactivity (default 3 min; configurable 1/3/5/10/Never), the cat jumps off the desk to walk, sit, loaf, groom, and curl up to sleep with floating `Zzz`s. Click the roaming cat for a heart bubble or drag it around.
+- **Headphones, RGB pulse & system audio sync** — after 10s of inactivity (or anytime via the menu toggle), the cat puts on dark RGB-LED headphones, sways to ~110 BPM with floating music notes, and returns immediately when you type, click, or hunt. Optionally enable *Sync with system audio* (Core Audio COM) so the cat reacts automatically when your PC plays music/audio, or configure *Desk idle behavior* and *RGB keyboard pulse*.
+- **Automatic desktop roaming & Taskbar edge mode** — after `N` minutes of inactivity (default 3 min; configurable 1/3/5/10/Never), the cat jumps off the desk to walk, sit, loaf, groom, and curl up to sleep with floating `Zzz`s. Choose between *Full screen* or *Along Taskbar* roaming; click the cat on the desk or while roaming for a heart bubble, or drag it around (multi-monitor safe with automatic display clamping).
 - **Quick return** — press any key or click the mouse to call the cat sprinting back to its keyboard (plain mouse movement won't interrupt its nap).
-- **4 skins & bilingual UI** — Classic Black, Orange, White, and Grey Tabby; Vietnamese & English UI (`Tiếng Việt` / `English`).
+- **7 built-in skins, layered accessories & custom TOML palettes** — Classic Black, Orange, White, Grey Tabby, Tuxedo, Siamese, and Calico; equip *Glasses*, *Beanie*, or *Ribbon bow*, place a *Coffee mug* or *Mini plant* on the desk, or drop custom `.toml` palettes into `%APPDATA%\MeoMeo\skins\`.
+- **Privacy, game-friendly & productivity tools** — *Auto-hide in fullscreen* for games/movies, *Opacity* (50%–100%), *Show key popups* privacy toggle, *Show typing speed (KPM)* badge, *Pomodoro (25/5)* focus timer with tray notifications, and *Reset desk position*.
 - **Click-through & tray controls** — transparent regions pass clicks through; toggle **Full Click-Through** anytime with `Ctrl + Alt + Shift + M` or by launching `MeoMeo` again.
-- **Verified self-updater** — checks GitHub Releases and verifies the SHA-256 checksum before installing.
+- **Verified self-updater** — checks GitHub Releases, previews release notes, and verifies the SHA-256 checksum before installing.
 
 ## Download & Run (Windows x64)
 
@@ -42,14 +43,15 @@ A tiny native Windows desktop pixel cat (~1.6 MB) that sits behind a horizontal 
 - **Right-click the cat**, click the **system tray icon**, or press `Ctrl + Alt + Shift + M` to open the menu:
   - *Send cat roaming* / *Call cat back to desk*
   - *Put on headphones now* / *Take off headphones*
-  - *Size* (60% – 150%)
-  - *Idle before roaming* (1 / 3 / 5 / 10 min / Never)
-  - *Desk idle behavior* (*Listen to music, then doze* / *Music only* / *Doze only*)
-  - *Coat (Skin)* (Black, Orange, White, Grey)
+  - *Sync with system audio*
+  - *Start Pomodoro (25/5)* / *Stop Pomodoro*
+  - *Size* (60% – 150%) & *Opacity* (50% – 100%)
+  - *Idle before roaming* (1 / 3 / 5 / 10 min / Never), *Desk idle behavior*, & *Roam zone* (*Full screen* / *Along Taskbar*)
+  - *Coat (Skin)* (7 built-in + *Custom skins* from `%APPDATA%\MeoMeo\skins\`)
+  - *Head accessory* (*Glasses* / *Beanie* / *Ribbon bow*) & *Desk prop* (*Coffee mug* / *Mini plant*)
+  - *Auto-hide in fullscreen*, *Show key popups*, *Show typing speed (KPM)*, *RGB keyboard pulse*, & *Reset desk position*
   - *Language* (Tiếng Việt / English)
-  - *Full Click-Through* (`Ctrl + Alt + Shift + M`)
-  - *Launch at login*
-  - *Check for updates*
+  - *Full Click-Through* (`Ctrl + Alt + Shift + M`), *Launch at login*, *Check for updates*
 - **Left-drag** the cat on the desk or while roaming to move it anywhere on your monitors.
 - To exit **Full Click-Through**, press `Ctrl + Alt + Shift + M`, use the tray icon, or double-click `MeoMeo-Windows-x64.exe` again.
 

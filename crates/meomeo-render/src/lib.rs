@@ -4,7 +4,9 @@ pub mod sprites;
 
 use meomeo_core::brain::{DESK_CANVAS_H, DESK_CANVAS_W, ROAM_CANVAS_H, ROAM_CANVAS_W};
 use meomeo_core::pose::{DeskSubPose, Facing, LeftPawMode, RightPawMode, RoamSubPose, ViewMode};
-use meomeo_core::{BubbleKind, DeskProp, HeadAccessory, KeyboardState, Pose, SkinId};
+use meomeo_core::{
+    BubbleKind, CustomPalette, DeskProp, HeadAccessory, KeyboardState, Pose, SkinId,
+};
 use tiny_skia::{Color, Paint, Pixmap, Transform};
 
 use props::{draw_bubble, rounded_rect_path};
@@ -14,7 +16,7 @@ use sprites::{
     ROAM_CELL_H, ROAM_CELL_W,
 };
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct DeskRenderOpts {
     pub show_key_popups: bool,
     pub show_kpm_badge: bool,
@@ -23,6 +25,8 @@ pub struct DeskRenderOpts {
     pub rgb_pulse: bool,
     pub head_accessory: HeadAccessory,
     pub desk_prop: DeskProp,
+    pub custom_palette: Option<CustomPalette>,
+    pub pomodoro_bar: Option<(f32, bool, String)>,
 }
 
 impl Default for DeskRenderOpts {
@@ -35,6 +39,8 @@ impl Default for DeskRenderOpts {
             rgb_pulse: true,
             head_accessory: HeadAccessory::None,
             desk_prop: DeskProp::None,
+            custom_palette: None,
+            pomodoro_bar: None,
         }
     }
 }
@@ -70,6 +76,8 @@ pub fn render_desk(
 
     let mut native = Pixmap::new(DESK_CELL_W, DESK_CELL_H)?;
     let sheet = desk_sheet();
+
+    let custom_pal = opts.custom_palette.as_ref();
 
     if draw_cat {
         let (body_col, body_row, flip_body, hunting, head_dx, head_dy, is_music) =
@@ -107,11 +115,12 @@ pub fn render_desk(
             flip_body,
             Some(50),
             skin,
+            custom_pal,
         );
 
         // Layer 2: Eyes + optional LED headphones overlay
         if is_music {
-            draw_relaxed_music_eyes(&mut native, skin, head_dx, head_dy);
+            draw_relaxed_music_eyes(&mut native, skin, custom_pal, head_dx, head_dy);
             composite_cell_onto(
                 &mut native,
                 sheet,
@@ -124,9 +133,10 @@ pub fn render_desk(
                 false,
                 None,
                 SkinId::Black,
+                None,
             );
         } else if pose.eye_open >= 0.25 && !matches!(pose.desk_sub, DeskSubPose::Dozing) {
-            draw_dynamic_desk_eyes(&mut native, skin, pose.gaze, hunting, flip_body);
+            draw_dynamic_desk_eyes(&mut native, skin, custom_pal, pose.gaze, hunting, flip_body);
         }
 
         // Optional head accessory layer (beanie skipped while wearing headphones)
@@ -150,6 +160,7 @@ pub fn render_desk(
                 flip_body,
                 Some(50),
                 SkinId::Black,
+                None,
             );
         }
     }
@@ -167,6 +178,7 @@ pub fn render_desk(
         false,
         None,
         SkinId::Black,
+        None,
     );
     if opts.rgb_pulse {
         animate_keyboard_rgb_strip(&mut native, opts.rgb_phase);
@@ -189,6 +201,7 @@ pub fn render_desk(
             false,
             None,
             SkinId::Black,
+            None,
         );
     }
 
@@ -210,6 +223,7 @@ pub fn render_desk(
             false,
             None,
             skin,
+            custom_pal,
         );
 
         // Layer 5: Viewer-right paw (raised with toe beans or slapping keyboard)
@@ -230,6 +244,7 @@ pub fn render_desk(
             false,
             None,
             skin,
+            custom_pal,
         );
     }
 
@@ -255,8 +270,76 @@ pub fn render_desk(
     if opts.show_kpm_badge {
         draw_kpm_badge(&mut pixmap, opts.kpm, tf);
     }
+    if let Some((progress, is_break, ref label)) = opts.pomodoro_bar {
+        draw_pomodoro_bar(&mut pixmap, progress, is_break, label, tf);
+    }
 
     Some(pixmap)
+}
+
+fn draw_pomodoro_bar(
+    pixmap: &mut Pixmap,
+    progress: f32,
+    is_break: bool,
+    label: &str,
+    tf: Transform,
+) {
+    let accent = if is_break {
+        Color::from_rgba8(92, 224, 136, 235)
+    } else {
+        Color::from_rgba8(244, 188, 68, 235)
+    };
+    let bar_x = 68.0;
+    let bar_y = 307.0;
+    let bar_w = 224.0;
+    if let Some(bg) = tiny_skia::Rect::from_xywh(bar_x, bar_y, bar_w, 3.0) {
+        let mut p = Paint {
+            anti_alias: false,
+            ..Default::default()
+        };
+        p.set_color(Color::from_rgba8(20, 22, 32, 200));
+        pixmap.fill_rect(bg, &p, tf, None);
+    }
+    let fill_w = (bar_w * progress.clamp(0.0, 1.0)).max(2.0);
+    if let Some(fg) = tiny_skia::Rect::from_xywh(bar_x, bar_y, fill_w, 3.0) {
+        let mut p = Paint {
+            anti_alias: false,
+            ..Default::default()
+        };
+        p.set_color(accent);
+        pixmap.fill_rect(fg, &p, tf, None);
+    }
+    let px = 78.0;
+    let py = 299.0;
+    let w = 36.0;
+    let h = 12.0;
+    if let Some(pill) = rounded_rect_path(px - w * 0.5, py - h * 0.5, w, h, 3.0) {
+        let mut p = Paint {
+            anti_alias: false,
+            ..Default::default()
+        };
+        p.set_color(Color::from_rgba8(20, 22, 32, 220));
+        pixmap.fill_path(&pill, &p, tiny_skia::FillRule::Winding, tf, None);
+        let mut sp = Paint {
+            anti_alias: false,
+            ..Default::default()
+        };
+        sp.set_color(accent);
+        let stroke = tiny_skia::Stroke {
+            width: 1.2,
+            ..Default::default()
+        };
+        pixmap.stroke_path(&pill, &sp, &stroke, tf, None);
+    }
+    font::draw_text_centered(
+        pixmap,
+        label,
+        px,
+        py + 0.5,
+        1.05,
+        Color::from_rgba8(244, 248, 255, 240),
+        tf,
+    );
 }
 
 fn animate_keyboard_rgb_strip(native: &mut Pixmap, phase: f32) {
@@ -387,6 +470,7 @@ fn draw_desk_key_popups(pixmap: &mut Pixmap, kb: &KeyboardState, tf: Transform) 
 pub fn render_roam(
     pose: &Pose,
     skin: SkinId,
+    custom_palette: Option<&CustomPalette>,
     bubble: BubbleKind,
     bubble_phase: f32,
     pixel_scale: f32,
@@ -445,6 +529,7 @@ pub fn render_roam(
         3.0,
         flip_x,
         skin,
+        custom_palette,
         tf,
     );
 

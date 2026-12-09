@@ -2,7 +2,7 @@
 
 [English](README.md) · **Tiếng Việt**
 
-Chú mèo pixel native siêu nhẹ cho Windows (~1.6 MB): ngồi sau bàn phím cơ RGB nằm ngang gõ bằng cả 2 tay theo thao tác thật của bạn khi làm việc hoặc chơi game — đeo tai nghe lắc lư nghe nhạc khi bạn nghỉ tay, và tự nhảy xuống đi dạo, nằm ngủ trên màn hình.
+Chú mèo pixel native siêu nhẹ cho Windows (~1.8 MB): ngồi sau bàn phím cơ RGB nằm ngang gõ bằng cả 2 tay theo thao tác thật của bạn khi làm việc hoặc chơi game — đeo tai nghe lắc lư nghe nhạc khi bạn nghỉ tay, và tự nhảy xuống đi dạo, nằm ngủ trên màn hình.
 
 <p align="center">
   <img src="docs/screenshots/desk_idle.png" width="30%" alt="MeoMeo ngồi bàn phím"/>
@@ -21,12 +21,13 @@ Chú mèo pixel native siêu nhẹ cho Windows (~1.6 MB): ngồi sau bàn phím 
 - **Gõ phím 2 tay theo thời gian thực** — đọc mã phần cứng qua Windows Raw Input (`RIDEV_INPUTSINK`) để mèo đập cả 2 chân lên bàn phím cơ RGB nằm ngang, hoạt động ổn định cả khi đang chơi game toàn màn hình.
 - **Hiện keycap & tổ hợp phím đầy đủ** — hiển thị nhãn phím lẻ và tổ hợp phím (`ALT+TAB`, `CTRL+SHIFT+S`, `WIN+D`, `WIN+R`, v.v.) kèm chặn lặp phím và chống kẹt modifier.
 - **Mắt nhìn theo chuột & săn mồi theo bên** — đồng tử mèo liếc mượt theo con trỏ chuột; lắc chuột nhanh để mèo nghiêng người về phía con trỏ với đôi mắt tròn long lanh.
-- **Đeo tai nghe LED nghe nhạc lắc lư** — sau 10 giây nghỉ tay (hoặc bật/tắt ngay trong menu), mèo đeo tai nghe chụp tai có LED và lắc lư theo nhịp ~110 BPM kèm nốt nhạc bay lên, thoát ngay khi gõ phím, click chuột hoặc săn mồi. Có thể tự chỉnh *Hành vi khi rảnh* giữa *Nghe nhạc rồi ngủ gật*, *Chỉ nghe nhạc* hoặc *Chỉ ngủ gật (Zzz)*.
-- **Tự động đi dạo trên desktop** — sau `N` phút không thao tác (mặc định 3 phút; chỉnh được 1/3/5/10/Không bao giờ), mèo nhảy khỏi bàn phím để đi dạo, ngồi, nằm cuộn bánh mì, liếm lông và cuộn tròn ngủ với bóng `Zzz`. Click vào mèo đang đi dạo để hiện tim, hoặc nắm kéo mèo đi chỗ khác.
+- **Đeo tai nghe LED, đèn RGB & đồng bộ nhạc hệ thống** — sau 10 giây nghỉ tay (hoặc bật/tắt ngay trong menu), mèo đeo tai nghe chụp tai có LED và lắc lư theo nhịp ~110 BPM kèm nốt nhạc bay lên, thoát ngay khi gõ phím, click chuột hoặc săn mồi. Có thể bật *Đồng bộ nhạc hệ thống* (Core Audio COM) để mèo tự phản ứng khi máy phát âm thanh, hoặc chỉnh *Hành vi khi rảnh* và *Hiệu ứng đèn phím RGB*.
+- **Tự động đi dạo & chế độ dọc Taskbar** — sau `N` phút không thao tác (mặc định 3 phút; chỉnh được 1/3/5/10/Không bao giờ), mèo nhảy khỏi bàn phím để đi dạo, ngồi, nằm cuộn bánh mì, liếm lông và cuộn tròn ngủ với bóng `Zzz`. Chọn *Vùng đi dạo* giữa *Toàn màn hình* hoặc *Dọc thanh Taskbar*; click vào mèo ở bàn phím hay khi đi dạo để hiện tim, hoặc nắm kéo tự do (tự động giữ mèo trong vùng màn hình khi đổi độ phân giải/tháo màn hình phụ).
 - **Tự chạy về khi bạn quay lại** — bấm phím bất kỳ hoặc click chuột thì mèo chạy về nhảy lên ghế ngay (chỉ di chuột nhẹ sẽ không làm phiền mèo).
-- **4 bộ lông & song ngữ Việt/Anh** — Mèo đen, Cam, Trắng, Mướp xám; giao diện Tiếng Việt / English.
+- **7 bộ lông có sẵn, phụ kiện ghép lớp & Skin tùy chỉnh** — Mèo đen, Cam, Trắng, Mướp xám, Tuxedo, Xiêm và Tam thể; đeo *Kính ngầu*, *Mũ len*, *Nơ xinh*, đặt *Ly cà phê* hoặc *Chậu cây nhỏ* trên bàn, hoặc thêm bảng màu `.toml` vào `%APPDATA%\MeoMeo\skins\`.
+- **Quyền riêng tư, chơi game & tập trung** — *Tự ẩn khi toàn màn hình* khi chơi game/xem phim, chỉnh *Độ mờ* (50%–100%), tắt/bật *Hiện phím bấm* khi chia sẻ màn hình, *Hiện tốc độ gõ (KPM)*, *Pomodoro (25/5)* kèm thông báo khay hệ thống, và *Đưa mèo về góc mặc định*.
 - **Click xuyên qua & điều khiển khay hệ thống** — vùng trong suốt tự động click xuyên; bật/tắt **Click xuyên hoàn toàn** bằng `Ctrl + Alt + Shift + M` hoặc mở lại file `.exe`.
-- **Tự động cập nhật an toàn** — kiểm tra GitHub Releases và đối chiếu mã kiểm tra SHA-256 trước khi cài.
+- **Tự động cập nhật an toàn** — kiểm tra GitHub Releases, xem trước tóm tắt thay đổi và đối chiếu mã kiểm tra SHA-256 trước khi cài.
 
 ## Tải về và sử dụng (Windows x64)
 
@@ -42,14 +43,15 @@ Chú mèo pixel native siêu nhẹ cho Windows (~1.6 MB): ngồi sau bàn phím 
 - **Chuột phải vào mèo**, bấm vào **biểu tượng khay hệ thống**, hoặc nhấn `Ctrl + Alt + Shift + M` để mở menu:
   - *Cho mèo đi dạo* / *Gọi mèo về bàn phím*
   - *Đeo tai nghe ngay* / *Tháo tai nghe*
-  - *Kích thước* (60% – 150%)
-  - *Thời gian rảnh đi dạo* (1 / 3 / 5 / 10 phút / Không bao giờ)
-  - *Hành vi khi rảnh* (*Nghe nhạc rồi ngủ gật* / *Chỉ nghe nhạc* / *Chỉ ngủ gật (Zzz)*)
-  - *Bộ lông (Skin)* (Đen, Cam, Trắng, Xám)
+  - *Đồng bộ nhạc hệ thống*
+  - *Bắt đầu Pomodoro (25/5)* / *Dừng Pomodoro*
+  - *Kích thước* (60% – 150%) & *Độ mờ* (50% – 100%)
+  - *Thời gian rảnh đi dạo* (1 / 3 / 5 / 10 phút / Không bao giờ), *Hành vi khi rảnh*, & *Vùng đi dạo* (*Toàn màn hình* / *Dọc thanh Taskbar*)
+  - *Bộ lông (Skin)* (7 mẫu có sẵn + *Skin tùy chỉnh* trong `%APPDATA%\MeoMeo\skins\`)
+  - *Phụ kiện đầu* (*Kính ngầu* / *Mũ len* / *Nơ xinh*) & *Đồ trên bàn* (*Ly cà phê* / *Chậu cây nhỏ*)
+  - *Tự ẩn khi toàn màn hình*, *Hiện phím bấm*, *Hiện tốc độ gõ (KPM)*, *Hiệu ứng đèn phím RGB*, & *Đưa mèo về góc mặc định*
   - *Ngôn ngữ* (Tiếng Việt / English)
-  - *Click xuyên hoàn toàn* (`Ctrl + Alt + Shift + M`)
-  - *Khởi động cùng Windows*
-  - *Kiểm tra cập nhật*
+  - *Click xuyên hoàn toàn* (`Ctrl + Alt + Shift + M`), *Khởi động cùng Windows*, *Kiểm tra cập nhật*
 - **Giữ chuột trái và kéo** để đặt mèo ở bất kỳ vị trí nào trên màn hình.
 - Khi đang bật *Click xuyên hoàn toàn*, có thể thoát bằng `Ctrl + Alt + Shift + M`, qua icon khay hệ thống, hoặc nháy đúp lại `MeoMeo-Windows-x64.exe`.
 

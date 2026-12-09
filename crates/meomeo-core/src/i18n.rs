@@ -71,6 +71,15 @@ pub enum Key {
     ShowKpmBadge,
     RgbKeyboardPulse,
     ResetPosition,
+    SyncSystemAudio,
+    PomodoroStart,
+    PomodoroStop,
+    PomodoroFocusDoneTitle,
+    PomodoroFocusDoneBody,
+    PomodoroBreakDoneTitle,
+    PomodoroBreakDoneBody,
+    CustomSkins,
+    CustomSkinNone,
 }
 
 pub fn t(lang: Lang, key: Key) -> &'static str {
@@ -227,5 +236,26 @@ pub fn t(lang: Lang, key: Key) -> &'static str {
 
         (Lang::Vi, Key::ResetPosition) => "Đưa mèo về góc mặc định",
         (Lang::En, Key::ResetPosition) => "Reset desk position",
+
+        (Lang::Vi, Key::SyncSystemAudio) => "Đồng bộ nhạc hệ thống",
+        (Lang::En, Key::SyncSystemAudio) => "Sync with system audio",
+
+        (Lang::Vi, Key::PomodoroStart) => "Bắt đầu Pomodoro (25/5)",
+        (Lang::En, Key::PomodoroStart) => "Start Pomodoro (25/5)",
+        (Lang::Vi, Key::PomodoroStop) => "Dừng Pomodoro",
+        (Lang::En, Key::PomodoroStop) => "Stop Pomodoro",
+        (Lang::Vi, Key::PomodoroFocusDoneTitle) => "Hết phiên tập trung!",
+        (Lang::En, Key::PomodoroFocusDoneTitle) => "Focus session complete!",
+        (Lang::Vi, Key::PomodoroFocusDoneBody) => "Mèo đi dạo nghỉ ngơi 5 phút nhé.",
+        (Lang::En, Key::PomodoroFocusDoneBody) => "Time for a 5-minute break.",
+        (Lang::Vi, Key::PomodoroBreakDoneTitle) => "Hết giờ nghỉ!",
+        (Lang::En, Key::PomodoroBreakDoneTitle) => "Break is over!",
+        (Lang::Vi, Key::PomodoroBreakDoneBody) => "Mèo đã quay lại bàn phím rồi.",
+        (Lang::En, Key::PomodoroBreakDoneBody) => "MeoMeo is back at the desk.",
+
+        (Lang::Vi, Key::CustomSkins) => "Skin tùy chỉnh",
+        (Lang::En, Key::CustomSkins) => "Custom skins",
+        (Lang::Vi, Key::CustomSkinNone) => "Mặc định (Dùng skin có sẵn)",
+        (Lang::En, Key::CustomSkinNone) => "None (Use built-in skin)",
     }
 }

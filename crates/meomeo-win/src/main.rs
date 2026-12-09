@@ -1,6 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 #[cfg(target_os = "windows")]
+mod audio_sync;
+#[cfg(target_os = "windows")]
 mod config_io;
 #[cfg(target_os = "windows")]
 mod layered;
@@ -16,13 +18,15 @@ mod win_app {
     use std::cell::RefCell;
     use std::fs::{create_dir_all, OpenOptions};
     use std::io::Write;
-    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+    use std::sync::Arc;
     use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
     use meomeo_core::brain::{DESK_CANVAS_H, DESK_CANVAS_W, ROAM_CANVAS_H, ROAM_CANVAS_W};
     use meomeo_core::{
-        t, ActiveWindow, CatBrain, Config, DeskIdleMode, DeskProp, DeskSubPose, Env, HeadAccessory,
-        Key, KeyboardState, Lang, Rect, Rng, RoamZone, ScreenPos, SkinId,
+        t, ActiveWindow, CatBrain, Config, CustomPalette, DeskIdleMode, DeskProp, DeskSubPose, Env,
+        HeadAccessory, Key, KeyboardState, Lang, PomodoroEvent, PomodoroTimer, Rect, Rng, RoamZone,
+        ScreenPos, SkinId,
     };
     use meomeo_render::{render_desk, render_roam, DeskRenderOpts};
     use windows::core::{w, PCWSTR};
@@ -47,8 +51,10 @@ mod win_app {
         WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
     };
 
+    use crate::audio_sync::spawn_audio_monitor;
     use crate::config_io::{
-        cleanup_old_exe, crash_log_path, load_config, save_config, set_launch_at_login,
+        cleanup_old_exe, crash_log_path, load_config, load_custom_skins, save_config,
+        set_launch_at_login,
     };
     use crate::layered::{
         clamp_pos_to_nearest_monitor, default_desk_pos, is_fullscreen_app_active,
@@ -56,17 +62,18 @@ mod win_app {
     };
     use crate::raw_input::{handle_raw_input, register_raw_input, sync_win32_modifiers};
     use crate::tray::{
-        add_tray_icon, remove_tray_icon, show_context_menu, update_tray_tip, CMD_ACC_BEANIE,
-        CMD_ACC_BOW, CMD_ACC_GLASSES, CMD_ACC_NONE, CMD_AUTO_HIDE_FULLSCREEN, CMD_CHECK_UPDATES,
-        CMD_FULL_CLICK_THROUGH, CMD_IDLE_1, CMD_IDLE_10, CMD_IDLE_3, CMD_IDLE_5,
-        CMD_IDLE_MODE_DOZE_ONLY, CMD_IDLE_MODE_MUSIC_DOZE, CMD_IDLE_MODE_MUSIC_ONLY,
-        CMD_IDLE_NEVER, CMD_LANG_EN, CMD_LANG_VI, CMD_LAUNCH_AT_LOGIN, CMD_OPACITY_100,
-        CMD_OPACITY_50, CMD_OPACITY_70, CMD_OPACITY_85, CMD_PROP_COFFEE, CMD_PROP_NONE,
-        CMD_PROP_PLANT, CMD_QUIT, CMD_RESET_POSITION, CMD_RGB_PULSE, CMD_ROAM_ZONE_FULL,
-        CMD_ROAM_ZONE_TASKBAR, CMD_SHOW_KEY_POPUPS, CMD_SHOW_KPM_BADGE, CMD_SIZE_100, CMD_SIZE_125,
-        CMD_SIZE_150, CMD_SIZE_60, CMD_SIZE_80, CMD_SKIN_BLACK, CMD_SKIN_CALICO, CMD_SKIN_GREY,
-        CMD_SKIN_ORANGE, CMD_SKIN_SIAMESE, CMD_SKIN_TUXEDO, CMD_SKIN_WHITE, CMD_TOGGLE_MUSIC,
-        CMD_TOGGLE_ROAM, WM_TRAYICON,
+        add_tray_icon, remove_tray_icon, show_context_menu, show_tray_balloon, update_tray_tip,
+        CMD_ACC_BEANIE, CMD_ACC_BOW, CMD_ACC_GLASSES, CMD_ACC_NONE, CMD_AUTO_HIDE_FULLSCREEN,
+        CMD_CHECK_UPDATES, CMD_CUSTOM_SKIN_BASE, CMD_CUSTOM_SKIN_NONE, CMD_FULL_CLICK_THROUGH,
+        CMD_IDLE_1, CMD_IDLE_10, CMD_IDLE_3, CMD_IDLE_5, CMD_IDLE_MODE_DOZE_ONLY,
+        CMD_IDLE_MODE_MUSIC_DOZE, CMD_IDLE_MODE_MUSIC_ONLY, CMD_IDLE_NEVER, CMD_LANG_EN,
+        CMD_LANG_VI, CMD_LAUNCH_AT_LOGIN, CMD_OPACITY_100, CMD_OPACITY_50, CMD_OPACITY_70,
+        CMD_OPACITY_85, CMD_PROP_COFFEE, CMD_PROP_NONE, CMD_PROP_PLANT, CMD_QUIT,
+        CMD_RESET_POSITION, CMD_RGB_PULSE, CMD_ROAM_ZONE_FULL, CMD_ROAM_ZONE_TASKBAR,
+        CMD_SHOW_KEY_POPUPS, CMD_SHOW_KPM_BADGE, CMD_SIZE_100, CMD_SIZE_125, CMD_SIZE_150,
+        CMD_SIZE_60, CMD_SIZE_80, CMD_SKIN_BLACK, CMD_SKIN_CALICO, CMD_SKIN_GREY, CMD_SKIN_ORANGE,
+        CMD_SKIN_SIAMESE, CMD_SKIN_TUXEDO, CMD_SKIN_WHITE, CMD_SYNC_SYSTEM_AUDIO, CMD_TOGGLE_MUSIC,
+        CMD_TOGGLE_POMODORO, CMD_TOGGLE_ROAM, WM_TRAYICON,
     };
     use crate::updater;
 
@@ -123,6 +130,10 @@ mod win_app {
         rgb_phase: f32,
         hidden_by_fullscreen: bool,
         last_fs_check: Instant,
+        audio_sync_enabled: Arc<AtomicBool>,
+        audio_active: Arc<AtomicBool>,
+        pomodoro: PomodoroTimer,
+        custom_skins: Vec<(String, CustomPalette)>,
 
         // Drag tracking
         dragging_desk: bool,
@@ -144,6 +155,7 @@ mod win_app {
         roam_show: Option<bool>,
         alpha: u8,
         new_timer_ms: Option<u32>,
+        balloon: Option<(&'static str, &'static str)>,
     }
 
     struct CommandEffects {
@@ -181,6 +193,14 @@ mod win_app {
         } else {
             false
         }
+    }
+
+    fn active_custom_palette(app: &AppState) -> Option<CustomPalette> {
+        let name = app.cfg.custom_skin.as_deref()?;
+        app.custom_skins
+            .iter()
+            .find(|(n, _)| n == name)
+            .map(|(_, pal)| *pal)
     }
 
     unsafe fn build_render_batch(app: &mut AppState) -> RenderBatch {
@@ -226,12 +246,17 @@ mod win_app {
                 roam_show,
                 alpha: 255,
                 new_timer_ms,
+                balloon: None,
             };
         }
 
         sync_win32_modifiers(&mut app.kb);
         app.kb.advance_popups(dt);
         let snap = app.kb.take_snapshot();
+
+        let pomo_ev = app.pomodoro.tick(dt);
+        let system_audio_active =
+            app.cfg.sync_system_audio && app.audio_active.load(Ordering::Relaxed);
 
         let pscale = desk_pixel_scale(app.desk_hwnd, &app.cfg);
         let desk_w = DESK_CANVAS_W * pscale;
@@ -262,11 +287,33 @@ mod win_app {
             idle_minutes: app.cfg.idle_minutes,
             desk_idle_mode: app.cfg.desk_idle_mode,
             roam_zone: app.cfg.roam_zone,
+            system_audio_active,
+            suppress_auto_roam: app.pomodoro.is_focusing(),
             scale: pscale,
             rng: &mut app.rng,
         };
 
+        let mut balloon = None;
+        match pomo_ev {
+            PomodoroEvent::FocusComplete => {
+                app.brain.send_roaming(&mut env);
+                balloon = Some((
+                    t(app.cfg.lang, Key::PomodoroFocusDoneTitle),
+                    t(app.cfg.lang, Key::PomodoroFocusDoneBody),
+                ));
+            }
+            PomodoroEvent::BreakComplete => {
+                app.brain.call_back();
+                balloon = Some((
+                    t(app.cfg.lang, Key::PomodoroBreakDoneTitle),
+                    t(app.cfg.lang, Key::PomodoroBreakDoneBody),
+                ));
+            }
+            PomodoroEvent::None => {}
+        }
+
         let frame = app.brain.tick(dt, &snap, &mut env);
+        let custom_palette = active_custom_palette(app);
 
         if app.cfg.rgb_keyboard_pulse {
             let rgb_speed = if snap.pressed_count > 0
@@ -286,6 +333,8 @@ mod win_app {
             rgb_pulse: app.cfg.rgb_keyboard_pulse,
             head_accessory: app.cfg.head_accessory,
             desk_prop: app.cfg.desk_prop,
+            custom_palette,
+            pomodoro_bar: app.pomodoro.status_bar(),
         };
         let alpha = (app.cfg.opacity * 255.0).round().clamp(102.0, 255.0) as u8;
 
@@ -309,6 +358,7 @@ mod win_app {
             if let Some(rpm) = render_roam(
                 &frame.pose,
                 app.cfg.skin,
+                custom_palette.as_ref(),
                 frame.bubble,
                 frame.bubble_phase,
                 pscale,
@@ -351,6 +401,7 @@ mod win_app {
             roam_show,
             alpha,
             new_timer_ms,
+            balloon,
         }
     }
 
@@ -377,6 +428,9 @@ mod win_app {
             if !batch.desk_hwnd.0.is_null() && IsWindow(batch.desk_hwnd).as_bool() {
                 SetTimer(batch.desk_hwnd, TIMER_ID, ms, None);
             }
+        }
+        if let Some((title, body)) = batch.balloon {
+            show_tray_balloon(batch.desk_hwnd, title, body);
         }
     }
 
@@ -423,6 +477,8 @@ mod win_app {
                             idle_minutes: app.cfg.idle_minutes,
                             desk_idle_mode: app.cfg.desk_idle_mode,
                             roam_zone: app.cfg.roam_zone,
+                            system_audio_active: false,
+                            suppress_auto_roam: app.pomodoro.is_focusing(),
                             scale: pscale,
                             rng: &mut app.rng,
                         };
@@ -430,6 +486,19 @@ mod win_app {
                     }
                 }
                 CMD_TOGGLE_MUSIC => app.brain.toggle_manual_music(),
+                CMD_SYNC_SYSTEM_AUDIO => {
+                    app.cfg.sync_system_audio = !app.cfg.sync_system_audio;
+                    app.audio_sync_enabled
+                        .store(app.cfg.sync_system_audio, Ordering::Relaxed);
+                }
+                CMD_TOGGLE_POMODORO => {
+                    if app.pomodoro.is_active() {
+                        app.pomodoro.stop();
+                    } else {
+                        app.pomodoro
+                            .start(app.cfg.pomodoro_focus_mins, app.cfg.pomodoro_break_mins);
+                    }
+                }
                 CMD_SIZE_60 => app.cfg.scale = 0.60,
                 CMD_SIZE_80 => app.cfg.scale = 0.80,
                 CMD_SIZE_100 => app.cfg.scale = 1.00,
@@ -471,13 +540,43 @@ mod win_app {
                 CMD_IDLE_MODE_DOZE_ONLY => {
                     app.cfg.desk_idle_mode = DeskIdleMode::DozeOnly;
                 }
-                CMD_SKIN_BLACK => app.cfg.skin = SkinId::Black,
-                CMD_SKIN_ORANGE => app.cfg.skin = SkinId::Orange,
-                CMD_SKIN_WHITE => app.cfg.skin = SkinId::White,
-                CMD_SKIN_GREY => app.cfg.skin = SkinId::Grey,
-                CMD_SKIN_TUXEDO => app.cfg.skin = SkinId::Tuxedo,
-                CMD_SKIN_SIAMESE => app.cfg.skin = SkinId::Siamese,
-                CMD_SKIN_CALICO => app.cfg.skin = SkinId::Calico,
+                CMD_SKIN_BLACK => {
+                    app.cfg.skin = SkinId::Black;
+                    app.cfg.custom_skin = None;
+                }
+                CMD_SKIN_ORANGE => {
+                    app.cfg.skin = SkinId::Orange;
+                    app.cfg.custom_skin = None;
+                }
+                CMD_SKIN_WHITE => {
+                    app.cfg.skin = SkinId::White;
+                    app.cfg.custom_skin = None;
+                }
+                CMD_SKIN_GREY => {
+                    app.cfg.skin = SkinId::Grey;
+                    app.cfg.custom_skin = None;
+                }
+                CMD_SKIN_TUXEDO => {
+                    app.cfg.skin = SkinId::Tuxedo;
+                    app.cfg.custom_skin = None;
+                }
+                CMD_SKIN_SIAMESE => {
+                    app.cfg.skin = SkinId::Siamese;
+                    app.cfg.custom_skin = None;
+                }
+                CMD_SKIN_CALICO => {
+                    app.cfg.skin = SkinId::Calico;
+                    app.cfg.custom_skin = None;
+                }
+                CMD_CUSTOM_SKIN_NONE => {
+                    app.cfg.custom_skin = None;
+                }
+                id if (CMD_CUSTOM_SKIN_BASE..CMD_CUSTOM_SKIN_BASE + 16).contains(&id) => {
+                    let idx = (id - CMD_CUSTOM_SKIN_BASE) as usize;
+                    if let Some((name, _)) = app.custom_skins.get(idx) {
+                        app.cfg.custom_skin = Some(name.clone());
+                    }
+                }
                 CMD_ACC_NONE => app.cfg.head_accessory = HeadAccessory::None,
                 CMD_ACC_GLASSES => app.cfg.head_accessory = HeadAccessory::Glasses,
                 CMD_ACC_BEANIE => app.cfg.head_accessory = HeadAccessory::Beanie,
@@ -568,6 +667,7 @@ mod win_app {
         if wake_msg != 0 && msg == wake_msg {
             let menu_info = try_with_app(|app| {
                 app.cfg.full_click_through = false;
+                app.custom_skins = load_custom_skins();
                 save_config(&app.cfg);
                 (
                     app.desk_hwnd,
@@ -575,12 +675,14 @@ mod win_app {
                     app.cfg.clone(),
                     app.brain.is_roaming_or_transitioning(),
                     app.brain.is_listening_music(),
+                    app.pomodoro.is_active(),
+                    app.custom_skins.clone(),
                 )
             });
-            if let Some((desk_hwnd, roam_hwnd, cfg, roaming, music)) = menu_info {
+            if let Some((desk_hwnd, roam_hwnd, cfg, roaming, music, pomo, cskins)) = menu_info {
                 set_click_through(desk_hwnd, false);
                 set_click_through(roam_hwnd, false);
-                show_context_menu(hwnd, &cfg, roaming, music);
+                show_context_menu(hwnd, &cfg, roaming, music, pomo, &cskins);
             }
             return LRESULT(0);
         }
@@ -600,6 +702,7 @@ mod win_app {
                 if wparam.0 as i32 == HOTKEY_ID {
                     let menu_info = try_with_app(|app| {
                         app.cfg.full_click_through = !app.cfg.full_click_through;
+                        app.custom_skins = load_custom_skins();
                         save_config(&app.cfg);
                         (
                             app.desk_hwnd,
@@ -608,12 +711,16 @@ mod win_app {
                             app.cfg.clone(),
                             app.brain.is_roaming_or_transitioning(),
                             app.brain.is_listening_music(),
+                            app.pomodoro.is_active(),
+                            app.custom_skins.clone(),
                         )
                     });
-                    if let Some((desk_hwnd, roam_hwnd, ct, cfg, roaming, music)) = menu_info {
+                    if let Some((desk_hwnd, roam_hwnd, ct, cfg, roaming, music, pomo, cskins)) =
+                        menu_info
+                    {
                         set_click_through(desk_hwnd, ct);
                         set_click_through(roam_hwnd, ct);
-                        show_context_menu(hwnd, &cfg, roaming, music);
+                        show_context_menu(hwnd, &cfg, roaming, music, pomo, &cskins);
                     }
                 }
                 LRESULT(0)
@@ -622,14 +729,17 @@ mod win_app {
                 let mouse_msg = (lparam.0 & 0xFFFF) as u32;
                 if mouse_msg == WM_RBUTTONUP || mouse_msg == WM_LBUTTONUP {
                     let menu_info = try_with_app(|app| {
+                        app.custom_skins = load_custom_skins();
                         (
                             app.cfg.clone(),
                             app.brain.is_roaming_or_transitioning(),
                             app.brain.is_listening_music(),
+                            app.pomodoro.is_active(),
+                            app.custom_skins.clone(),
                         )
                     });
-                    if let Some((cfg, roaming, music)) = menu_info {
-                        show_context_menu(hwnd, &cfg, roaming, music);
+                    if let Some((cfg, roaming, music, pomo, cskins)) = menu_info {
+                        show_context_menu(hwnd, &cfg, roaming, music, pomo, &cskins);
                     }
                 }
                 LRESULT(0)
@@ -717,14 +827,17 @@ mod win_app {
             }
             WM_RBUTTONUP => {
                 let menu_info = try_with_app(|app| {
+                    app.custom_skins = load_custom_skins();
                     (
                         app.cfg.clone(),
                         app.brain.is_roaming_or_transitioning(),
                         app.brain.is_listening_music(),
+                        app.pomodoro.is_active(),
+                        app.custom_skins.clone(),
                     )
                 });
-                if let Some((cfg, roaming, music)) = menu_info {
-                    show_context_menu(hwnd, &cfg, roaming, music);
+                if let Some((cfg, roaming, music, pomo, cskins)) = menu_info {
+                    show_context_menu(hwnd, &cfg, roaming, music, pomo, &cskins);
                 }
                 LRESULT(0)
             }
@@ -779,6 +892,8 @@ mod win_app {
                         idle_minutes: app.cfg.idle_minutes,
                         desk_idle_mode: app.cfg.desk_idle_mode,
                         roam_zone: app.cfg.roam_zone,
+                        system_audio_active: false,
+                        suppress_auto_roam: app.pomodoro.is_focusing(),
                         scale: pscale,
                         rng: &mut app.rng,
                     };
@@ -825,6 +940,8 @@ mod win_app {
                                 idle_minutes: app.cfg.idle_minutes,
                                 desk_idle_mode: app.cfg.desk_idle_mode,
                                 roam_zone: app.cfg.roam_zone,
+                                system_audio_active: false,
+                                suppress_auto_roam: app.pomodoro.is_focusing(),
                                 scale: pscale,
                                 rng: &mut app.rng,
                             };
@@ -873,6 +990,8 @@ mod win_app {
                                 idle_minutes: app.cfg.idle_minutes,
                                 desk_idle_mode: app.cfg.desk_idle_mode,
                                 roam_zone: app.cfg.roam_zone,
+                                system_audio_active: false,
+                                suppress_auto_roam: app.pomodoro.is_focusing(),
                                 scale: pscale,
                                 rng: &mut app.rng,
                             };
@@ -892,15 +1011,18 @@ mod win_app {
             }
             WM_RBUTTONUP => {
                 let menu_info = try_with_app(|app| {
+                    app.custom_skins = load_custom_skins();
                     (
                         app.desk_hwnd,
                         app.cfg.clone(),
                         app.brain.is_roaming_or_transitioning(),
                         app.brain.is_listening_music(),
+                        app.pomodoro.is_active(),
+                        app.custom_skins.clone(),
                     )
                 });
-                if let Some((desk_hwnd, cfg, roaming, music)) = menu_info {
-                    show_context_menu(desk_hwnd, &cfg, roaming, music);
+                if let Some((desk_hwnd, cfg, roaming, music, pomo, cskins)) = menu_info {
+                    show_context_menu(desk_hwnd, &cfg, roaming, music, pomo, &cskins);
                 }
                 LRESULT(0)
             }
@@ -1045,6 +1167,10 @@ mod win_app {
                     None
                 };
 
+            let audio_sync_enabled = Arc::new(AtomicBool::new(cfg.sync_system_audio));
+            let audio_active = spawn_audio_monitor(Arc::clone(&audio_sync_enabled));
+            let custom_skins = load_custom_skins();
+
             APP.with(|cell| {
                 *cell.borrow_mut() = Some(AppState {
                     cfg,
@@ -1061,6 +1187,10 @@ mod win_app {
                     rgb_phase: 0.0,
                     hidden_by_fullscreen: false,
                     last_fs_check: Instant::now(),
+                    audio_sync_enabled,
+                    audio_active,
+                    pomodoro: PomodoroTimer::default(),
+                    custom_skins,
                     dragging_desk: false,
                     desk_drag_moved: false,
                     desk_drag_start_cursor: (0, 0),

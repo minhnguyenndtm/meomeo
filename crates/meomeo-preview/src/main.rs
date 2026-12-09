@@ -197,7 +197,7 @@ fn main() {
             walk_phase: (i as f32) * std::f32::consts::FRAC_PI_2,
             ..Pose::default()
         };
-        if let Some(pm) = render_roam(&p, SkinId::Black, BubbleKind::None, 0.0, 2.0) {
+        if let Some(pm) = render_roam(&p, SkinId::Black, None, BubbleKind::None, 0.0, 2.0) {
             save_pixmap(&pm, &out_dir.join(format!("roam_walk_{i}.png")));
         }
     }
@@ -221,7 +221,7 @@ fn main() {
             eye_open,
             ..Pose::default()
         };
-        if let Some(pm) = render_roam(&p, SkinId::Orange, bubble, 0.4, 2.0) {
+        if let Some(pm) = render_roam(&p, SkinId::Orange, None, bubble, 0.4, 2.0) {
             save_pixmap(&pm, &out_dir.join(name));
         }
     }
@@ -282,6 +282,23 @@ fn main() {
         &acc_opts_2,
     ) {
         save_pixmap(&pm, &out_dir.join("desk_acc_beanie_plant.png"));
+    }
+
+    let pomo_opts = DeskRenderOpts {
+        pomodoro_bar: Some((0.65, false, "08:45".to_string())),
+        ..DeskRenderOpts::default()
+    };
+    if let Some(pm) = render_desk(
+        &idle_pose,
+        &kb_empty,
+        SkinId::Tuxedo,
+        true,
+        BubbleKind::None,
+        0.0,
+        2.0,
+        &pomo_opts,
+    ) {
+        save_pixmap(&pm, &out_dir.join("desk_pomodoro.png"));
     }
 
     // ListeningMusic pose across all 4 skins

@@ -2,7 +2,7 @@ use std::env;
 use std::fs;
 use std::path::PathBuf;
 
-use meomeo_core::{Config, Lang};
+use meomeo_core::{Config, CustomPalette, Lang};
 use windows::core::{w, PCWSTR};
 use windows::Win32::Globalization::GetUserDefaultUILanguage;
 use windows::Win32::System::Registry::{
@@ -26,6 +26,37 @@ pub fn config_path() -> PathBuf {
 
 pub fn crash_log_path() -> PathBuf {
     app_data_dir().join("crash.log")
+}
+
+pub fn skins_dir() -> PathBuf {
+    app_data_dir().join("skins")
+}
+
+pub fn load_custom_skins() -> Vec<(String, CustomPalette)> {
+    let dir = skins_dir();
+    let Ok(entries) = fs::read_dir(&dir) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for entry in entries.flatten() {
+        if out.len() >= 16 {
+            break;
+        }
+        let path = entry.path();
+        if path.extension().and_then(|e| e.to_str()) != Some("toml") {
+            continue;
+        }
+        let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        if let Ok(content) = fs::read_to_string(&path) {
+            if let Ok(pal) = CustomPalette::from_toml_str(&content) {
+                out.push((stem.to_string(), pal));
+            }
+        }
+    }
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out
 }
 
 pub fn default_system_lang() -> Lang {
