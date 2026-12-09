@@ -37,7 +37,7 @@ Chú mèo pixel native siêu nhẹ cho Windows (~2.1 MB): ngồi sau bàn phím 
 
 ## Tải về và sử dụng (Windows x64)
 
-1. Tải file `MeoMeo-Windows-x64.exe` (1 file duy nhất) — hoặc `MeoMeo-Windows-x64-Portable.zip` trên các bản phát hành có đính kèm gói Portable (bạn cũng có thể tự tạo file trống `meomeo.portable` cạnh file `.exe`) — tại trang [Latest Release](https://github.com/minhnguyenndtm/meomeo/releases/latest).
+1. Tải file `MeoMeo-Windows-x64.exe` (1 file duy nhất) hoặc `MeoMeo-Windows-x64-Portable.zip` (đóng gói sẵn `meomeo.portable`) tại trang [Latest Release](https://github.com/minhnguyenndtm/meomeo/releases/latest).
 2. Nháy đúp để chạy ngay (nằm gọn trong khay hệ thống). Manifest mẫu cho Scoop và Winget có sẵn trong thư mục `packaging/`.
 
 > **Lưu ý Windows SmartScreen:** Vì file `.exe` chưa mua chứng chỉ ký số thương mại, Windows SmartScreen có thể hiện cảnh báo *"Windows protected your PC"*. Bạn chỉ cần bấm **More info → Run anyway**.

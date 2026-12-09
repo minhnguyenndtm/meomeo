@@ -37,7 +37,7 @@ A tiny native Windows desktop pixel cat (~2.1 MB) that sits behind a horizontal 
 
 ## Download & Run (Windows x64)
 
-1. Download `MeoMeo-Windows-x64.exe` (single executable) — or `MeoMeo-Windows-x64-Portable.zip` when attached to a tagged release (you can also place an empty `meomeo.portable` file next to the `.exe`) — from the [Latest Release](https://github.com/minhnguyenndtm/meomeo/releases/latest).
+1. Download `MeoMeo-Windows-x64.exe` (single executable) or `MeoMeo-Windows-x64-Portable.zip` (pre-configured with `meomeo.portable`) from the [Latest Release](https://github.com/minhnguyenndtm/meomeo/releases/latest).
 2. Double-click to run (lives in the system tray). Scoop and Winget manifest templates are also provided in `packaging/`.
 
 > **Windows SmartScreen notice:** Because the binary is not commercially code-signed, Windows SmartScreen may show *"Windows protected your PC"*. Click **More info → Run anyway**.
