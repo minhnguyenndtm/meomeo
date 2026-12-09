@@ -337,12 +337,20 @@ def make_desk_bg_cell() -> Image.Image:
     for i, x in enumerate(range(kb_x0 + 2, kb_x1 - 1)):
         px[x, kb_y1 - 1] = (*rgb_cycle[(i // 5) % len(rgb_cycle)], 255)
 
-    # 4 integer-aligned rows of crisp mechanical keycaps (total inner width = 72 px: x = 14..86)
+    # 5 integer-aligned rows of crisp mechanical keycaps rotated 180 deg for the cat's
+    # physical perspective (cat sits behind desk facing viewer; inner width = 73 px: x = 14..86).
+    # Top-down pixel-art lighting is preserved (highlight on top, darker bevel on bottom).
     rows_spec = [
-        (50, [5] + [4] * 12 + [6], 0),
-        (55, [7] + [4] * 11 + [9], -1),
-        (60, [8] + [4] * 10 + [13], 11),
-        (65, [6, 6, 6, 25, 6, 6, 5, 5], -1),
+        # Row 1 (top, closest to cat paws): Spacebar row (mirrored L<->R)
+        (50, [5, 5, 6, 6, 26, 6, 6, 6], -1),
+        # Row 2: Shift row (mirrored L<->R: wider RShift left, 10 keys, LShift right)
+        (54, [12] + [4] * 10 + [10], -1),
+        # Row 3: Caps/Enter row (mirrored L<->R: bright white Enter left, 11 keys, Caps Lock right)
+        (58, [10] + [4] * 11 + [7], 0),
+        # Row 4: Tab row (mirrored L<->R: Backslash left, 12 keys, Tab right)
+        (62, [6] + [4] * 12 + [6], -1),
+        # Row 5 (bottom, closest to RGB strip): Esc/Number row (mirrored L<->R: Backspace bottom-left, 12 keys, bright white Esc bottom-right)
+        (66, [8] + [4] * 12 + [4], 13),
     ]
     for ry, widths, accent_idx in rows_spec:
         cx = 14
@@ -350,9 +358,8 @@ def make_desk_bg_cell() -> Image.Image:
             is_accent = idx == accent_idx
             for kx in range(cx, cx + kw):
                 px[kx, ry] = (*KB_WHITE, 255) if is_accent else (*KB_LIGHT, 255)
-                px[kx, ry + 1] = (*KB_WHITE, 255) if is_accent else (*KB_LIGHT, 255)
-                px[kx, ry + 2] = (*KB_LIGHT, 255) if is_accent else (*KB_MID, 255)
-                px[kx, ry + 3] = (*KB_MID, 255) if is_accent else (*KB_SHADOW, 255)
+                px[kx, ry + 1] = (*KB_WHITE, 255) if is_accent else (*KB_MID, 255)
+                px[kx, ry + 2] = (*KB_MID, 255) if is_accent else (*KB_SHADOW, 255)
             cx += kw + 1
 
     return img
