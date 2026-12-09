@@ -213,12 +213,13 @@ mod win_app {
             let gaze_qy = (pose.gaze.1 * 1.2).round().clamp(-1.0, 1.0) as i8;
             let left_paw = match pose.left_paw_mode {
                 LeftPawMode::Raised => 0,
-                LeftPawMode::SlapKeyboard => 1,
+                LeftPawMode::SlapOuter => 1,
+                LeftPawMode::SlapInner => 2,
             };
             let right_paw = match pose.right_paw_mode {
                 RightPawMode::Raised => 0,
-                RightPawMode::SlapKeyboardLeft => 1,
-                RightPawMode::SlapKeyboardRight => 2,
+                RightPawMode::SlapOuter => 1,
+                RightPawMode::SlapInner => 2,
             };
             let bubble_step = if bubble == BubbleKind::None {
                 0

@@ -300,10 +300,11 @@ impl Renderer {
         }
 
         if draw_cat {
-            // Layer 4: Viewer-left paw (raised with toe beans or slapping left half of keyboard)
+            // Layer 4: Viewer-left paw (raised with toe beans or slapping outer/inner left keys)
             let (l_col, l_row) = match pose.left_paw_mode {
                 LeftPawMode::Raised => (2, 1),
-                LeftPawMode::SlapKeyboard => (3, 1),
+                LeftPawMode::SlapOuter => (3, 1),
+                LeftPawMode::SlapInner => (3, 3),
             };
             composite_premul_cell_onto(
                 native,
@@ -319,11 +320,11 @@ impl Renderer {
                 None,
             );
 
-            // Layer 5: Viewer-right paw (raised with toe beans or slapping keyboard)
+            // Layer 5: Viewer-right paw (raised with toe beans or slapping inner/outer right keys)
             let (r_col, r_row) = match pose.right_paw_mode {
                 RightPawMode::Raised => (0, 2),
-                RightPawMode::SlapKeyboardLeft => (1, 2),
-                RightPawMode::SlapKeyboardRight => (2, 2),
+                RightPawMode::SlapInner => (1, 2),
+                RightPawMode::SlapOuter => (2, 2),
             };
             composite_premul_cell_onto(
                 native,
@@ -769,8 +770,8 @@ mod tests {
         let pose = Pose {
             desk_sub: DeskSubPose::Typing,
             gaze: (0.4, -0.3),
-            left_paw_mode: LeftPawMode::SlapKeyboard,
-            right_paw_mode: RightPawMode::SlapKeyboardRight,
+            left_paw_mode: LeftPawMode::SlapOuter,
+            right_paw_mode: RightPawMode::SlapOuter,
             ..Pose::default()
         };
 
@@ -1237,5 +1238,32 @@ mod tests {
             .data()
             .to_vec();
         assert_ne!(p0, p1);
+    }
+
+    #[test]
+    fn desk_paw_sprites_are_exact_mirror_images_across_x50() {
+        let sheet = desk_sheet();
+        for ((l_col, l_row), (r_col, r_row), label) in [
+            ((2, 1), (0, 2), "raised"),
+            ((3, 1), (2, 2), "slap_outer"),
+            ((3, 3), (1, 2), "slap_inner"),
+        ] {
+            let l_ox = l_col * DESK_CELL_W;
+            let l_oy = l_row * DESK_CELL_H;
+            let r_ox = r_col * DESK_CELL_W;
+            let r_oy = r_row * DESK_CELL_H;
+            for y in 0..DESK_CELL_H {
+                assert_eq!(sheet.pixel(l_ox, l_oy + y)[3], 0, "{label} left col 0");
+                assert_eq!(sheet.pixel(r_ox, r_oy + y)[3], 0, "{label} right col 0");
+                for x in 1..DESK_CELL_W {
+                    let mx = DESK_CELL_W - x;
+                    assert_eq!(
+                        sheet.pixel(l_ox + x, l_oy + y),
+                        sheet.pixel(r_ox + mx, r_oy + y),
+                        "{label} mismatch at ({x}, {y}) vs ({mx}, {y})"
+                    );
+                }
+            }
+        }
     }
 }

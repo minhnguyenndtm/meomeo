@@ -95,8 +95,8 @@ fn run_bench() {
     let desk_pose = Pose {
         desk_sub: DeskSubPose::Typing,
         gaze: (0.4, 0.5),
-        left_paw_mode: LeftPawMode::SlapKeyboard,
-        right_paw_mode: RightPawMode::SlapKeyboardRight,
+        left_paw_mode: LeftPawMode::SlapOuter,
+        right_paw_mode: RightPawMode::SlapOuter,
         ..Pose::default()
     };
     let mut desk_opts = DeskRenderOpts {
@@ -200,8 +200,8 @@ fn main() {
     let typing_pose = Pose {
         desk_sub: DeskSubPose::Typing,
         gaze: (0.4, 0.5),
-        left_paw_mode: LeftPawMode::SlapKeyboard,
-        right_paw_mode: RightPawMode::SlapKeyboardRight,
+        left_paw_mode: LeftPawMode::SlapOuter,
+        right_paw_mode: RightPawMode::SlapOuter,
         ..Pose::default()
     };
     if let Some(pm) = render_desk(
@@ -220,7 +220,7 @@ fn main() {
         desk_sub: DeskSubPose::Typing,
         gaze: (-0.3, 0.5),
         left_paw_mode: LeftPawMode::Raised,
-        right_paw_mode: RightPawMode::SlapKeyboardLeft,
+        right_paw_mode: RightPawMode::SlapInner,
         ..Pose::default()
     };
     if let Some(pm) = render_desk(
@@ -234,6 +234,47 @@ fn main() {
         &default_opts,
     ) {
         save_pixmap(&pm, &out_dir.join("desk_typing_alt.png"));
+    }
+    for (fname, left_mode, right_mode) in [
+        (
+            "desk_typing_left_outer.png",
+            LeftPawMode::SlapOuter,
+            RightPawMode::Raised,
+        ),
+        (
+            "desk_typing_left_inner.png",
+            LeftPawMode::SlapInner,
+            RightPawMode::Raised,
+        ),
+        (
+            "desk_typing_right_outer.png",
+            LeftPawMode::Raised,
+            RightPawMode::SlapOuter,
+        ),
+        (
+            "desk_typing_both_inner.png",
+            LeftPawMode::SlapInner,
+            RightPawMode::SlapInner,
+        ),
+    ] {
+        let p = Pose {
+            desk_sub: DeskSubPose::Typing,
+            left_paw_mode: left_mode,
+            right_paw_mode: right_mode,
+            ..Pose::default()
+        };
+        if let Some(pm) = render_desk(
+            &p,
+            &kb,
+            SkinId::Black,
+            true,
+            BubbleKind::None,
+            0.0,
+            2.0,
+            &default_opts,
+        ) {
+            save_pixmap(&pm, &out_dir.join(fname));
+        }
     }
     let kpm_opts = DeskRenderOpts {
         show_kpm_badge: true,

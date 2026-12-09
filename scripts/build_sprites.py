@@ -475,10 +475,17 @@ def make_paw_cell(kind: str) -> Image.Image:
             opx[bx, by] = (*CAT_PINK_DARK, 255)
             opx[bx, by + 1] = (*CAT_PINK_LIGHT, 255)
         return out
-    elif kind == "left_slap_kb":
-        # Short chubby bongo-cat paw slapping straight down onto left side of horizontal keyboard
+    elif kind == "left_slap_outer":
+        # Short chubby bongo-cat paw slapping straight down onto outer-left keys (cx = 29)
         draw.rectangle([24, 43, 34, 51], fill=(*CAT_FUR_MID, 255))
         draw.ellipse([23, 46, 35, 56], fill=(*CAT_FUR_LIGHT, 255))
+        out = add_outline(fill, CAT_OUTLINE, 2)
+        strip_top_seam_outline(out, 43)
+        return out
+    elif kind == "left_slap_inner":
+        # Short chubby bongo-cat paw slapping straight down onto inner-left keys (cx = 38)
+        draw.rectangle([33, 43, 43, 51], fill=(*CAT_FUR_MID, 255))
+        draw.ellipse([32, 46, 44, 56], fill=(*CAT_FUR_LIGHT, 255))
         out = add_outline(fill, CAT_OUTLINE, 2)
         strip_top_seam_outline(out, 43)
         return out
@@ -497,15 +504,15 @@ def make_paw_cell(kind: str) -> Image.Image:
             opx[bx, by] = (*CAT_PINK_DARK, 255)
             opx[bx, by + 1] = (*CAT_PINK_LIGHT, 255)
         return out
-    elif kind == "right_slap_left":
-        # Short chubby bongo-cat paw slapping straight down onto center-right keys
+    elif kind == "right_slap_inner":
+        # Short chubby bongo-cat paw slapping straight down onto inner-right keys (cx = 62)
         draw.rectangle([57, 43, 67, 51], fill=(*CAT_FUR_MID, 255))
         draw.ellipse([56, 46, 68, 56], fill=(*CAT_FUR_LIGHT, 255))
         out = add_outline(fill, CAT_OUTLINE, 2)
         strip_top_seam_outline(out, 43)
         return out
-    elif kind == "right_slap_right":
-        # Short chubby bongo-cat paw slapping straight down onto right keys
+    elif kind == "right_slap_outer":
+        # Short chubby bongo-cat paw slapping straight down onto outer-right keys (cx = 71)
         draw.rectangle([66, 43, 76, 51], fill=(*CAT_FUR_MID, 255))
         draw.ellipse([65, 46, 77, 56], fill=(*CAT_FUR_LIGHT, 255))
         out = add_outline(fill, CAT_OUTLINE, 2)
@@ -513,6 +520,21 @@ def make_paw_cell(kind: str) -> Image.Image:
         return out
 
     return add_outline(fill, CAT_OUTLINE, 2)
+
+
+def verify_paw_mirror_symmetry(left_img: Image.Image, right_img: Image.Image, axis_x: int = 50) -> None:
+    w, h = left_img.size
+    assert right_img.size == (w, h)
+    lpx = left_img.load()
+    rpx = right_img.load()
+    for y in range(h):
+        assert lpx[0, y][3] == 0 and rpx[0, y][3] == 0, f"column 0 must be transparent at y={y}"
+        for x in range(1, w):
+            mx = 2 * axis_x - x
+            if lpx[x, y] != rpx[mx, y]:
+                raise AssertionError(
+                    f"paw mirror mismatch at ({x}, {y}) vs ({mx}, {y}): {lpx[x, y]} != {rpx[mx, y]}"
+                )
 
 
 def make_headphones_cell() -> Image.Image:
@@ -680,15 +702,20 @@ def build_desk() -> None:
         (0, 1): make_glasses_cell(),
         (1, 1): make_bow_cell(),
         (2, 1): make_paw_cell("left_raised"),
-        (3, 1): make_paw_cell("left_slap_kb"),
+        (3, 1): make_paw_cell("left_slap_outer"),
         (0, 2): make_paw_cell("right_raised"),
-        (1, 2): make_paw_cell("right_slap_left"),
-        (2, 2): make_paw_cell("right_slap_right"),
+        (1, 2): make_paw_cell("right_slap_inner"),
+        (2, 2): make_paw_cell("right_slap_outer"),
         (3, 2): make_headphones_cell(),
         (0, 3): make_beanie_cell(),
         (1, 3): make_coffee_mug_cell(),
         (2, 3): make_mini_plant_cell(),
+        (3, 3): make_paw_cell("left_slap_inner"),
     }
+
+    verify_paw_mirror_symmetry(cells[(2, 1)], cells[(0, 2)])
+    verify_paw_mirror_symmetry(cells[(3, 1)], cells[(2, 2)])
+    verify_paw_mirror_symmetry(cells[(3, 3)], cells[(1, 2)])
 
     for (c, r), cell in cells.items():
         sheet.paste(cell, (c * cell_w, r * cell_h), cell)

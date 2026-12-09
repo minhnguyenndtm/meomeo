@@ -1,6 +1,6 @@
 use crate::audio::{AudioReactiveOutput, AudioReactiveState, AudioTelemetry};
 use crate::config::{BeatSensitivity, DeskIdleMode, RoamZone};
-use crate::input::{InputSnapshot, PettingDetector, PettingOutput};
+use crate::input::{InputSnapshot, PawDepth, PawZone, PettingDetector, PettingOutput};
 use crate::math::{lerp, smoothstep, Rng, Spring};
 use crate::pose::{
     BubbleKind, DeskSubPose, Facing, LeftPawMode, Pose, RightPawMode, RoamSubPose, ViewMode,
@@ -27,6 +27,58 @@ const LASER_CHASE_SPEED_PX_S: f32 = 185.0;
 const POUNCE_TRIGGER_DIST_PX: f32 = 55.0;
 const POUNCE_DURATION_S: f32 = 0.55;
 const POUNCE_COOLDOWN_S: f32 = 1.2;
+const PAW_SLAP_HOLD_S: f32 = 0.12;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PawSide {
+    Left,
+    Right,
+}
+
+impl PawSide {
+    const fn opposite(self) -> Self {
+        match self {
+            Self::Left => Self::Right,
+            Self::Right => Self::Left,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct PawSlapState {
+    hold_s: f32,
+    depth: PawDepth,
+    rest_s: f32,
+}
+
+impl PawSlapState {
+    const fn new() -> Self {
+        Self {
+            hold_s: 0.0,
+            depth: PawDepth::Outer,
+            rest_s: 0.0,
+        }
+    }
+
+    fn advance(&mut self, dt: f32) {
+        self.hold_s = (self.hold_s - dt).max(0.0);
+        if self.hold_s > 0.0 {
+            self.rest_s = 0.0;
+        } else {
+            self.rest_s = (self.rest_s + dt).min(60.0);
+        }
+    }
+
+    fn trigger(&mut self, depth: PawDepth) {
+        self.hold_s = PAW_SLAP_HOLD_S;
+        self.depth = depth;
+        self.rest_s = 0.0;
+    }
+
+    fn is_slapping(&self) -> bool {
+        self.hold_s > 0.0
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PerchSurface {
@@ -228,9 +280,10 @@ pub struct CatBrain {
     tail_phase: f32,
     walk_phase: f32,
     groom_phase: f32,
-    left_kb_slap_s: f32,
-    right_kb_slap_s: f32,
-    last_key_pos_x: f32,
+    left_paw: PawSlapState,
+    right_paw: PawSlapState,
+    next_center_side: PawSide,
+    space_active_side: Option<PawSide>,
 
     // Roam position (top-left of RoamWindow in screen coords)
     roam_x: f32,
@@ -291,9 +344,10 @@ impl CatBrain {
             tail_phase: 0.0,
             walk_phase: 0.0,
             groom_phase: 0.0,
-            left_kb_slap_s: 0.0,
-            right_kb_slap_s: 0.0,
-            last_key_pos_x: 195.0,
+            left_paw: PawSlapState::new(),
+            right_paw: PawSlapState::new(),
+            next_center_side: PawSide::Left,
+            space_active_side: None,
             roam_x: 0.0,
             roam_y: 0.0,
             facing: Facing::Right,
@@ -757,21 +811,8 @@ impl CatBrain {
             self.desk_action_idle_s += dt;
         }
 
-        // Track two-paw typing slap timers (independent of mouse movement)
-        self.left_kb_slap_s = (self.left_kb_slap_s - dt).max(0.0);
-        self.right_kb_slap_s = (self.right_kb_slap_s - dt).max(0.0);
-        if snap.pressed_count > 0 {
-            let kx = snap.last_key_pos.map(|p| p.0).unwrap_or(195.0);
-            self.last_key_pos_x = kx;
-            if snap.active_key_positions.len() >= 2 {
-                self.left_kb_slap_s = 0.12;
-                self.right_kb_slap_s = 0.12;
-            } else if kx < 195.0 {
-                self.left_kb_slap_s = 0.12;
-            } else {
-                self.right_kb_slap_s = 0.12;
-            }
-        }
+        // Track two-paw typing slap timers symmetrically and independently
+        self.update_typing_paws(dt, snap);
 
         if matches!(self.state, BrainState::Desk(_)) {
             if self.mouse_speed_ema >= HUNT_ENTER_SPEED_PX_S {
@@ -803,6 +844,7 @@ impl CatBrain {
                     self.begin_leaving(env);
                 } else {
                     let has_input = snap.pressed_count > 0
+                        || !snap.paw_strokes.is_empty()
                         || snap.mouse_left_down
                         || snap.mouse_right_down
                         || snap.wake_action;
@@ -1248,6 +1290,60 @@ impl CatBrain {
         self.build_frame(dt, snap, env, pet_out)
     }
 
+    fn pick_center_paw_side(&mut self) -> PawSide {
+        let side = if (self.left_paw.rest_s - self.right_paw.rest_s).abs() > 1e-4 {
+            if self.left_paw.rest_s > self.right_paw.rest_s {
+                PawSide::Left
+            } else {
+                PawSide::Right
+            }
+        } else {
+            self.next_center_side
+        };
+        self.next_center_side = side.opposite();
+        side
+    }
+
+    fn trigger_paw(&mut self, side: PawSide, depth: PawDepth) {
+        match side {
+            PawSide::Left => self.left_paw.trigger(depth),
+            PawSide::Right => self.right_paw.trigger(depth),
+        }
+    }
+
+    fn update_typing_paws(&mut self, dt: f32, snap: &InputSnapshot) {
+        self.left_paw.advance(dt);
+        self.right_paw.advance(dt);
+
+        if let Some(depth) = snap.held_left_paw {
+            self.left_paw.trigger(depth);
+        }
+        if let Some(depth) = snap.held_right_paw {
+            self.right_paw.trigger(depth);
+        }
+        if !snap.space_held {
+            self.space_active_side = None;
+        } else if let Some(side) = self.space_active_side {
+            self.trigger_paw(side, PawDepth::Inner);
+        }
+
+        for &zone in &snap.paw_strokes {
+            match zone {
+                PawZone::LeftOuter => self.left_paw.trigger(PawDepth::Outer),
+                PawZone::LeftInner => self.left_paw.trigger(PawDepth::Inner),
+                PawZone::RightInner => self.right_paw.trigger(PawDepth::Inner),
+                PawZone::RightOuter => self.right_paw.trigger(PawDepth::Outer),
+                PawZone::Center => {
+                    let side = self.pick_center_paw_side();
+                    self.trigger_paw(side, PawDepth::Inner);
+                    if snap.space_held {
+                        self.space_active_side = Some(side);
+                    }
+                }
+            }
+        }
+    }
+
     fn update_blink(&mut self, dt: f32, env: &mut Env<'_>, dozing: bool) -> f32 {
         if dozing {
             return 0.0;
@@ -1353,17 +1449,19 @@ impl CatBrain {
                 };
 
                 let inactive_paws = matches!(mode, DeskMode::Dozing | DeskMode::ListeningMusic);
-                let left_paw_mode = if self.left_kb_slap_s > 0.0 && !inactive_paws {
-                    LeftPawMode::SlapKeyboard
+                let left_paw_mode = if self.left_paw.is_slapping() && !inactive_paws {
+                    match self.left_paw.depth {
+                        PawDepth::Outer => LeftPawMode::SlapOuter,
+                        PawDepth::Inner => LeftPawMode::SlapInner,
+                    }
                 } else {
                     LeftPawMode::Raised
                 };
 
-                let right_paw_mode = if self.right_kb_slap_s > 0.0 && !inactive_paws {
-                    if self.last_key_pos_x < 225.0 {
-                        RightPawMode::SlapKeyboardLeft
-                    } else {
-                        RightPawMode::SlapKeyboardRight
+                let right_paw_mode = if self.right_paw.is_slapping() && !inactive_paws {
+                    match self.right_paw.depth {
+                        PawDepth::Outer => RightPawMode::SlapOuter,
+                        PawDepth::Inner => RightPawMode::SlapInner,
                     }
                 } else {
                     RightPawMode::Raised
@@ -1445,6 +1543,8 @@ impl CatBrain {
                     bubble_phase,
                     high_activity: matches!(mode, DeskMode::Typing | DeskMode::Hunting)
                         || snap.any_activity
+                        || self.left_paw.is_slapping()
+                        || self.right_paw.is_slapping()
                         || self.blink_progress_s >= 0.0
                         || self.heart_remaining_s > 0.0
                         || pet_out.intensity > 0.02
@@ -1753,33 +1853,46 @@ mod tests {
     fn typing_uses_both_paws_regardless_of_mouse_move() {
         let mut rng = Rng::new(13);
         let mut brain = CatBrain::new();
-        // Press a left-side key -> left paw slaps keyboard
+        // Press a left-side outer key -> left paw slaps outer, right stays raised
         let left_key = InputSnapshot {
             pressed_count: 1,
-            last_key_pos: Some((140.0, 260.0)),
+            paw_strokes: vec![PawZone::LeftOuter],
+            held_left_paw: Some(PawDepth::Outer),
+            any_activity: true,
+            wake_action: true,
+            ..Default::default()
+        };
+        {
+            let mut env = test_env(&mut rng);
+            let f1 = brain.tick(0.016, &left_key, &mut env);
+            assert_eq!(f1.pose.left_paw_mode, LeftPawMode::SlapOuter);
+            assert_eq!(f1.pose.right_paw_mode, RightPawMode::Raised);
+        }
+
+        // Wait for hold timer to expire, then press a right-side outer key
+        let idle = InputSnapshot::default();
+        for _ in 0..10 {
+            let mut env = test_env(&mut rng);
+            brain.tick(0.016, &idle, &mut env);
+        }
+        let right_key = InputSnapshot {
+            pressed_count: 1,
+            paw_strokes: vec![PawZone::RightOuter],
+            held_right_paw: Some(PawDepth::Outer),
             any_activity: true,
             wake_action: true,
             ..Default::default()
         };
         let mut env = test_env(&mut rng);
-        let f1 = brain.tick(0.016, &left_key, &mut env);
-        assert_eq!(f1.pose.left_paw_mode, LeftPawMode::SlapKeyboard);
-
-        // Press a right-side key -> right paw slaps keyboard
-        let right_key = InputSnapshot {
-            pressed_count: 1,
-            last_key_pos: Some((250.0, 260.0)),
-            any_activity: true,
-            wake_action: true,
-            ..Default::default()
-        };
         let f2 = brain.tick(0.016, &right_key, &mut env);
-        assert_eq!(f2.pose.right_paw_mode, RightPawMode::SlapKeyboardRight);
+        assert_eq!(f2.pose.left_paw_mode, LeftPawMode::Raised);
+        assert_eq!(f2.pose.right_paw_mode, RightPawMode::SlapOuter);
 
-        // Moving mouse while typing left-side key still keeps left paw on keyboard
+        // Moving mouse while typing left-side inner key keeps left paw on inner keycaps
         let mouse_and_key = InputSnapshot {
             pressed_count: 1,
-            last_key_pos: Some((140.0, 260.0)),
+            paw_strokes: vec![PawZone::LeftInner],
+            held_left_paw: Some(PawDepth::Inner),
             mouse_dx: 12.0,
             mouse_dy: 4.0,
             any_activity: true,
@@ -1787,7 +1900,7 @@ mod tests {
             ..Default::default()
         };
         let f3 = brain.tick(0.016, &mouse_and_key, &mut env);
-        assert_eq!(f3.pose.left_paw_mode, LeftPawMode::SlapKeyboard);
+        assert_eq!(f3.pose.left_paw_mode, LeftPawMode::SlapInner);
     }
 
     #[test]
@@ -2331,5 +2444,248 @@ mod tests {
         }
         assert!(peak > 0.35, "expected petting intensity > 0.35, got {peak}");
         assert!(saw_heart);
+    }
+
+    #[test]
+    fn left_and_right_keys_activate_only_matching_paw_even_on_quick_tap() {
+        use crate::input::{InputEvent, KeyboardState};
+
+        let mut rng = Rng::new(601);
+        let mut brain = CatBrain::new();
+        let mut kb = KeyboardState::default();
+
+        // Quick tap on left inner key 'E' (KeyDown + KeyUp within one tick)
+        kb.push_event(InputEvent::KeyDown {
+            scan: 0x12,
+            vk: b'E' as u16,
+            extended: false,
+        });
+        kb.push_event(InputEvent::KeyUp {
+            scan: 0x12,
+            vk: b'E' as u16,
+            extended: false,
+        });
+        let snap_left = kb.take_snapshot();
+        let mut env = test_env(&mut rng);
+        let f_left = brain.tick(0.016, &snap_left, &mut env);
+        assert_eq!(f_left.pose.left_paw_mode, LeftPawMode::SlapInner);
+        assert_eq!(f_left.pose.right_paw_mode, RightPawMode::Raised);
+
+        // Let hold timer expire
+        for _ in 0..10 {
+            let mut env = test_env(&mut rng);
+            brain.tick(0.016, &InputSnapshot::default(), &mut env);
+        }
+
+        // Quick tap on right outer key 'Home' (POLL_CHORD_KEYS style)
+        kb.push_event(InputEvent::KeyDown {
+            scan: 0x47,
+            vk: 0x24,
+            extended: true,
+        });
+        kb.push_event(InputEvent::KeyUp {
+            scan: 0x47,
+            vk: 0x24,
+            extended: true,
+        });
+        let snap_right = kb.take_snapshot();
+        let mut env = test_env(&mut rng);
+        let f_right = brain.tick(0.016, &snap_right, &mut env);
+        assert_eq!(f_right.pose.left_paw_mode, LeftPawMode::Raised);
+        assert_eq!(f_right.pose.right_paw_mode, RightPawMode::SlapOuter);
+    }
+
+    #[test]
+    fn space_alternates_evenly_and_prefers_longer_resting_paw() {
+        use crate::input::{InputEvent, KeyboardState};
+
+        let mut rng = Rng::new(602);
+        let mut brain = CatBrain::new();
+        let mut kb = KeyboardState::default();
+
+        let mut left_hits = 0usize;
+        let mut right_hits = 0usize;
+        for _ in 0..10 {
+            kb.push_event(InputEvent::KeyDown {
+                scan: 0x39,
+                vk: 0x20,
+                extended: false,
+            });
+            kb.push_event(InputEvent::KeyUp {
+                scan: 0x39,
+                vk: 0x20,
+                extended: false,
+            });
+            let snap = kb.take_snapshot();
+            let mut env = test_env(&mut rng);
+            let f = brain.tick(0.016, &snap, &mut env);
+            match (f.pose.left_paw_mode, f.pose.right_paw_mode) {
+                (LeftPawMode::SlapInner, RightPawMode::Raised) => left_hits += 1,
+                (LeftPawMode::Raised, RightPawMode::SlapInner) => right_hits += 1,
+                other => panic!("unexpected paw modes on Space tap: {other:?}"),
+            }
+            for _ in 0..10 {
+                let mut env = test_env(&mut rng);
+                brain.tick(0.016, &InputSnapshot::default(), &mut env);
+            }
+        }
+        assert_eq!(left_hits, 5);
+        assert_eq!(right_hits, 5);
+
+        // Hold Space across several ticks -> stays on the same chosen paw without flip-flopping
+        kb.push_event(InputEvent::KeyDown {
+            scan: 0x39,
+            vk: 0x20,
+            extended: false,
+        });
+        let first_snap = kb.take_snapshot();
+        let mut env = test_env(&mut rng);
+        let first = brain.tick(0.016, &first_snap, &mut env);
+        let held_is_left = first.pose.left_paw_mode == LeftPawMode::SlapInner;
+        for _ in 0..5 {
+            let hold_snap = kb.take_snapshot();
+            let mut env = test_env(&mut rng);
+            let f = brain.tick(0.016, &hold_snap, &mut env);
+            if held_is_left {
+                assert_eq!(f.pose.left_paw_mode, LeftPawMode::SlapInner);
+                assert_eq!(f.pose.right_paw_mode, RightPawMode::Raised);
+            } else {
+                assert_eq!(f.pose.left_paw_mode, LeftPawMode::Raised);
+                assert_eq!(f.pose.right_paw_mode, RightPawMode::SlapInner);
+            }
+        }
+        kb.push_event(InputEvent::KeyUp {
+            scan: 0x39,
+            vk: 0x20,
+            extended: false,
+        });
+        let _ = kb.take_snapshot();
+        for _ in 0..10 {
+            let mut env = test_env(&mut rng);
+            brain.tick(0.016, &InputSnapshot::default(), &mut env);
+        }
+
+        // After a left-side burst, Space chooses the longer-resting right paw
+        kb.push_event(InputEvent::KeyDown {
+            scan: 0x1E,
+            vk: b'A' as u16,
+            extended: false,
+        });
+        kb.push_event(InputEvent::KeyUp {
+            scan: 0x1E,
+            vk: b'A' as u16,
+            extended: false,
+        });
+        let burst_snap = kb.take_snapshot();
+        {
+            let mut env = test_env(&mut rng);
+            brain.tick(0.016, &burst_snap, &mut env);
+        }
+        for _ in 0..10 {
+            let mut env = test_env(&mut rng);
+            brain.tick(0.016, &InputSnapshot::default(), &mut env);
+        }
+
+        kb.push_event(InputEvent::KeyDown {
+            scan: 0x39,
+            vk: 0x20,
+            extended: false,
+        });
+        kb.push_event(InputEvent::KeyUp {
+            scan: 0x39,
+            vk: 0x20,
+            extended: false,
+        });
+        let space_after_left = kb.take_snapshot();
+        let mut env = test_env(&mut rng);
+        let f_after = brain.tick(0.016, &space_after_left, &mut env);
+        assert_eq!(f_after.pose.left_paw_mode, LeftPawMode::Raised);
+        assert_eq!(f_after.pose.right_paw_mode, RightPawMode::SlapInner);
+    }
+
+    #[test]
+    fn simultaneous_two_side_chord_activates_both_paws_independently() {
+        use crate::input::{InputEvent, KeyboardState};
+
+        let mut rng = Rng::new(603);
+        let mut brain = CatBrain::new();
+        let mut kb = KeyboardState::default();
+
+        // Hold LeftControl + tap 'K' (RightInner) in the same frame
+        kb.push_event(InputEvent::KeyDown {
+            scan: 0x1D,
+            vk: 0xA2,
+            extended: false,
+        });
+        kb.push_event(InputEvent::KeyDown {
+            scan: 0x25,
+            vk: b'K' as u16,
+            extended: false,
+        });
+        let snap1 = kb.take_snapshot();
+        let mut env = test_env(&mut rng);
+        let f1 = brain.tick(0.016, &snap1, &mut env);
+        assert_eq!(f1.pose.left_paw_mode, LeftPawMode::SlapOuter);
+        assert_eq!(f1.pose.right_paw_mode, RightPawMode::SlapInner);
+
+        // Release 'K' while LeftControl stays held -> right paw raises after cooldown, left stays down
+        kb.push_event(InputEvent::KeyUp {
+            scan: 0x25,
+            vk: b'K' as u16,
+            extended: false,
+        });
+        for _ in 0..10 {
+            let snap = kb.take_snapshot();
+            let mut env = test_env(&mut rng);
+            brain.tick(0.016, &snap, &mut env);
+        }
+        let snap2 = kb.take_snapshot();
+        let mut env = test_env(&mut rng);
+        let f2 = brain.tick(0.016, &snap2, &mut env);
+        assert_eq!(f2.pose.left_paw_mode, LeftPawMode::SlapOuter);
+        assert_eq!(f2.pose.right_paw_mode, RightPawMode::Raised);
+    }
+
+    #[test]
+    fn left_and_right_paws_have_identical_hold_and_raise_timing() {
+        fn count_slap_ticks(zone: PawZone) -> usize {
+            let mut rng = Rng::new(604);
+            let mut brain = CatBrain::new();
+            let tap = InputSnapshot {
+                paw_strokes: vec![zone],
+                any_activity: true,
+                wake_action: true,
+                ..Default::default()
+            };
+            let mut env = test_env(&mut rng);
+            let f0 = brain.tick(0.016, &tap, &mut env);
+            let mut ticks = 0usize;
+            if f0.pose.left_paw_mode != LeftPawMode::Raised
+                || f0.pose.right_paw_mode != RightPawMode::Raised
+            {
+                ticks += 1;
+            }
+            for _ in 0..30 {
+                let mut env = test_env(&mut rng);
+                let f = brain.tick(0.016, &InputSnapshot::default(), &mut env);
+                if f.pose.left_paw_mode != LeftPawMode::Raised
+                    || f.pose.right_paw_mode != RightPawMode::Raised
+                {
+                    ticks += 1;
+                } else {
+                    break;
+                }
+            }
+            ticks
+        }
+
+        let lo = count_slap_ticks(PawZone::LeftOuter);
+        let ro = count_slap_ticks(PawZone::RightOuter);
+        let li = count_slap_ticks(PawZone::LeftInner);
+        let ri = count_slap_ticks(PawZone::RightInner);
+        assert!(lo > 0);
+        assert_eq!(lo, ro);
+        assert_eq!(lo, li);
+        assert_eq!(li, ri);
     }
 }

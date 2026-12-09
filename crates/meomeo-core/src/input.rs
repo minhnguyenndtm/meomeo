@@ -69,6 +69,27 @@ pub enum PhysicalKey {
     Grave,
     RightControl,
     Delete,
+    Insert,
+    Home,
+    End,
+    PageUp,
+    PageDown,
+    NumLock,
+    Numpad0,
+    Numpad1,
+    Numpad2,
+    Numpad3,
+    Numpad4,
+    Numpad5,
+    Numpad6,
+    Numpad7,
+    Numpad8,
+    Numpad9,
+    NumpadDecimal,
+    NumpadAdd,
+    NumpadSubtract,
+    NumpadMultiply,
+    NumpadDivide,
     F1,
     F2,
     F3,
@@ -102,6 +123,27 @@ impl PhysicalKey {
             Self::Equal => "=",
             Self::Backspace => "BK",
             Self::Delete => "DEL",
+            Self::Insert => "INS",
+            Self::Home => "HOME",
+            Self::End => "END",
+            Self::PageUp => "PGUP",
+            Self::PageDown => "PGDN",
+            Self::NumLock => "NUM",
+            Self::Numpad0 => "NP0",
+            Self::Numpad1 => "NP1",
+            Self::Numpad2 => "NP2",
+            Self::Numpad3 => "NP3",
+            Self::Numpad4 => "NP4",
+            Self::Numpad5 => "NP5",
+            Self::Numpad6 => "NP6",
+            Self::Numpad7 => "NP7",
+            Self::Numpad8 => "NP8",
+            Self::Numpad9 => "NP9",
+            Self::NumpadDecimal => "NP.",
+            Self::NumpadAdd => "NP+",
+            Self::NumpadSubtract => "NP-",
+            Self::NumpadMultiply => "MUL",
+            Self::NumpadDivide => "NP/",
             Self::Tab => "TAB",
             Self::Q => "Q",
             Self::W => "W",
@@ -181,7 +223,26 @@ impl PhysicalKey {
     pub fn visual_key(self) -> PhysicalKey {
         match self {
             Self::Grave => Self::Escape,
-            Self::Delete => Self::Backspace,
+            Self::Delete | Self::Insert => Self::Backspace,
+            Self::Home | Self::PageUp => Self::Equal,
+            Self::End
+            | Self::PageDown
+            | Self::NumLock
+            | Self::Numpad0
+            | Self::Numpad1
+            | Self::Numpad2
+            | Self::Numpad3
+            | Self::Numpad4
+            | Self::Numpad5
+            | Self::Numpad6
+            | Self::Numpad7
+            | Self::Numpad8
+            | Self::Numpad9
+            | Self::NumpadDecimal
+            | Self::NumpadAdd
+            | Self::NumpadSubtract
+            | Self::NumpadMultiply
+            | Self::NumpadDivide => Self::Enter,
             Self::RightControl => Self::RightAlt,
             Self::F1 => Self::K1,
             Self::F2 => Self::K2,
@@ -199,19 +260,137 @@ impl PhysicalKey {
         }
     }
 
+    /// Screen-aligned paw zone for Desk mode typing.
+    ///
+    /// Left half keys map to the viewer-left paw (`LeftOuter` / `LeftInner`),
+    /// right half keys (including navigation cluster and Numpad) map to the
+    /// viewer-right paw (`RightInner` / `RightOuter`), and `Space` maps to `Center`.
+    pub fn paw_zone(self) -> PawZone {
+        match self {
+            Self::Escape
+            | Self::Grave
+            | Self::F1
+            | Self::F2
+            | Self::F3
+            | Self::K1
+            | Self::K2
+            | Self::Tab
+            | Self::Q
+            | Self::W
+            | Self::CapsLock
+            | Self::A
+            | Self::S
+            | Self::LeftShift
+            | Self::Z
+            | Self::X
+            | Self::LeftControl
+            | Self::LeftWin
+            | Self::LeftAlt => PawZone::LeftOuter,
+
+            Self::F4
+            | Self::F5
+            | Self::F6
+            | Self::K3
+            | Self::K4
+            | Self::K5
+            | Self::E
+            | Self::R
+            | Self::T
+            | Self::D
+            | Self::F
+            | Self::G
+            | Self::C
+            | Self::V
+            | Self::B => PawZone::LeftInner,
+
+            Self::F7
+            | Self::F8
+            | Self::F9
+            | Self::K6
+            | Self::K7
+            | Self::K8
+            | Self::Y
+            | Self::U
+            | Self::I
+            | Self::H
+            | Self::J
+            | Self::K
+            | Self::N
+            | Self::M
+            | Self::Comma => PawZone::RightInner,
+
+            Self::F10
+            | Self::F11
+            | Self::F12
+            | Self::K9
+            | Self::K0
+            | Self::Minus
+            | Self::Equal
+            | Self::Backspace
+            | Self::O
+            | Self::P
+            | Self::LeftBracket
+            | Self::RightBracket
+            | Self::Backslash
+            | Self::L
+            | Self::Semicolon
+            | Self::Quote
+            | Self::Enter
+            | Self::Period
+            | Self::Slash
+            | Self::RightShift
+            | Self::RightAlt
+            | Self::RightWin
+            | Self::RightControl
+            | Self::Insert
+            | Self::Delete
+            | Self::Home
+            | Self::End
+            | Self::PageUp
+            | Self::PageDown
+            | Self::ArrowUp
+            | Self::ArrowDown
+            | Self::ArrowLeft
+            | Self::ArrowRight
+            | Self::NumLock
+            | Self::Numpad0
+            | Self::Numpad1
+            | Self::Numpad2
+            | Self::Numpad3
+            | Self::Numpad4
+            | Self::Numpad5
+            | Self::Numpad6
+            | Self::Numpad7
+            | Self::Numpad8
+            | Self::Numpad9
+            | Self::NumpadDecimal
+            | Self::NumpadAdd
+            | Self::NumpadSubtract
+            | Self::NumpadMultiply
+            | Self::NumpadDivide => PawZone::RightOuter,
+
+            Self::Space => PawZone::Center,
+        }
+    }
+
     /// Maps Windows Raw Input hardware scancode (+ E0 flag) and VK fallback to `PhysicalKey`.
     pub fn from_windows_raw(scan: u16, extended: bool, vk: u16) -> Option<Self> {
         if extended {
             match scan {
                 0x1C => return Some(Self::Enter),
-                0x1D => return Some(Self::RightControl),
-                0x35 => return Some(Self::Slash),
+                0x1D | 0x5D => return Some(Self::RightControl),
+                0x35 => return Some(Self::NumpadDivide),
                 0x36 => return Some(Self::RightShift),
                 0x38 => return Some(Self::RightAlt),
+                0x47 => return Some(Self::Home),
                 0x48 => return Some(Self::ArrowUp),
+                0x49 => return Some(Self::PageUp),
                 0x4B => return Some(Self::ArrowLeft),
                 0x4D => return Some(Self::ArrowRight),
+                0x4F => return Some(Self::End),
                 0x50 => return Some(Self::ArrowDown),
+                0x51 => return Some(Self::PageDown),
+                0x52 => return Some(Self::Insert),
                 0x53 => return Some(Self::Delete),
                 0x5B => return Some(Self::LeftWin),
                 0x5C => return Some(Self::RightWin),
@@ -273,6 +452,7 @@ impl PhysicalKey {
                 0x34 => return Some(Self::Period),
                 0x35 => return Some(Self::Slash),
                 0x36 => return Some(Self::RightShift),
+                0x37 => return Some(Self::NumpadMultiply),
                 0x38 => return Some(Self::LeftAlt),
                 0x39 => return Some(Self::Space),
                 0x3A => return Some(Self::CapsLock),
@@ -286,25 +466,43 @@ impl PhysicalKey {
                 0x42 => return Some(Self::F8),
                 0x43 => return Some(Self::F9),
                 0x44 => return Some(Self::F10),
+                0x45 => return Some(Self::NumLock),
+                0x47 => return Some(Self::Numpad7),
+                0x48 => return Some(Self::Numpad8),
+                0x49 => return Some(Self::Numpad9),
+                0x4A => return Some(Self::NumpadSubtract),
+                0x4B => return Some(Self::Numpad4),
+                0x4C => return Some(Self::Numpad5),
+                0x4D => return Some(Self::Numpad6),
+                0x4E => return Some(Self::NumpadAdd),
+                0x4F => return Some(Self::Numpad1),
+                0x50 => return Some(Self::Numpad2),
+                0x51 => return Some(Self::Numpad3),
+                0x52 => return Some(Self::Numpad0),
+                0x53 => return Some(Self::NumpadDecimal),
                 0x57 => return Some(Self::F11),
                 0x58 => return Some(Self::F12),
-                0x47 => return Some(Self::K7),
-                0x48 => return Some(Self::K8),
-                0x49 => return Some(Self::K9),
-                0x4B => return Some(Self::K4),
-                0x4C => return Some(Self::K5),
-                0x4D => return Some(Self::K6),
-                0x4F => return Some(Self::K1),
-                0x50 => return Some(Self::K2),
-                0x51 => return Some(Self::K3),
-                0x52 => return Some(Self::K0),
-                0x53 => return Some(Self::Period),
                 _ => {}
             }
         }
 
         // Virtual key fallback
         match vk {
+            0x30..=0x39 => {
+                const DIGITS: [PhysicalKey; 10] = [
+                    PhysicalKey::K0,
+                    PhysicalKey::K1,
+                    PhysicalKey::K2,
+                    PhysicalKey::K3,
+                    PhysicalKey::K4,
+                    PhysicalKey::K5,
+                    PhysicalKey::K6,
+                    PhysicalKey::K7,
+                    PhysicalKey::K8,
+                    PhysicalKey::K9,
+                ];
+                Some(DIGITS[(vk - 0x30) as usize])
+            }
             0x41..=0x5A => {
                 const LETTERS: [PhysicalKey; 26] = [
                     PhysicalKey::A,
@@ -336,7 +534,41 @@ impl PhysicalKey {
                 ];
                 Some(LETTERS[(vk - 0x41) as usize])
             }
+            0x60..=0x69 => {
+                const NUMPAD_DIGITS: [PhysicalKey; 10] = [
+                    PhysicalKey::Numpad0,
+                    PhysicalKey::Numpad1,
+                    PhysicalKey::Numpad2,
+                    PhysicalKey::Numpad3,
+                    PhysicalKey::Numpad4,
+                    PhysicalKey::Numpad5,
+                    PhysicalKey::Numpad6,
+                    PhysicalKey::Numpad7,
+                    PhysicalKey::Numpad8,
+                    PhysicalKey::Numpad9,
+                ];
+                Some(NUMPAD_DIGITS[(vk - 0x60) as usize])
+            }
+            0x70..=0x7B => {
+                const F_KEYS: [PhysicalKey; 12] = [
+                    PhysicalKey::F1,
+                    PhysicalKey::F2,
+                    PhysicalKey::F3,
+                    PhysicalKey::F4,
+                    PhysicalKey::F5,
+                    PhysicalKey::F6,
+                    PhysicalKey::F7,
+                    PhysicalKey::F8,
+                    PhysicalKey::F9,
+                    PhysicalKey::F10,
+                    PhysicalKey::F11,
+                    PhysicalKey::F12,
+                ];
+                Some(F_KEYS[(vk - 0x70) as usize])
+            }
+            0x08 => Some(Self::Backspace),
             0x09 => Some(Self::Tab),
+            0x0D => Some(Self::Enter),
             0x10 => Some(if scan == 0x36 {
                 Self::RightShift
             } else {
@@ -352,26 +584,62 @@ impl PhysicalKey {
             } else {
                 Self::LeftAlt
             }),
+            0x14 => Some(Self::CapsLock),
             0x1B => Some(Self::Escape),
             0x20 => Some(Self::Space),
-            0x0D => Some(Self::Enter),
-            0x08 => Some(Self::Backspace),
-            0x2E => Some(Self::Delete),
+            0x21 => Some(Self::PageUp),
+            0x22 => Some(Self::PageDown),
+            0x23 => Some(Self::End),
+            0x24 => Some(Self::Home),
             0x25 => Some(Self::ArrowLeft),
             0x26 => Some(Self::ArrowUp),
             0x27 => Some(Self::ArrowRight),
             0x28 => Some(Self::ArrowDown),
+            0x2D => Some(Self::Insert),
+            0x2E => Some(Self::Delete),
             0x5B => Some(Self::LeftWin),
             0x5C => Some(Self::RightWin),
+            0x6A => Some(Self::NumpadMultiply),
+            0x6B => Some(Self::NumpadAdd),
+            0x6D => Some(Self::NumpadSubtract),
+            0x6E => Some(Self::NumpadDecimal),
+            0x6F => Some(Self::NumpadDivide),
+            0x90 => Some(Self::NumLock),
             0xA0 => Some(Self::LeftShift),
             0xA1 => Some(Self::RightShift),
             0xA2 => Some(Self::LeftControl),
             0xA3 => Some(Self::RightControl),
             0xA4 => Some(Self::LeftAlt),
             0xA5 => Some(Self::RightAlt),
+            0xBA => Some(Self::Semicolon),
+            0xBB => Some(Self::Equal),
+            0xBC => Some(Self::Comma),
+            0xBD => Some(Self::Minus),
+            0xBE => Some(Self::Period),
+            0xBF => Some(Self::Slash),
+            0xC0 => Some(Self::Grave),
+            0xDB => Some(Self::LeftBracket),
+            0xDC => Some(Self::Backslash),
+            0xDD => Some(Self::RightBracket),
+            0xDE => Some(Self::Quote),
             _ => None,
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PawDepth {
+    Outer,
+    Inner,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PawZone {
+    LeftOuter,
+    LeftInner,
+    RightInner,
+    RightOuter,
+    Center,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -607,6 +875,9 @@ pub struct KeyboardState {
     /// True if any input (including mouse move) happened since last tick (resets desk idle timer).
     pub any_activity: bool,
     pending_keystroke: bool,
+    pending_paw_strokes: Vec<PawZone>,
+    last_left_key: Option<PhysicalKey>,
+    last_right_key: Option<PhysicalKey>,
 }
 
 impl KeyboardState {
@@ -702,6 +973,15 @@ impl KeyboardState {
                     self.kpm.record_keystroke();
                     self.pending_keystroke = true;
                     self.last_pressed = Some(pk);
+                    let zone = pk.paw_zone();
+                    self.pending_paw_strokes.push(zone);
+                    match zone {
+                        PawZone::LeftOuter | PawZone::LeftInner => self.last_left_key = Some(pk),
+                        PawZone::RightInner | PawZone::RightOuter => {
+                            self.last_right_key = Some(pk);
+                        }
+                        PawZone::Center => {}
+                    }
                     let (kx, ky) = find_keycap(pk)
                         .map(|c| c.desk_center())
                         .unwrap_or((195.0, 265.0));
@@ -761,6 +1041,7 @@ impl KeyboardState {
                     self.total_keystrokes += 1;
                     self.kpm.record_keystroke();
                     self.pending_keystroke = true;
+                    self.pending_paw_strokes.push(PawZone::Center);
                 }
             }
             InputEvent::KeyUp { scan, vk, extended } => {
@@ -807,6 +1088,48 @@ impl KeyboardState {
         }
     }
 
+    fn held_left_paw_depth(&self) -> Option<PawDepth> {
+        if let Some(pk) = self.last_left_key {
+            if self.pressed_physical.contains(&pk) {
+                match pk.paw_zone() {
+                    PawZone::LeftOuter => return Some(PawDepth::Outer),
+                    PawZone::LeftInner => return Some(PawDepth::Inner),
+                    _ => {}
+                }
+            }
+        }
+        let mut saw_outer = false;
+        for &pk in &self.pressed_physical {
+            match pk.paw_zone() {
+                PawZone::LeftInner => return Some(PawDepth::Inner),
+                PawZone::LeftOuter => saw_outer = true,
+                _ => {}
+            }
+        }
+        saw_outer.then_some(PawDepth::Outer)
+    }
+
+    fn held_right_paw_depth(&self) -> Option<PawDepth> {
+        if let Some(pk) = self.last_right_key {
+            if self.pressed_physical.contains(&pk) {
+                match pk.paw_zone() {
+                    PawZone::RightOuter => return Some(PawDepth::Outer),
+                    PawZone::RightInner => return Some(PawDepth::Inner),
+                    _ => {}
+                }
+            }
+        }
+        let mut saw_outer = false;
+        for &pk in &self.pressed_physical {
+            match pk.paw_zone() {
+                PawZone::RightInner => return Some(PawDepth::Inner),
+                PawZone::RightOuter => saw_outer = true,
+                _ => {}
+            }
+        }
+        saw_outer.then_some(PawDepth::Outer)
+    }
+
     /// Extracts a snapshot for `CatBrain::tick` and clears per-tick deltas/flags.
     pub fn take_snapshot(&mut self) -> InputSnapshot {
         let mut active_keys: Vec<(f32, f32)> = self
@@ -823,6 +1146,10 @@ impl KeyboardState {
                 .and_then(find_keycap)
                 .map(|c| c.desk_center()),
             active_key_positions: active_keys,
+            paw_strokes: std::mem::take(&mut self.pending_paw_strokes),
+            held_left_paw: self.held_left_paw_depth(),
+            held_right_paw: self.held_right_paw_depth(),
+            space_held: self.pressed_physical.contains(&PhysicalKey::Space),
             mouse_dx: self.pending_mouse_dx,
             mouse_dy: self.pending_mouse_dy,
             mouse_left_down: self.mouse_left_down,
@@ -846,6 +1173,10 @@ pub struct InputSnapshot {
     pub pressed_count: usize,
     pub last_key_pos: Option<(f32, f32)>,
     pub active_key_positions: Vec<(f32, f32)>,
+    pub paw_strokes: Vec<PawZone>,
+    pub held_left_paw: Option<PawDepth>,
+    pub held_right_paw: Option<PawDepth>,
+    pub space_held: bool,
     pub mouse_dx: f32,
     pub mouse_dy: f32,
     pub mouse_left_down: bool,
@@ -1253,5 +1584,144 @@ mod tests {
         let calm = det.update(0.016, true, 0.0, 0.0, true);
         assert!(!calm.active);
         assert!(calm.intensity < 0.02);
+    }
+
+    #[test]
+    fn screen_aligned_paw_zones_cover_left_right_and_center() {
+        use PhysicalKey::*;
+
+        for k in [
+            Escape,
+            Grave,
+            F1,
+            F2,
+            F3,
+            K1,
+            K2,
+            Tab,
+            Q,
+            W,
+            CapsLock,
+            A,
+            S,
+            LeftShift,
+            Z,
+            X,
+            LeftControl,
+            LeftWin,
+            LeftAlt,
+        ] {
+            assert_eq!(k.paw_zone(), PawZone::LeftOuter, "{k:?}");
+        }
+
+        for k in [F4, F5, F6, K3, K4, K5, E, R, T, D, F, G, C, V, B] {
+            assert_eq!(k.paw_zone(), PawZone::LeftInner, "{k:?}");
+        }
+
+        for k in [F7, F8, F9, K6, K7, K8, Y, U, I, H, J, K, N, M, Comma] {
+            assert_eq!(k.paw_zone(), PawZone::RightInner, "{k:?}");
+        }
+
+        for k in [
+            F10,
+            F11,
+            F12,
+            K9,
+            K0,
+            Minus,
+            Equal,
+            Backspace,
+            O,
+            P,
+            LeftBracket,
+            RightBracket,
+            Backslash,
+            L,
+            Semicolon,
+            Quote,
+            Enter,
+            Period,
+            Slash,
+            RightShift,
+            RightAlt,
+            RightWin,
+            RightControl,
+            Insert,
+            Delete,
+            Home,
+            End,
+            PageUp,
+            PageDown,
+            ArrowUp,
+            ArrowDown,
+            ArrowLeft,
+            ArrowRight,
+            NumLock,
+            Numpad0,
+            Numpad1,
+            Numpad2,
+            Numpad3,
+            Numpad4,
+            Numpad5,
+            Numpad6,
+            Numpad7,
+            Numpad8,
+            Numpad9,
+            NumpadDecimal,
+            NumpadAdd,
+            NumpadSubtract,
+            NumpadMultiply,
+            NumpadDivide,
+        ] {
+            assert_eq!(k.paw_zone(), PawZone::RightOuter, "{k:?}");
+        }
+
+        assert_eq!(Space.paw_zone(), PawZone::Center);
+    }
+
+    #[test]
+    fn raw_input_distinguishes_numpad_and_navigation_from_left_top_row() {
+        // Top-row 1..5 -> Left half
+        assert_eq!(
+            PhysicalKey::from_windows_raw(0x02, false, b'1' as u16).map(PhysicalKey::paw_zone),
+            Some(PawZone::LeftOuter)
+        );
+        assert_eq!(
+            PhysicalKey::from_windows_raw(0x06, false, b'5' as u16).map(PhysicalKey::paw_zone),
+            Some(PawZone::LeftInner)
+        );
+
+        // Numpad 1..5 (even with NumLock off VK fallback or NumLock on VK_NUMPAD1..5) -> RightOuter
+        assert_eq!(
+            PhysicalKey::from_windows_raw(0x4F, false, 0x61),
+            Some(PhysicalKey::Numpad1)
+        );
+        assert_eq!(
+            PhysicalKey::from_windows_raw(0x4C, false, 0x65),
+            Some(PhysicalKey::Numpad5)
+        );
+        assert_eq!(
+            PhysicalKey::from_windows_raw(0x4F, false, 0x23).map(PhysicalKey::paw_zone),
+            Some(PawZone::RightOuter)
+        );
+        assert_eq!(
+            PhysicalKey::from_windows_raw(0x4C, false, 0x0C).map(PhysicalKey::paw_zone),
+            Some(PawZone::RightOuter)
+        );
+
+        // Extended navigation keys -> RightOuter
+        for (scan, vk, expected) in [
+            (0x52, 0x2D, PhysicalKey::Insert),
+            (0x47, 0x24, PhysicalKey::Home),
+            (0x4F, 0x23, PhysicalKey::End),
+            (0x49, 0x21, PhysicalKey::PageUp),
+            (0x51, 0x22, PhysicalKey::PageDown),
+            (0x35, 0x6F, PhysicalKey::NumpadDivide),
+        ] {
+            let pk = PhysicalKey::from_windows_raw(scan, true, vk).expect("extended key");
+            assert_eq!(pk, expected);
+            assert_eq!(pk.paw_zone(), PawZone::RightOuter);
+            assert!(find_keycap(pk).is_some());
+        }
     }
 }

@@ -18,8 +18,8 @@ pub use config::{
 };
 pub use i18n::{t, Key, Lang};
 pub use input::{
-    InputEvent, InputSnapshot, KeyPopup, KeyboardState, KpmTracker, MouseButton, PettingDetector,
-    PettingOutput, PhysicalKey,
+    InputEvent, InputSnapshot, KeyPopup, KeyboardState, KpmTracker, MouseButton, PawDepth, PawZone,
+    PettingDetector, PettingOutput, PhysicalKey,
 };
 pub use math::{Rng, Spring};
 pub use pomodoro::{

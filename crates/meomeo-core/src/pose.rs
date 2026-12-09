@@ -32,14 +32,15 @@ pub enum DeskSubPose {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LeftPawMode {
     Raised,
-    SlapKeyboard,
+    SlapOuter,
+    SlapInner,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RightPawMode {
     Raised,
-    SlapKeyboardLeft,
-    SlapKeyboardRight,
+    SlapOuter,
+    SlapInner,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
