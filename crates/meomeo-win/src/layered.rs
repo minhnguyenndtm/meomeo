@@ -154,3 +154,10 @@ pub unsafe fn work_area_at_point(x: i32, y: i32) -> Rect {
         h: 1040.0,
     }
 }
+
+pub unsafe fn clamp_pos_to_nearest_monitor(x: i32, y: i32, w: i32, h: i32) -> (i32, i32) {
+    let cx = x.saturating_add(w / 2);
+    let cy = y.saturating_add(h / 2);
+    let wa = work_area_at_point(cx, cy);
+    wa.clamp_window_pos(x, y, w, h)
+}

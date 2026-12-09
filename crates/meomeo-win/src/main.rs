@@ -42,8 +42,8 @@ mod win_app {
         CreateWindowExW, DefWindowProcW, DispatchMessageW, FindWindowW, GetCursorPos, GetMessageW,
         IsWindow, KillTimer, PostMessageW, PostQuitMessage, RegisterClassExW,
         RegisterWindowMessageW, SetTimer, ShowWindow, TranslateMessage, CS_HREDRAW, CS_VREDRAW,
-        MSG, SW_HIDE, SW_SHOWNOACTIVATE, WM_COMMAND, WM_DESTROY, WM_HOTKEY, WM_INPUT,
-        WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_RBUTTONUP, WM_TIMER, WNDCLASSEXW,
+        MSG, SW_HIDE, SW_SHOWNOACTIVATE, WM_COMMAND, WM_DESTROY, WM_DISPLAYCHANGE, WM_HOTKEY,
+        WM_INPUT, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_RBUTTONUP, WM_TIMER, WNDCLASSEXW,
         WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
     };
 
@@ -51,7 +51,8 @@ mod win_app {
         cleanup_old_exe, crash_log_path, load_config, save_config, set_launch_at_login,
     };
     use crate::layered::{
-        set_click_through, update_layered_pixmap, window_dpi_scale, work_area_at_point,
+        clamp_pos_to_nearest_monitor, set_click_through, update_layered_pixmap, window_dpi_scale,
+        work_area_at_point,
     };
     use crate::raw_input::{handle_raw_input, register_raw_input, sync_win32_modifiers};
     use crate::tray::{
@@ -154,6 +155,20 @@ mod win_app {
 
     unsafe fn desk_pixel_scale(hwnd: HWND, cfg: &Config) -> f32 {
         cfg.scale * window_dpi_scale(hwnd)
+    }
+
+    unsafe fn clamp_desk_pos_in_app(app: &mut AppState) -> bool {
+        let pscale = desk_pixel_scale(app.desk_hwnd, &app.cfg);
+        let desk_w = (DESK_CANVAS_W * pscale).round().max(1.0) as i32;
+        let desk_h = (DESK_CANVAS_H * pscale).round().max(1.0) as i32;
+        let (cx, cy) = clamp_pos_to_nearest_monitor(app.desk_x, app.desk_y, desk_w, desk_h);
+        if cx != app.desk_x || cy != app.desk_y {
+            app.desk_x = cx;
+            app.desk_y = cy;
+            true
+        } else {
+            false
+        }
     }
 
     unsafe fn build_render_batch(app: &mut AppState) -> RenderBatch {
@@ -387,6 +402,17 @@ mod win_app {
                 }
             }
             app.cfg.clamp();
+            if matches!(
+                cmd,
+                CMD_SIZE_60 | CMD_SIZE_80 | CMD_SIZE_100 | CMD_SIZE_125 | CMD_SIZE_150
+            ) && clamp_desk_pos_in_app(app)
+                && app.cfg.desk_pos.is_some()
+            {
+                app.cfg.desk_pos = Some(ScreenPos {
+                    x: app.desk_x,
+                    y: app.desk_y,
+                });
+            }
             save_config(&app.cfg);
             eff
         });
@@ -518,21 +544,44 @@ mod win_app {
                 LRESULT(0)
             }
             WM_LBUTTONUP => {
-                let was_dragging = try_with_app(|app| {
+                let (was_dragging, clamped) = try_with_app(|app| {
                     let d = app.dragging_desk;
+                    let mut clamped = false;
                     if d {
                         app.dragging_desk = false;
+                        clamped = clamp_desk_pos_in_app(app);
                         app.cfg.desk_pos = Some(ScreenPos {
                             x: app.desk_x,
                             y: app.desk_y,
                         });
                         save_config(&app.cfg);
                     }
-                    d
+                    (d, clamped)
                 })
-                .unwrap_or(false);
+                .unwrap_or((false, false));
                 if was_dragging {
                     let _ = ReleaseCapture();
+                    if clamped {
+                        tick_and_render();
+                    }
+                }
+                LRESULT(0)
+            }
+            WM_DISPLAYCHANGE => {
+                let moved = try_with_app(|app| {
+                    let changed = clamp_desk_pos_in_app(app);
+                    if changed && app.cfg.desk_pos.is_some() {
+                        app.cfg.desk_pos = Some(ScreenPos {
+                            x: app.desk_x,
+                            y: app.desk_y,
+                        });
+                        save_config(&app.cfg);
+                    }
+                    changed
+                })
+                .unwrap_or(false);
+                if moved {
+                    tick_and_render();
                 }
                 LRESULT(0)
             }
@@ -787,7 +836,7 @@ mod win_app {
             let wa = work_area_at_point(0, 0);
             let default_x = (wa.x + wa.w - DESK_CANVAS_W - 32.0).max(wa.x) as i32;
             let default_y = (wa.y + wa.h - DESK_CANVAS_H - 8.0).max(wa.y) as i32;
-            let (desk_x, desk_y) = cfg
+            let (raw_desk_x, raw_desk_y) = cfg
                 .desk_pos
                 .map(|p| (p.x, p.y))
                 .unwrap_or((default_x, default_y));
@@ -797,8 +846,8 @@ mod win_app {
                 DESK_CLASS,
                 w!("MeoMeo"),
                 WS_POPUP,
-                desk_x,
-                desk_y,
+                raw_desk_x,
+                raw_desk_y,
                 DESK_CANVAS_W as i32,
                 DESK_CANVAS_H as i32,
                 None,
@@ -808,6 +857,19 @@ mod win_app {
             ) else {
                 return;
             };
+
+            let init_pscale = desk_pixel_scale(desk_hwnd, &cfg);
+            let init_desk_w = (DESK_CANVAS_W * init_pscale).round().max(1.0) as i32;
+            let init_desk_h = (DESK_CANVAS_H * init_pscale).round().max(1.0) as i32;
+            let (desk_x, desk_y) =
+                clamp_pos_to_nearest_monitor(raw_desk_x, raw_desk_y, init_desk_w, init_desk_h);
+            if cfg.desk_pos.is_some() && (desk_x != raw_desk_x || desk_y != raw_desk_y) {
+                cfg.desk_pos = Some(ScreenPos {
+                    x: desk_x,
+                    y: desk_y,
+                });
+                save_config(&cfg);
+            }
 
             let Ok(roam_hwnd) = CreateWindowExW(
                 WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,

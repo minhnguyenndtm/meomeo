@@ -71,13 +71,6 @@ pub struct Pose {
     pub pupil_scale: f32,
     pub left_paw_mode: LeftPawMode,
     pub right_paw_mode: RightPawMode,
-    /// Desk canvas coordinates for viewer-right paw (cat's left paw, on keyboard).
-    pub desk_kb_paw: (f32, f32),
-    pub desk_kb_paw_press: f32,
-    /// Desk canvas coordinates for viewer-left paw (cat's right paw, on mouse).
-    pub desk_mouse_paw: (f32, f32),
-    /// Optional 3rd key hind-paw press target.
-    pub desk_hind_paw: Option<(f32, f32)>,
     /// Roam walk phase in radians.
     pub walk_phase: f32,
     /// Tail wag phase in radians and amplitude `[0, 1.5]`.
@@ -105,10 +98,6 @@ impl Default for Pose {
             pupil_scale: 1.0,
             left_paw_mode: LeftPawMode::Raised,
             right_paw_mode: RightPawMode::Raised,
-            desk_kb_paw: (212.0, 232.0),
-            desk_kb_paw_press: 0.0,
-            desk_mouse_paw: (76.0, 252.0),
-            desk_hind_paw: None,
             walk_phase: 0.0,
             tail_phase: 0.0,
             tail_amp: 0.35,

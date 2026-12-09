@@ -92,14 +92,12 @@ fn main() {
         vk: b'W' as u16,
         extended: false,
     });
-    let snap = kb.take_snapshot();
+    let _ = kb.take_snapshot();
     let typing_pose = Pose {
         desk_sub: DeskSubPose::Typing,
         gaze: (0.4, 0.5),
         left_paw_mode: LeftPawMode::SlapKeyboard,
         right_paw_mode: RightPawMode::SlapKeyboardRight,
-        desk_kb_paw: snap.last_key_pos.unwrap_or((220.0, 254.0)),
-        desk_kb_paw_press: 1.0,
         ..Pose::default()
     };
     if let Some(pm) = render_desk(

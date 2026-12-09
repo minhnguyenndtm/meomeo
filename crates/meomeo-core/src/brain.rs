@@ -34,6 +34,26 @@ impl Rect {
     pub fn center(&self) -> (f32, f32) {
         (self.x + self.w * 0.5, self.y + self.h * 0.5)
     }
+
+    /// Clamps a window's top-left `(x, y)` with size `(win_w, win_h)` so it stays
+    /// fully inside this work area (falling back to `(min_x, min_y)` if larger than the area).
+    pub fn clamp_window_pos(&self, x: i32, y: i32, win_w: i32, win_h: i32) -> (i32, i32) {
+        let min_x = self.x.round() as i32;
+        let min_y = self.y.round() as i32;
+        let max_x = (self.x + self.w).round() as i32 - win_w.max(1);
+        let max_y = (self.y + self.h).round() as i32 - win_h.max(1);
+        let cx = if max_x >= min_x {
+            x.clamp(min_x, max_x)
+        } else {
+            min_x
+        };
+        let cy = if max_y >= min_y {
+            y.clamp(min_y, max_y)
+        } else {
+            min_y
+        };
+        (cx, cy)
+    }
 }
 
 pub struct Env<'a> {
@@ -136,11 +156,6 @@ pub struct CatBrain {
     head_pitch: Spring,
     gaze_x: Spring,
     gaze_y: Spring,
-    kb_paw_x: Spring,
-    kb_paw_y: Spring,
-    kb_paw_press: Spring,
-    mouse_paw_x: Spring,
-    mouse_paw_y: Spring,
     body_squash: Spring,
     lie_intensity: Spring,
     pupil_scale: Spring,
@@ -153,9 +168,6 @@ pub struct CatBrain {
     tail_phase: f32,
     walk_phase: f32,
     groom_phase: f32,
-    mouse_offset_x: f32,
-    mouse_offset_y: f32,
-    typing_active_s: f32,
     left_kb_slap_s: f32,
     right_kb_slap_s: f32,
     last_key_pos_x: f32,
@@ -187,11 +199,6 @@ impl CatBrain {
             head_pitch: Spring::new(0.0),
             gaze_x: Spring::new(0.0),
             gaze_y: Spring::new(0.0),
-            kb_paw_x: Spring::new(212.0),
-            kb_paw_y: Spring::new(232.0),
-            kb_paw_press: Spring::new(0.0),
-            mouse_paw_x: Spring::new(76.0),
-            mouse_paw_y: Spring::new(252.0),
             body_squash: Spring::new(1.0),
             lie_intensity: Spring::new(0.0),
             pupil_scale: Spring::new(1.0),
@@ -202,9 +209,6 @@ impl CatBrain {
             tail_phase: 0.0,
             walk_phase: 0.0,
             groom_phase: 0.0,
-            mouse_offset_x: 0.0,
-            mouse_offset_y: 0.0,
-            typing_active_s: 0.0,
             left_kb_slap_s: 0.0,
             right_kb_slap_s: 0.0,
             last_key_pos_x: 195.0,
@@ -453,7 +457,6 @@ impl CatBrain {
         self.left_kb_slap_s = (self.left_kb_slap_s - dt).max(0.0);
         self.right_kb_slap_s = (self.right_kb_slap_s - dt).max(0.0);
         if snap.pressed_count > 0 {
-            self.typing_active_s = 0.75;
             let kx = snap.last_key_pos.map(|p| p.0).unwrap_or(195.0);
             self.last_key_pos_x = kx;
             if snap.active_key_positions.len() >= 2 {
@@ -464,8 +467,6 @@ impl CatBrain {
             } else {
                 self.right_kb_slap_s = 0.12;
             }
-        } else {
-            self.typing_active_s = (self.typing_active_s - dt).max(0.0);
         }
 
         if matches!(self.state, BrainState::Desk(_)) {
@@ -746,45 +747,6 @@ impl CatBrain {
                 self.gaze_x.step(target_gx, 14.0, dt);
                 self.gaze_y.step(target_gy, 14.0, dt);
 
-                // Keyboard paw (viewer-right / cat's left)
-                let (kb_tx, kb_ty, kb_press_t) = if let Some(pt) = snap.last_key_pos {
-                    if snap.pressed_count > 0 {
-                        (pt.0, pt.1 - 3.0, 1.0)
-                    } else {
-                        (pt.0, pt.1 - 10.0, 0.0)
-                    }
-                } else {
-                    (212.0, 234.0, 0.0)
-                };
-                let kx = self.kb_paw_x.step(kb_tx, 26.0, dt);
-                let ky = self.kb_paw_y.step(kb_ty, 26.0, dt);
-                let kpress = self.kb_paw_press.step(kb_press_t, 28.0, dt);
-
-                // Optional hind paw on 3+ simultaneous keys
-                let hind_paw = if snap.active_key_positions.len() >= 3 {
-                    Some(snap.active_key_positions[snap.active_key_positions.len() - 1])
-                } else {
-                    None
-                };
-
-                // Mouse paw (viewer-left / cat's right)
-                self.mouse_offset_x =
-                    (self.mouse_offset_x + snap.mouse_dx * 0.035).clamp(-10.0, 10.0);
-                self.mouse_offset_y =
-                    (self.mouse_offset_y + snap.mouse_dy * 0.035).clamp(-7.0, 7.0);
-                // Gently decay back to mouse pad center
-                self.mouse_offset_x *= (-dt * 4.5).exp();
-                self.mouse_offset_y *= (-dt * 4.5).exp();
-                let click_dip = if snap.mouse_left_down || snap.mouse_right_down {
-                    3.0
-                } else {
-                    0.0
-                };
-                let mx = self.mouse_paw_x.step(76.0 + self.mouse_offset_x, 22.0, dt);
-                let my = self
-                    .mouse_paw_y
-                    .step(252.0 + self.mouse_offset_y + click_dip, 22.0, dt);
-
                 // Hunting & posture springs
                 let target_squash = match mode {
                     DeskMode::Hunting => 0.80,
@@ -856,10 +818,6 @@ impl CatBrain {
                     pupil_scale: pupil,
                     left_paw_mode,
                     right_paw_mode,
-                    desk_kb_paw: (kx, ky),
-                    desk_kb_paw_press: kpress,
-                    desk_mouse_paw: (mx, my),
-                    desk_hind_paw: hind_paw,
                     walk_phase: 0.0,
                     tail_phase: self.tail_phase,
                     tail_amp: if mode == DeskMode::Hunting {
@@ -1310,5 +1268,40 @@ mod tests {
         brain.toggle_manual_music();
         assert!(!brain.is_listening_music());
         assert!(matches!(brain.state, BrainState::Desk(DeskMode::Idle)));
+    }
+
+    #[test]
+    fn clamp_window_pos_keeps_window_visible_on_primary_and_negative_monitors() {
+        let primary = Rect {
+            x: 0.0,
+            y: 0.0,
+            w: 1920.0,
+            h: 1040.0,
+        };
+        assert_eq!(primary.clamp_window_pos(2400, 900, 360, 320), (1560, 720));
+        assert_eq!(primary.clamp_window_pos(-120, -40, 360, 320), (0, 0));
+        assert_eq!(primary.clamp_window_pos(800, 400, 360, 320), (800, 400));
+
+        // Secondary monitor to the left of primary (negative coordinates)
+        let left_mon = Rect {
+            x: -1920.0,
+            y: 0.0,
+            w: 1920.0,
+            h: 1040.0,
+        };
+        assert_eq!(
+            left_mon.clamp_window_pos(-2100, 200, 360, 320),
+            (-1920, 200)
+        );
+        assert_eq!(left_mon.clamp_window_pos(-100, 900, 360, 320), (-360, 720));
+
+        // Window larger than work area falls back to top-left
+        let tiny = Rect {
+            x: 100.0,
+            y: 50.0,
+            w: 200.0,
+            h: 200.0,
+        };
+        assert_eq!(tiny.clamp_window_pos(500, 500, 360, 320), (100, 50));
     }
 }
