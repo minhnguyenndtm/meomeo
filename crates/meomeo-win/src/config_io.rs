@@ -1,8 +1,9 @@
 use std::env;
 use std::fs;
+use std::io::Write;
 use std::path::PathBuf;
 
-use meomeo_core::{Config, CustomPalette, Lang};
+use meomeo_core::{load_custom_skins_from_dir, Config, CustomPalette, Lang};
 use windows::core::{w, PCWSTR};
 use windows::Win32::Globalization::GetUserDefaultUILanguage;
 use windows::Win32::System::Registry::{
@@ -33,30 +34,7 @@ pub fn skins_dir() -> PathBuf {
 }
 
 pub fn load_custom_skins() -> Vec<(String, CustomPalette)> {
-    let dir = skins_dir();
-    let Ok(entries) = fs::read_dir(&dir) else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    for entry in entries.flatten() {
-        if out.len() >= 16 {
-            break;
-        }
-        let path = entry.path();
-        if path.extension().and_then(|e| e.to_str()) != Some("toml") {
-            continue;
-        }
-        let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
-            continue;
-        };
-        if let Ok(content) = fs::read_to_string(&path) {
-            if let Ok(pal) = CustomPalette::from_toml_str(&content) {
-                out.push((stem.to_string(), pal));
-            }
-        }
-    }
-    out.sort_by(|a, b| a.0.cmp(&b.0));
-    out
+    load_custom_skins_from_dir(&skins_dir())
 }
 
 pub fn default_system_lang() -> Lang {
@@ -89,8 +67,21 @@ pub fn save_config(cfg: &Config) {
     if let Some(parent) = path.parent() {
         let _ = fs::create_dir_all(parent);
     }
-    if let Ok(text) = cfg.to_toml_string() {
-        let _ = fs::write(&path, text);
+    let Ok(text) = cfg.to_toml_string() else {
+        return;
+    };
+    let tmp_path = path.with_extension("toml.tmp");
+    let wrote = fs::File::create(&tmp_path).and_then(|mut f| {
+        f.write_all(text.as_bytes())?;
+        f.flush()
+    });
+    if wrote.is_err() {
+        let _ = fs::remove_file(&tmp_path);
+        return;
+    }
+    if fs::rename(&tmp_path, &path).is_err() {
+        let _ = fs::copy(&tmp_path, &path);
+        let _ = fs::remove_file(&tmp_path);
     }
 }
 

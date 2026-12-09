@@ -8,7 +8,8 @@ use windows::Win32::Foundation::{HWND, POINT, RECT, SIZE};
 use windows::Win32::Graphics::Gdi::{
     CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetMonitorInfoW,
     MonitorFromPoint, MonitorFromWindow, SelectObject, AC_SRC_ALPHA, AC_SRC_OVER, BITMAPINFO,
-    BITMAPINFOHEADER, BI_RGB, BLENDFUNCTION, DIB_RGB_COLORS, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    BITMAPINFOHEADER, BI_RGB, BLENDFUNCTION, DIB_RGB_COLORS, HBITMAP, HDC, HGDIOBJ, MONITORINFO,
+    MONITOR_DEFAULTTONEAREST,
 };
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Shell::{
@@ -20,87 +21,167 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, ULW_ALPHA, WS_EX_TRANSPARENT,
 };
 
-pub unsafe fn update_layered_pixmap(
-    hwnd: HWND,
-    pixmap: &Pixmap,
-    dst_pos: Option<(i32, i32)>,
-    alpha: u8,
-) {
-    if hwnd.0.is_null() || !IsWindow(hwnd).as_bool() {
-        return;
+/// Cached GDI DIB surface for `UpdateLayeredWindow` to avoid per-frame DC/DIB allocations.
+pub struct LayeredSurface {
+    mem_dc: HDC,
+    bitmap: HBITMAP,
+    prev_obj: HGDIOBJ,
+    bits: *mut u8,
+    width: i32,
+    height: i32,
+}
+
+impl Default for LayeredSurface {
+    fn default() -> Self {
+        Self::new()
     }
-    let w = pixmap.width() as i32;
-    let h = pixmap.height() as i32;
-    if w <= 0 || h <= 0 {
-        return;
-    }
-    let Some(byte_len) = (w as usize)
-        .checked_mul(h as usize)
-        .and_then(|n| n.checked_mul(4))
-    else {
-        return;
-    };
-    if pixmap.data().len() < byte_len {
-        return;
+}
+
+impl LayeredSurface {
+    pub const fn new() -> Self {
+        Self {
+            mem_dc: HDC(null_mut()),
+            bitmap: HBITMAP(null_mut()),
+            prev_obj: HGDIOBJ(null_mut()),
+            bits: null_mut(),
+            width: 0,
+            height: 0,
+        }
     }
 
-    let bmi = BITMAPINFO {
-        bmiHeader: BITMAPINFOHEADER {
-            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-            biWidth: w,
-            biHeight: -h,
-            biPlanes: 1,
-            biBitCount: 32,
-            biCompression: BI_RGB.0,
+    pub fn release(&mut self) {
+        unsafe {
+            if !self.mem_dc.is_invalid() {
+                if !self.prev_obj.0.is_null() {
+                    SelectObject(self.mem_dc, self.prev_obj);
+                    self.prev_obj = HGDIOBJ(null_mut());
+                }
+                if !self.bitmap.0.is_null() {
+                    let _ = DeleteObject(self.bitmap);
+                    self.bitmap = HBITMAP(null_mut());
+                }
+                let _ = DeleteDC(self.mem_dc);
+                self.mem_dc = HDC(null_mut());
+            } else if !self.bitmap.0.is_null() {
+                let _ = DeleteObject(self.bitmap);
+                self.bitmap = HBITMAP(null_mut());
+            }
+        }
+        self.bits = null_mut();
+        self.width = 0;
+        self.height = 0;
+    }
+
+    unsafe fn ensure_size(&mut self, w: i32, h: i32) -> bool {
+        if w <= 0 || h <= 0 {
+            return false;
+        }
+        if !self.mem_dc.is_invalid()
+            && !self.bitmap.0.is_null()
+            && !self.bits.is_null()
+            && self.width == w
+            && self.height == h
+        {
+            return true;
+        }
+
+        self.release();
+
+        let bmi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: w,
+                biHeight: -h,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
             ..Default::default()
-        },
-        ..Default::default()
-    };
+        };
 
-    let mut bits: *mut core::ffi::c_void = null_mut();
-    let mem_dc = CreateCompatibleDC(None);
-    if mem_dc.is_invalid() {
-        return;
+        let mem_dc = CreateCompatibleDC(None);
+        if mem_dc.is_invalid() {
+            return false;
+        }
+
+        let mut bits: *mut core::ffi::c_void = null_mut();
+        let Ok(hbmp) = CreateDIBSection(mem_dc, &bmi, DIB_RGB_COLORS, &mut bits, None, 0) else {
+            let _ = DeleteDC(mem_dc);
+            return false;
+        };
+        if bits.is_null() {
+            let _ = DeleteObject(hbmp);
+            let _ = DeleteDC(mem_dc);
+            return false;
+        }
+
+        let prev_obj = SelectObject(mem_dc, hbmp);
+        self.mem_dc = mem_dc;
+        self.bitmap = hbmp;
+        self.prev_obj = prev_obj;
+        self.bits = bits as *mut u8;
+        self.width = w;
+        self.height = h;
+        true
     }
-    let Ok(hbmp) = CreateDIBSection(mem_dc, &bmi, DIB_RGB_COLORS, &mut bits, None, 0) else {
-        let _ = DeleteDC(mem_dc);
-        return;
-    };
-    if bits.is_null() {
-        let _ = DeleteObject(hbmp);
-        let _ = DeleteDC(mem_dc);
-        return;
+
+    pub unsafe fn present(
+        &mut self,
+        hwnd: HWND,
+        pixmap: &Pixmap,
+        dst_pos: Option<(i32, i32)>,
+        alpha: u8,
+    ) {
+        if hwnd.0.is_null() || !IsWindow(hwnd).as_bool() {
+            return;
+        }
+        let w = pixmap.width() as i32;
+        let h = pixmap.height() as i32;
+        if w <= 0 || h <= 0 {
+            return;
+        }
+        let Some(byte_len) = (w as usize)
+            .checked_mul(h as usize)
+            .and_then(|n| n.checked_mul(4))
+        else {
+            return;
+        };
+        if pixmap.data().len() < byte_len || !self.ensure_size(w, h) {
+            return;
+        }
+
+        let dst_slice = std::slice::from_raw_parts_mut(self.bits, byte_len);
+        rgba_to_bgra(pixmap.data(), dst_slice);
+
+        let src_pt = POINT { x: 0, y: 0 };
+        let dst_size = SIZE { cx: w, cy: h };
+        let ppt_dst = dst_pos.map(|(x, y)| POINT { x, y });
+        let blend = BLENDFUNCTION {
+            BlendOp: AC_SRC_OVER as u8,
+            BlendFlags: 0,
+            SourceConstantAlpha: alpha,
+            AlphaFormat: AC_SRC_ALPHA as u8,
+        };
+
+        let _ = UpdateLayeredWindow(
+            hwnd,
+            None,
+            ppt_dst.as_ref().map(|p| p as *const POINT),
+            Some(&dst_size),
+            self.mem_dc,
+            Some(&src_pt),
+            None,
+            Some(&blend),
+            ULW_ALPHA,
+        );
     }
+}
 
-    let dst_slice = std::slice::from_raw_parts_mut(bits as *mut u8, byte_len);
-    rgba_to_bgra(pixmap.data(), dst_slice);
-
-    let old = SelectObject(mem_dc, hbmp);
-    let src_pt = POINT { x: 0, y: 0 };
-    let dst_size = SIZE { cx: w, cy: h };
-    let ppt_dst = dst_pos.map(|(x, y)| POINT { x, y });
-    let blend = BLENDFUNCTION {
-        BlendOp: AC_SRC_OVER as u8,
-        BlendFlags: 0,
-        SourceConstantAlpha: alpha,
-        AlphaFormat: AC_SRC_ALPHA as u8,
-    };
-
-    let _ = UpdateLayeredWindow(
-        hwnd,
-        None,
-        ppt_dst.as_ref().map(|p| p as *const POINT),
-        Some(&dst_size),
-        mem_dc,
-        Some(&src_pt),
-        None,
-        Some(&blend),
-        ULW_ALPHA,
-    );
-
-    SelectObject(mem_dc, old);
-    let _ = DeleteObject(hbmp);
-    let _ = DeleteDC(mem_dc);
+impl Drop for LayeredSurface {
+    fn drop(&mut self) {
+        self.release();
+    }
 }
 
 pub unsafe fn set_click_through(hwnd: HWND, transparent: bool) {

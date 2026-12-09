@@ -67,6 +67,95 @@ pub const CMD_CUSTOM_SKIN_NONE: u16 = 1100;
 pub const CMD_CUSTOM_SKIN_BASE: u16 = 1101;
 pub const CMD_QUIT: u16 = 1099;
 
+/// Unified application command decoupled from Win32 menu IDs for reuse by future Settings UI.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum AppCommand {
+    ToggleRoam,
+    ToggleMusic,
+    ToggleSyncSystemAudio,
+    TogglePomodoro,
+    SetScale(f32),
+    SetOpacity(f32),
+    SetIdleMinutes(u32),
+    SetDeskIdleMode(DeskIdleMode),
+    SetSkin(SkinId),
+    ClearCustomSkin,
+    SelectCustomSkin(usize),
+    SetHeadAccessory(HeadAccessory),
+    SetDeskProp(DeskProp),
+    SetRoamZone(RoamZone),
+    SetLang(Lang),
+    ToggleAutoHideFullscreen,
+    ToggleShowKeyPopups,
+    ToggleShowKpmBadge,
+    ToggleRgbPulse,
+    ResetPosition,
+    ToggleFullClickThrough,
+    ToggleLaunchAtLogin,
+    CheckUpdates,
+    Quit,
+}
+
+impl AppCommand {
+    pub fn from_menu_id(id: u16) -> Option<Self> {
+        match id {
+            CMD_TOGGLE_ROAM => Some(Self::ToggleRoam),
+            CMD_TOGGLE_MUSIC => Some(Self::ToggleMusic),
+            CMD_SYNC_SYSTEM_AUDIO => Some(Self::ToggleSyncSystemAudio),
+            CMD_TOGGLE_POMODORO => Some(Self::TogglePomodoro),
+            CMD_SIZE_60 => Some(Self::SetScale(0.60)),
+            CMD_SIZE_80 => Some(Self::SetScale(0.80)),
+            CMD_SIZE_100 => Some(Self::SetScale(1.00)),
+            CMD_SIZE_125 => Some(Self::SetScale(1.25)),
+            CMD_SIZE_150 => Some(Self::SetScale(1.50)),
+            CMD_OPACITY_100 => Some(Self::SetOpacity(1.00)),
+            CMD_OPACITY_85 => Some(Self::SetOpacity(0.85)),
+            CMD_OPACITY_70 => Some(Self::SetOpacity(0.70)),
+            CMD_OPACITY_50 => Some(Self::SetOpacity(0.50)),
+            CMD_IDLE_1 => Some(Self::SetIdleMinutes(1)),
+            CMD_IDLE_3 => Some(Self::SetIdleMinutes(3)),
+            CMD_IDLE_5 => Some(Self::SetIdleMinutes(5)),
+            CMD_IDLE_10 => Some(Self::SetIdleMinutes(10)),
+            CMD_IDLE_NEVER => Some(Self::SetIdleMinutes(0)),
+            CMD_IDLE_MODE_MUSIC_DOZE => Some(Self::SetDeskIdleMode(DeskIdleMode::MusicThenDoze)),
+            CMD_IDLE_MODE_MUSIC_ONLY => Some(Self::SetDeskIdleMode(DeskIdleMode::MusicOnly)),
+            CMD_IDLE_MODE_DOZE_ONLY => Some(Self::SetDeskIdleMode(DeskIdleMode::DozeOnly)),
+            CMD_SKIN_BLACK => Some(Self::SetSkin(SkinId::Black)),
+            CMD_SKIN_ORANGE => Some(Self::SetSkin(SkinId::Orange)),
+            CMD_SKIN_WHITE => Some(Self::SetSkin(SkinId::White)),
+            CMD_SKIN_GREY => Some(Self::SetSkin(SkinId::Grey)),
+            CMD_SKIN_TUXEDO => Some(Self::SetSkin(SkinId::Tuxedo)),
+            CMD_SKIN_SIAMESE => Some(Self::SetSkin(SkinId::Siamese)),
+            CMD_SKIN_CALICO => Some(Self::SetSkin(SkinId::Calico)),
+            CMD_CUSTOM_SKIN_NONE => Some(Self::ClearCustomSkin),
+            x if (CMD_CUSTOM_SKIN_BASE..CMD_CUSTOM_SKIN_BASE + 16).contains(&x) => {
+                Some(Self::SelectCustomSkin((x - CMD_CUSTOM_SKIN_BASE) as usize))
+            }
+            CMD_ACC_NONE => Some(Self::SetHeadAccessory(HeadAccessory::None)),
+            CMD_ACC_GLASSES => Some(Self::SetHeadAccessory(HeadAccessory::Glasses)),
+            CMD_ACC_BEANIE => Some(Self::SetHeadAccessory(HeadAccessory::Beanie)),
+            CMD_ACC_BOW => Some(Self::SetHeadAccessory(HeadAccessory::Bow)),
+            CMD_PROP_NONE => Some(Self::SetDeskProp(DeskProp::None)),
+            CMD_PROP_COFFEE => Some(Self::SetDeskProp(DeskProp::CoffeeMug)),
+            CMD_PROP_PLANT => Some(Self::SetDeskProp(DeskProp::MiniPlant)),
+            CMD_ROAM_ZONE_FULL => Some(Self::SetRoamZone(RoamZone::FullScreen)),
+            CMD_ROAM_ZONE_TASKBAR => Some(Self::SetRoamZone(RoamZone::TaskbarEdge)),
+            CMD_LANG_VI => Some(Self::SetLang(Lang::Vi)),
+            CMD_LANG_EN => Some(Self::SetLang(Lang::En)),
+            CMD_AUTO_HIDE_FULLSCREEN => Some(Self::ToggleAutoHideFullscreen),
+            CMD_SHOW_KEY_POPUPS => Some(Self::ToggleShowKeyPopups),
+            CMD_SHOW_KPM_BADGE => Some(Self::ToggleShowKpmBadge),
+            CMD_RGB_PULSE => Some(Self::ToggleRgbPulse),
+            CMD_RESET_POSITION => Some(Self::ResetPosition),
+            CMD_FULL_CLICK_THROUGH => Some(Self::ToggleFullClickThrough),
+            CMD_LAUNCH_AT_LOGIN => Some(Self::ToggleLaunchAtLogin),
+            CMD_CHECK_UPDATES => Some(Self::CheckUpdates),
+            CMD_QUIT => Some(Self::Quit),
+            _ => None,
+        }
+    }
+}
+
 fn to_wide_null(s: &str) -> Vec<u16> {
     let mut v: Vec<u16> = s.encode_utf16().collect();
     v.push(0);

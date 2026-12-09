@@ -23,12 +23,13 @@ mod win_app {
     use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
     use meomeo_core::brain::{DESK_CANVAS_H, DESK_CANVAS_W, ROAM_CANVAS_H, ROAM_CANVAS_W};
+    use meomeo_core::pose::{LeftPawMode, RightPawMode, RoamSubPose, ViewMode};
     use meomeo_core::{
-        t, ActiveWindow, CatBrain, Config, CustomPalette, DeskIdleMode, DeskProp, DeskSubPose, Env,
-        HeadAccessory, Key, KeyboardState, Lang, PomodoroEvent, PomodoroTimer, Rect, Rng, RoamZone,
-        ScreenPos, SkinId,
+        t, ActiveWindow, AudioTelemetry, BubbleKind, CatBrain, Config, CustomPalette, DeskProp,
+        DeskSubPose, Env, Facing, HeadAccessory, Key, KeyPopup, KeyboardState, Lang, PomodoroEvent,
+        PomodoroTimer, Pose, Rect, Rng, ScreenPos, SkinId,
     };
-    use meomeo_render::{render_desk, render_roam, DeskRenderOpts};
+    use meomeo_render::{DeskRenderOpts, Renderer};
     use windows::core::{w, PCWSTR};
     use windows::Win32::Foundation::{
         CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HWND, LPARAM, LRESULT, POINT, WPARAM,
@@ -51,29 +52,19 @@ mod win_app {
         WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
     };
 
-    use crate::audio_sync::spawn_audio_monitor;
+    use crate::audio_sync::{spawn_audio_monitor, AudioMonitorHandle};
     use crate::config_io::{
         cleanup_old_exe, crash_log_path, load_config, load_custom_skins, save_config,
         set_launch_at_login,
     };
     use crate::layered::{
         clamp_pos_to_nearest_monitor, default_desk_pos, is_fullscreen_app_active,
-        set_click_through, update_layered_pixmap, window_dpi_scale, work_area_at_point,
+        set_click_through, window_dpi_scale, work_area_at_point, LayeredSurface,
     };
     use crate::raw_input::{handle_raw_input, register_raw_input, sync_win32_modifiers};
     use crate::tray::{
         add_tray_icon, remove_tray_icon, show_context_menu, show_tray_balloon, update_tray_tip,
-        CMD_ACC_BEANIE, CMD_ACC_BOW, CMD_ACC_GLASSES, CMD_ACC_NONE, CMD_AUTO_HIDE_FULLSCREEN,
-        CMD_CHECK_UPDATES, CMD_CUSTOM_SKIN_BASE, CMD_CUSTOM_SKIN_NONE, CMD_FULL_CLICK_THROUGH,
-        CMD_IDLE_1, CMD_IDLE_10, CMD_IDLE_3, CMD_IDLE_5, CMD_IDLE_MODE_DOZE_ONLY,
-        CMD_IDLE_MODE_MUSIC_DOZE, CMD_IDLE_MODE_MUSIC_ONLY, CMD_IDLE_NEVER, CMD_LANG_EN,
-        CMD_LANG_VI, CMD_LAUNCH_AT_LOGIN, CMD_OPACITY_100, CMD_OPACITY_50, CMD_OPACITY_70,
-        CMD_OPACITY_85, CMD_PROP_COFFEE, CMD_PROP_NONE, CMD_PROP_PLANT, CMD_QUIT,
-        CMD_RESET_POSITION, CMD_RGB_PULSE, CMD_ROAM_ZONE_FULL, CMD_ROAM_ZONE_TASKBAR,
-        CMD_SHOW_KEY_POPUPS, CMD_SHOW_KPM_BADGE, CMD_SIZE_100, CMD_SIZE_125, CMD_SIZE_150,
-        CMD_SIZE_60, CMD_SIZE_80, CMD_SKIN_BLACK, CMD_SKIN_CALICO, CMD_SKIN_GREY, CMD_SKIN_ORANGE,
-        CMD_SKIN_SIAMESE, CMD_SKIN_TUXEDO, CMD_SKIN_WHITE, CMD_SYNC_SYSTEM_AUDIO, CMD_TOGGLE_MUSIC,
-        CMD_TOGGLE_POMODORO, CMD_TOGGLE_ROAM, WM_TRAYICON,
+        AppCommand, WM_TRAYICON,
     };
     use crate::updater;
 
@@ -81,6 +72,7 @@ mod win_app {
     const ROAM_CLASS: PCWSTR = w!("MeoMeoRoamWindow");
     const HOTKEY_ID: i32 = 1;
     const TIMER_ID: usize = 1;
+    const FULLSCREEN_CHECK_INTERVAL_MS: u128 = 400;
 
     static WAKE_MSG: AtomicU32 = AtomicU32::new(0);
 
@@ -131,7 +123,7 @@ mod win_app {
         hidden_by_fullscreen: bool,
         last_fs_check: Instant,
         audio_sync_enabled: Arc<AtomicBool>,
-        audio_active: Arc<AtomicBool>,
+        audio_monitor: AudioMonitorHandle,
         pomodoro: PomodoroTimer,
         custom_skins: Vec<(String, CustomPalette)>,
 
@@ -145,17 +137,242 @@ mod win_app {
         roam_drag_start_cursor: (i32, i32),
     }
 
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    struct DeskVisualKey {
+        pos: (i32, i32),
+        alpha: u8,
+        pscale_bits: u32,
+        draw_cat: bool,
+        sub_kind: u8,
+        eyes_closed: bool,
+        beat_dx: i8,
+        beat_dy: i8,
+        gaze_qx: i8,
+        gaze_qy: i8,
+        left_paw: u8,
+        right_paw: u8,
+        skin: SkinId,
+        custom_palette: Option<CustomPalette>,
+        head_accessory: HeadAccessory,
+        desk_prop: DeskProp,
+        bubble: BubbleKind,
+        bubble_step: i32,
+        rgb_pulse: bool,
+        rgb_step: u16,
+        show_kpm_badge: bool,
+        kpm: u32,
+        pomodoro_prog_q: u16,
+        pomodoro_label: Option<(bool, String)>,
+        has_popups: bool,
+    }
+
+    impl DeskVisualKey {
+        #[allow(clippy::too_many_arguments)]
+        fn from_state(
+            pos: (i32, i32),
+            alpha: u8,
+            pscale: f32,
+            draw_cat: bool,
+            pose: &Pose,
+            skin: SkinId,
+            bubble: BubbleKind,
+            bubble_phase: f32,
+            opts: &DeskRenderOpts,
+            popups_empty: bool,
+        ) -> Self {
+            let (sub_kind, beat_dx, beat_dy) = match pose.desk_sub {
+                DeskSubPose::Typing | DeskSubPose::Idle => (0, 0, 0),
+                DeskSubPose::Hunting(Facing::Left) => (1, 0, 0),
+                DeskSubPose::Hunting(Facing::Right) => (2, 0, 0),
+                DeskSubPose::Dozing => (3, 0, 0),
+                DeskSubPose::ListeningMusic { beat_phase } => {
+                    let s = beat_phase.sin();
+                    let dy = if s > 0.25 {
+                        1
+                    } else if s < -0.65 {
+                        -1
+                    } else {
+                        0
+                    };
+                    let dx = ((beat_phase * 0.5).sin() * 1.1).round().clamp(-1.0, 1.0) as i8;
+                    (4, dx, dy)
+                }
+            };
+            let gaze_qx = (pose.gaze.0 * 1.4).round().clamp(-1.0, 1.0) as i8;
+            let gaze_qy = (pose.gaze.1 * 1.2).round().clamp(-1.0, 1.0) as i8;
+            let left_paw = match pose.left_paw_mode {
+                LeftPawMode::Raised => 0,
+                LeftPawMode::SlapKeyboard => 1,
+            };
+            let right_paw = match pose.right_paw_mode {
+                RightPawMode::Raised => 0,
+                RightPawMode::SlapKeyboardLeft => 1,
+                RightPawMode::SlapKeyboardRight => 2,
+            };
+            let bubble_step = if bubble == BubbleKind::None {
+                0
+            } else {
+                (bubble_phase * 20.0).round() as i32
+            };
+            let rgb_step = if opts.rgb_pulse {
+                (opts.rgb_phase * 28.0).round() as u16
+            } else {
+                0
+            };
+            let (pomodoro_prog_q, pomodoro_label) = match &opts.pomodoro_bar {
+                Some((prog, is_break, label)) => (
+                    (prog.clamp(0.0, 1.0) * 224.0).round() as u16,
+                    Some((*is_break, label.clone())),
+                ),
+                None => (0, None),
+            };
+            Self {
+                pos,
+                alpha,
+                pscale_bits: pscale.to_bits(),
+                draw_cat,
+                sub_kind,
+                eyes_closed: pose.eye_open < 0.25,
+                beat_dx,
+                beat_dy,
+                gaze_qx,
+                gaze_qy,
+                left_paw,
+                right_paw,
+                skin,
+                custom_palette: opts.custom_palette,
+                head_accessory: opts.head_accessory,
+                desk_prop: opts.desk_prop,
+                bubble,
+                bubble_step,
+                rgb_pulse: opts.rgb_pulse,
+                rgb_step,
+                show_kpm_badge: opts.show_kpm_badge,
+                kpm: if opts.show_kpm_badge { opts.kpm } else { 0 },
+                pomodoro_prog_q,
+                pomodoro_label,
+                has_popups: opts.show_key_popups && !popups_empty,
+            }
+        }
+    }
+
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    struct RoamVisualKey {
+        pos: (i32, i32),
+        alpha: u8,
+        pscale_bits: u32,
+        facing_left: bool,
+        roam_sub: u8,
+        anim_frame: u8,
+        skin: SkinId,
+        custom_palette: Option<CustomPalette>,
+        bubble: BubbleKind,
+        bubble_step: i32,
+    }
+
+    impl RoamVisualKey {
+        #[allow(clippy::too_many_arguments)]
+        fn from_state(
+            pos: (i32, i32),
+            alpha: u8,
+            pscale: f32,
+            pose: &Pose,
+            skin: SkinId,
+            custom_palette: Option<CustomPalette>,
+            bubble: BubbleKind,
+            bubble_phase: f32,
+        ) -> Self {
+            let (roam_sub, anim_frame) = match pose.roam_sub {
+                RoamSubPose::Walk => {
+                    let f = ((pose.walk_phase / std::f32::consts::FRAC_PI_2).floor() as i32)
+                        .rem_euclid(4) as u8;
+                    (0, f)
+                }
+                RoamSubPose::Jump => (1, 0),
+                RoamSubPose::Sit => (2, 0),
+                RoamSubPose::Loaf => (3, 0),
+                RoamSubPose::Groom => {
+                    let f = ((pose.groom_phase / 1.8).floor() as i32).rem_euclid(2) as u8;
+                    (4, f)
+                }
+                RoamSubPose::Sleep => (5, 0),
+                RoamSubPose::Dragged => (6, 0),
+            };
+            let bubble_step = if bubble == BubbleKind::None {
+                0
+            } else {
+                (bubble_phase * 20.0).round() as i32
+            };
+            Self {
+                pos,
+                alpha,
+                pscale_bits: pscale.to_bits(),
+                facing_left: matches!(pose.view, ViewMode::Side(Facing::Left)),
+                roam_sub,
+                anim_frame,
+                skin,
+                custom_palette,
+                bubble,
+                bubble_step,
+            }
+        }
+    }
+
+    struct DeskRenderJob {
+        pos: (i32, i32),
+        pose: Pose,
+        popups: Vec<KeyPopup>,
+        skin: SkinId,
+        draw_cat: bool,
+        bubble: BubbleKind,
+        bubble_phase: f32,
+        pscale: f32,
+        opts: DeskRenderOpts,
+        key: DeskVisualKey,
+    }
+
+    struct RoamRenderJob {
+        pos: (i32, i32),
+        pose: Pose,
+        skin: SkinId,
+        custom_palette: Option<CustomPalette>,
+        bubble: BubbleKind,
+        bubble_phase: f32,
+        pscale: f32,
+        key: RoamVisualKey,
+    }
+
     struct RenderBatch {
         desk_hwnd: HWND,
-        desk_pos: (i32, i32),
-        desk_pm: Option<tiny_skia::Pixmap>,
+        desk_job: Option<DeskRenderJob>,
         desk_show: Option<bool>,
         roam_hwnd: HWND,
-        roam_pm: Option<(tiny_skia::Pixmap, i32, i32)>,
+        roam_job: Option<RoamRenderJob>,
         roam_show: Option<bool>,
         alpha: u8,
+        force_render: bool,
         new_timer_ms: Option<u32>,
         balloon: Option<(&'static str, &'static str)>,
+    }
+
+    struct RenderContext {
+        renderer: Renderer,
+        desk_surface: LayeredSurface,
+        roam_surface: LayeredSurface,
+        last_desk_key: Option<DeskVisualKey>,
+        last_roam_key: Option<RoamVisualKey>,
+    }
+
+    impl RenderContext {
+        fn new() -> Self {
+            Self {
+                renderer: Renderer::new(),
+                desk_surface: LayeredSurface::new(),
+                roam_surface: LayeredSurface::new(),
+                last_desk_key: None,
+                last_roam_key: None,
+            }
+        }
     }
 
     struct CommandEffects {
@@ -168,6 +385,7 @@ mod win_app {
 
     thread_local! {
         static APP: RefCell<Option<AppState>> = const { RefCell::new(None) };
+        static RENDER_CTX: RefCell<Option<RenderContext>> = const { RefCell::new(None) };
     }
 
     fn try_with_app<R>(f: impl FnOnce(&mut AppState) -> R) -> Option<R> {
@@ -175,6 +393,14 @@ mod win_app {
             let mut guard = cell.try_borrow_mut().ok()?;
             guard.as_mut().map(f)
         })
+    }
+
+    fn release_render_context() {
+        RENDER_CTX.with(|cell| {
+            if let Ok(mut guard) = cell.try_borrow_mut() {
+                *guard = None;
+            }
+        });
     }
 
     unsafe fn desk_pixel_scale(hwnd: HWND, cfg: &Config) -> f32 {
@@ -203,27 +429,50 @@ mod win_app {
             .map(|(_, pal)| *pal)
     }
 
-    unsafe fn build_render_batch(app: &mut AppState) -> RenderBatch {
+    unsafe fn build_render_batch(app: &mut AppState, mut force_render: bool) -> RenderBatch {
         let now = Instant::now();
         let dt = (now - app.last_tick).as_secs_f32().clamp(0.005, 0.1);
         app.last_tick = now;
 
+        let pomo_ev = app.pomodoro.tick(dt);
+
         let mut desk_show = None;
         if app.cfg.auto_hide_fullscreen {
-            if now.duration_since(app.last_fs_check).as_millis() >= 500 {
+            if now.duration_since(app.last_fs_check).as_millis() >= FULLSCREEN_CHECK_INTERVAL_MS {
                 app.last_fs_check = now;
                 let fs = is_fullscreen_app_active(app.desk_hwnd, app.roam_hwnd);
                 if fs != app.hidden_by_fullscreen {
                     app.hidden_by_fullscreen = fs;
                     desk_show = Some(!fs);
+                    if !fs {
+                        force_render = true;
+                    }
                 }
             }
         } else if app.hidden_by_fullscreen {
             app.hidden_by_fullscreen = false;
             desk_show = Some(true);
+            force_render = true;
         }
 
         if app.hidden_by_fullscreen {
+            let mut balloon = None;
+            match pomo_ev {
+                PomodoroEvent::FocusComplete => {
+                    balloon = Some((
+                        t(app.cfg.lang, Key::PomodoroFocusDoneTitle),
+                        t(app.cfg.lang, Key::PomodoroFocusDoneBody),
+                    ));
+                }
+                PomodoroEvent::BreakComplete => {
+                    app.brain.call_back();
+                    balloon = Some((
+                        t(app.cfg.lang, Key::PomodoroBreakDoneTitle),
+                        t(app.cfg.lang, Key::PomodoroBreakDoneBody),
+                    ));
+                }
+                PomodoroEvent::None => {}
+            }
             let roam_show = if app.roam_visible {
                 app.roam_visible = false;
                 Some(false)
@@ -238,15 +487,15 @@ mod win_app {
             };
             return RenderBatch {
                 desk_hwnd: app.desk_hwnd,
-                desk_pos: (app.desk_x, app.desk_y),
-                desk_pm: None,
+                desk_job: None,
                 desk_show,
                 roam_hwnd: app.roam_hwnd,
-                roam_pm: None,
+                roam_job: None,
                 roam_show,
                 alpha: 255,
+                force_render,
                 new_timer_ms,
-                balloon: None,
+                balloon,
             };
         }
 
@@ -254,9 +503,11 @@ mod win_app {
         app.kb.advance_popups(dt);
         let snap = app.kb.take_snapshot();
 
-        let pomo_ev = app.pomodoro.tick(dt);
-        let system_audio_active =
-            app.cfg.sync_system_audio && app.audio_active.load(Ordering::Relaxed);
+        let audio = if app.cfg.sync_system_audio {
+            app.audio_monitor.telemetry()
+        } else {
+            AudioTelemetry::default()
+        };
 
         let pscale = desk_pixel_scale(app.desk_hwnd, &app.cfg);
         let desk_w = DESK_CANVAS_W * pscale;
@@ -287,7 +538,7 @@ mod win_app {
             idle_minutes: app.cfg.idle_minutes,
             desk_idle_mode: app.cfg.desk_idle_mode,
             roam_zone: app.cfg.roam_zone,
-            system_audio_active,
+            audio,
             suppress_auto_roam: app.pomodoro.is_focusing(),
             scale: pscale,
             rng: &mut app.rng,
@@ -339,47 +590,86 @@ mod win_app {
         let alpha = (app.cfg.opacity * 255.0).round().clamp(102.0, 255.0) as u8;
 
         let draw_cat_on_desk = frame.active_window == ActiveWindow::Desk;
-        let desk_pm = render_desk(
-            &frame.pose,
-            &app.kb,
-            app.cfg.skin,
+        let desk_pos = (app.desk_x, app.desk_y);
+        let desk_key = DeskVisualKey::from_state(
+            desk_pos,
+            alpha,
+            pscale,
             draw_cat_on_desk,
+            &frame.pose,
+            app.cfg.skin,
             frame.bubble,
             frame.bubble_phase,
-            pscale,
             &desk_opts,
+            app.kb.popups.is_empty(),
         );
+        let popups = if desk_opts.show_key_popups && !app.kb.popups.is_empty() {
+            app.kb.popups.clone()
+        } else {
+            Vec::new()
+        };
+        let desk_job = Some(DeskRenderJob {
+            pos: desk_pos,
+            pose: frame.pose,
+            popups,
+            skin: app.cfg.skin,
+            draw_cat: draw_cat_on_desk,
+            bubble: frame.bubble,
+            bubble_phase: frame.bubble_phase,
+            pscale,
+            opts: desk_opts,
+            key: desk_key,
+        });
 
-        let mut roam_pm = None;
+        let mut roam_job = None;
         let mut roam_show = None;
         if frame.active_window == ActiveWindow::Roam {
             let rx = frame.roam_pos.0.round() as i32;
             let ry = frame.roam_pos.1.round() as i32;
-            if let Some(rpm) = render_roam(
+            let roam_key = RoamVisualKey::from_state(
+                (rx, ry),
+                alpha,
+                pscale,
                 &frame.pose,
                 app.cfg.skin,
-                custom_palette.as_ref(),
+                custom_palette,
                 frame.bubble,
                 frame.bubble_phase,
+            );
+            roam_job = Some(RoamRenderJob {
+                pos: (rx, ry),
+                pose: frame.pose,
+                skin: app.cfg.skin,
+                custom_palette,
+                bubble: frame.bubble,
+                bubble_phase: frame.bubble_phase,
                 pscale,
-            ) {
-                roam_pm = Some((rpm, rx, ry));
-            }
+                key: roam_key,
+            });
             if !app.roam_visible {
                 app.roam_visible = true;
                 roam_show = Some(true);
+                force_render = true;
             }
         } else if app.roam_visible {
             app.roam_visible = false;
             roam_show = Some(false);
         }
 
-        // Adaptive timer throttling: 16ms active, 33ms calm/music, 100ms dozing/sleeping
-        let desired_ms = if frame.high_activity {
+        let is_static_roam = frame.active_window == ActiveWindow::Roam
+            && matches!(
+                frame.pose.roam_sub,
+                RoamSubPose::Sleep | RoamSubPose::Loaf | RoamSubPose::Sit
+            )
+            && frame.bubble != BubbleKind::Heart;
+        let is_static_desk = frame.active_window == ActiveWindow::Desk
+            && matches!(frame.pose.desk_sub, DeskSubPose::Dozing)
+            && frame.bubble != BubbleKind::Heart;
+
+        // Adaptive timer throttling: 16ms active, 100ms static dozing/sleeping/loaf/sit, 33ms calm/music
+        let desired_ms = if frame.high_activity || !app.kb.popups.is_empty() {
             16
-        } else if frame.pose.eye_open < 0.25
-            && !matches!(frame.pose.desk_sub, DeskSubPose::ListeningMusic { .. })
-        {
+        } else if is_static_desk || is_static_roam {
             100
         } else {
             33
@@ -393,30 +683,73 @@ mod win_app {
 
         RenderBatch {
             desk_hwnd: app.desk_hwnd,
-            desk_pos: (app.desk_x, app.desk_y),
-            desk_pm,
+            desk_job,
             desk_show,
             roam_hwnd: app.roam_hwnd,
-            roam_pm,
+            roam_job,
             roam_show,
             alpha,
+            force_render,
             new_timer_ms,
             balloon,
         }
     }
 
     unsafe fn apply_render_batch(batch: RenderBatch) {
-        if let Some(pm) = batch.desk_pm {
-            update_layered_pixmap(batch.desk_hwnd, &pm, Some(batch.desk_pos), batch.alpha);
-        }
+        RENDER_CTX.with(|cell| {
+            let Ok(mut guard) = cell.try_borrow_mut() else {
+                return;
+            };
+            let ctx = guard.get_or_insert_with(RenderContext::new);
+
+            if let Some(job) = batch.desk_job {
+                let dirty = batch.force_render
+                    || job.key.has_popups
+                    || ctx.last_desk_key.as_ref() != Some(&job.key);
+                if dirty {
+                    if let Some(pm) = ctx.renderer.render_desk_with_popups(
+                        &job.pose,
+                        &job.popups,
+                        job.skin,
+                        job.draw_cat,
+                        job.bubble,
+                        job.bubble_phase,
+                        job.pscale,
+                        &job.opts,
+                    ) {
+                        ctx.desk_surface
+                            .present(batch.desk_hwnd, pm, Some(job.pos), batch.alpha);
+                        ctx.last_desk_key = Some(job.key);
+                    }
+                }
+            }
+
+            if let Some(job) = batch.roam_job {
+                let dirty = batch.force_render || ctx.last_roam_key.as_ref() != Some(&job.key);
+                if dirty {
+                    if let Some(pm) = ctx.renderer.render_roam(
+                        &job.pose,
+                        job.skin,
+                        job.custom_palette.as_ref(),
+                        job.bubble,
+                        job.bubble_phase,
+                        job.pscale,
+                    ) {
+                        ctx.roam_surface
+                            .present(batch.roam_hwnd, pm, Some(job.pos), batch.alpha);
+                        ctx.last_roam_key = Some(job.key);
+                    }
+                }
+            } else if batch.roam_show == Some(false) {
+                ctx.last_roam_key = None;
+            }
+        });
+
         if let Some(show) = batch.desk_show {
             if !batch.desk_hwnd.0.is_null() && IsWindow(batch.desk_hwnd).as_bool() {
                 let cmd = if show { SW_SHOWNOACTIVATE } else { SW_HIDE };
                 let _ = ShowWindow(batch.desk_hwnd, cmd);
             }
-        }
-        if let Some((rpm, rx, ry)) = batch.roam_pm {
-            update_layered_pixmap(batch.roam_hwnd, &rpm, Some((rx, ry)), batch.alpha);
         }
         if let Some(show) = batch.roam_show {
             if !batch.roam_hwnd.0.is_null() && IsWindow(batch.roam_hwnd).as_bool() {
@@ -435,207 +768,153 @@ mod win_app {
     }
 
     unsafe fn tick_and_render() {
-        if let Some(batch) = try_with_app(|app| build_render_batch(app)) {
+        tick_and_render_with_force(false);
+    }
+
+    unsafe fn tick_and_render_with_force(force_render: bool) {
+        if let Some(batch) = try_with_app(|app| build_render_batch(app, force_render)) {
             apply_render_batch(batch);
         }
     }
 
-    unsafe fn handle_command(cmd: u16) {
-        let effects = try_with_app(|app| {
-            let mut eff = CommandEffects {
-                click_through: None,
-                tray_tip: None,
-                spawn_update: None,
-                quit: false,
-                need_render: true,
-            };
-            match cmd {
-                CMD_TOGGLE_ROAM => {
-                    if app.brain.is_roaming_or_transitioning() {
-                        app.brain.call_back();
-                    } else {
-                        let pscale = desk_pixel_scale(app.desk_hwnd, &app.cfg);
-                        let desk_w = DESK_CANVAS_W * pscale;
-                        let desk_h = DESK_CANVAS_H * pscale;
-                        let wa = work_area_at_point(app.desk_x, app.desk_y);
-                        let mut cursor = POINT::default();
-                        let _ = GetCursorPos(&mut cursor);
-                        let cursor_rel = (
-                            cursor.x as f32 - (app.desk_x as f32 + desk_w * 0.5),
-                            cursor.y as f32 - (app.desk_y as f32 + desk_h * 0.5),
-                        );
-                        let mut env = Env {
-                            desk_rect: Rect {
-                                x: app.desk_x as f32,
-                                y: app.desk_y as f32,
-                                w: desk_w,
-                                h: desk_h,
-                            },
-                            work_area: wa,
-                            cursor_pos: (cursor.x as f32, cursor.y as f32),
-                            cursor_rel,
-                            idle_minutes: app.cfg.idle_minutes,
-                            desk_idle_mode: app.cfg.desk_idle_mode,
-                            roam_zone: app.cfg.roam_zone,
-                            system_audio_active: false,
-                            suppress_auto_roam: app.pomodoro.is_focusing(),
-                            scale: pscale,
-                            rng: &mut app.rng,
-                        };
-                        app.brain.send_roaming(&mut env);
-                    }
-                }
-                CMD_TOGGLE_MUSIC => app.brain.toggle_manual_music(),
-                CMD_SYNC_SYSTEM_AUDIO => {
-                    app.cfg.sync_system_audio = !app.cfg.sync_system_audio;
-                    app.audio_sync_enabled
-                        .store(app.cfg.sync_system_audio, Ordering::Relaxed);
-                }
-                CMD_TOGGLE_POMODORO => {
-                    if app.pomodoro.is_active() {
-                        app.pomodoro.stop();
-                    } else {
-                        app.pomodoro
-                            .start(app.cfg.pomodoro_focus_mins, app.cfg.pomodoro_break_mins);
-                    }
-                }
-                CMD_SIZE_60 => app.cfg.scale = 0.60,
-                CMD_SIZE_80 => app.cfg.scale = 0.80,
-                CMD_SIZE_100 => app.cfg.scale = 1.00,
-                CMD_SIZE_125 => app.cfg.scale = 1.25,
-                CMD_SIZE_150 => app.cfg.scale = 1.50,
-                CMD_OPACITY_100 => app.cfg.opacity = 1.00,
-                CMD_OPACITY_85 => app.cfg.opacity = 0.85,
-                CMD_OPACITY_70 => app.cfg.opacity = 0.70,
-                CMD_OPACITY_50 => app.cfg.opacity = 0.50,
-                CMD_AUTO_HIDE_FULLSCREEN => {
-                    app.cfg.auto_hide_fullscreen = !app.cfg.auto_hide_fullscreen;
-                    if !app.cfg.auto_hide_fullscreen {
-                        app.last_fs_check = Instant::now();
-                    }
-                }
-                CMD_SHOW_KEY_POPUPS => app.cfg.show_key_popups = !app.cfg.show_key_popups,
-                CMD_SHOW_KPM_BADGE => app.cfg.show_kpm_badge = !app.cfg.show_kpm_badge,
-                CMD_RGB_PULSE => app.cfg.rgb_keyboard_pulse = !app.cfg.rgb_keyboard_pulse,
-                CMD_RESET_POSITION => {
+    unsafe fn apply_command(app: &mut AppState, cmd: AppCommand) -> CommandEffects {
+        let mut eff = CommandEffects {
+            click_through: None,
+            tray_tip: None,
+            spawn_update: None,
+            quit: false,
+            need_render: true,
+        };
+        let mut scale_changed = false;
+        match cmd {
+            AppCommand::ToggleRoam => {
+                if app.brain.is_roaming_or_transitioning() {
+                    app.brain.call_back();
+                } else {
                     let pscale = desk_pixel_scale(app.desk_hwnd, &app.cfg);
-                    let desk_w = (DESK_CANVAS_W * pscale).round().max(1.0) as i32;
-                    let desk_h = (DESK_CANVAS_H * pscale).round().max(1.0) as i32;
-                    let (dx, dy) = default_desk_pos(desk_w, desk_h);
-                    app.desk_x = dx;
-                    app.desk_y = dy;
-                    app.cfg.desk_pos = None;
-                }
-                CMD_IDLE_1 => app.cfg.idle_minutes = 1,
-                CMD_IDLE_3 => app.cfg.idle_minutes = 3,
-                CMD_IDLE_5 => app.cfg.idle_minutes = 5,
-                CMD_IDLE_10 => app.cfg.idle_minutes = 10,
-                CMD_IDLE_NEVER => app.cfg.idle_minutes = 0,
-                CMD_IDLE_MODE_MUSIC_DOZE => {
-                    app.cfg.desk_idle_mode = DeskIdleMode::MusicThenDoze;
-                }
-                CMD_IDLE_MODE_MUSIC_ONLY => {
-                    app.cfg.desk_idle_mode = DeskIdleMode::MusicOnly;
-                }
-                CMD_IDLE_MODE_DOZE_ONLY => {
-                    app.cfg.desk_idle_mode = DeskIdleMode::DozeOnly;
-                }
-                CMD_SKIN_BLACK => {
-                    app.cfg.skin = SkinId::Black;
-                    app.cfg.custom_skin = None;
-                }
-                CMD_SKIN_ORANGE => {
-                    app.cfg.skin = SkinId::Orange;
-                    app.cfg.custom_skin = None;
-                }
-                CMD_SKIN_WHITE => {
-                    app.cfg.skin = SkinId::White;
-                    app.cfg.custom_skin = None;
-                }
-                CMD_SKIN_GREY => {
-                    app.cfg.skin = SkinId::Grey;
-                    app.cfg.custom_skin = None;
-                }
-                CMD_SKIN_TUXEDO => {
-                    app.cfg.skin = SkinId::Tuxedo;
-                    app.cfg.custom_skin = None;
-                }
-                CMD_SKIN_SIAMESE => {
-                    app.cfg.skin = SkinId::Siamese;
-                    app.cfg.custom_skin = None;
-                }
-                CMD_SKIN_CALICO => {
-                    app.cfg.skin = SkinId::Calico;
-                    app.cfg.custom_skin = None;
-                }
-                CMD_CUSTOM_SKIN_NONE => {
-                    app.cfg.custom_skin = None;
-                }
-                id if (CMD_CUSTOM_SKIN_BASE..CMD_CUSTOM_SKIN_BASE + 16).contains(&id) => {
-                    let idx = (id - CMD_CUSTOM_SKIN_BASE) as usize;
-                    if let Some((name, _)) = app.custom_skins.get(idx) {
-                        app.cfg.custom_skin = Some(name.clone());
-                    }
-                }
-                CMD_ACC_NONE => app.cfg.head_accessory = HeadAccessory::None,
-                CMD_ACC_GLASSES => app.cfg.head_accessory = HeadAccessory::Glasses,
-                CMD_ACC_BEANIE => app.cfg.head_accessory = HeadAccessory::Beanie,
-                CMD_ACC_BOW => app.cfg.head_accessory = HeadAccessory::Bow,
-                CMD_PROP_NONE => app.cfg.desk_prop = DeskProp::None,
-                CMD_PROP_COFFEE => app.cfg.desk_prop = DeskProp::CoffeeMug,
-                CMD_PROP_PLANT => app.cfg.desk_prop = DeskProp::MiniPlant,
-                CMD_ROAM_ZONE_FULL => app.cfg.roam_zone = RoamZone::FullScreen,
-                CMD_ROAM_ZONE_TASKBAR => app.cfg.roam_zone = RoamZone::TaskbarEdge,
-                CMD_LANG_VI => {
-                    app.cfg.lang = Lang::Vi;
-                    eff.tray_tip = Some((app.desk_hwnd, t(app.cfg.lang, Key::AppTitle)));
-                }
-                CMD_LANG_EN => {
-                    app.cfg.lang = Lang::En;
-                    eff.tray_tip = Some((app.desk_hwnd, t(app.cfg.lang, Key::AppTitle)));
-                }
-                CMD_FULL_CLICK_THROUGH => {
-                    app.cfg.full_click_through = !app.cfg.full_click_through;
-                    eff.click_through =
-                        Some((app.desk_hwnd, app.roam_hwnd, app.cfg.full_click_through));
-                }
-                CMD_LAUNCH_AT_LOGIN => {
-                    let target = !app.cfg.launch_at_login;
-                    if set_launch_at_login(target) {
-                        app.cfg.launch_at_login = target;
-                    }
-                }
-                CMD_CHECK_UPDATES => {
-                    eff.spawn_update = Some((app.desk_hwnd.0 as isize, app.cfg.lang));
-                }
-                CMD_QUIT => {
-                    save_config(&app.cfg);
-                    eff.quit = true;
-                    eff.need_render = false;
-                    return eff;
-                }
-                _ => {
-                    eff.need_render = false;
-                    return eff;
+                    let desk_w = DESK_CANVAS_W * pscale;
+                    let desk_h = DESK_CANVAS_H * pscale;
+                    let wa = work_area_at_point(app.desk_x, app.desk_y);
+                    let mut cursor = POINT::default();
+                    let _ = GetCursorPos(&mut cursor);
+                    let cursor_rel = (
+                        cursor.x as f32 - (app.desk_x as f32 + desk_w * 0.5),
+                        cursor.y as f32 - (app.desk_y as f32 + desk_h * 0.5),
+                    );
+                    let mut env = Env {
+                        desk_rect: Rect {
+                            x: app.desk_x as f32,
+                            y: app.desk_y as f32,
+                            w: desk_w,
+                            h: desk_h,
+                        },
+                        work_area: wa,
+                        cursor_pos: (cursor.x as f32, cursor.y as f32),
+                        cursor_rel,
+                        idle_minutes: app.cfg.idle_minutes,
+                        desk_idle_mode: app.cfg.desk_idle_mode,
+                        roam_zone: app.cfg.roam_zone,
+                        audio: AudioTelemetry::default(),
+                        suppress_auto_roam: app.pomodoro.is_focusing(),
+                        scale: pscale,
+                        rng: &mut app.rng,
+                    };
+                    app.brain.send_roaming(&mut env);
                 }
             }
-            app.cfg.clamp();
-            if matches!(
-                cmd,
-                CMD_SIZE_60 | CMD_SIZE_80 | CMD_SIZE_100 | CMD_SIZE_125 | CMD_SIZE_150
-            ) && clamp_desk_pos_in_app(app)
-                && app.cfg.desk_pos.is_some()
-            {
-                app.cfg.desk_pos = Some(ScreenPos {
-                    x: app.desk_x,
-                    y: app.desk_y,
-                });
+            AppCommand::ToggleMusic => app.brain.toggle_manual_music(),
+            AppCommand::ToggleSyncSystemAudio => {
+                app.cfg.sync_system_audio = !app.cfg.sync_system_audio;
+                app.audio_sync_enabled
+                    .store(app.cfg.sync_system_audio, Ordering::Relaxed);
             }
-            save_config(&app.cfg);
-            eff
-        });
+            AppCommand::TogglePomodoro => {
+                if app.pomodoro.is_active() {
+                    app.pomodoro.stop();
+                } else {
+                    app.pomodoro
+                        .start(app.cfg.pomodoro_focus_mins, app.cfg.pomodoro_break_mins);
+                }
+            }
+            AppCommand::SetScale(scale) => {
+                app.cfg.scale = scale;
+                scale_changed = true;
+            }
+            AppCommand::SetOpacity(opacity) => app.cfg.opacity = opacity,
+            AppCommand::SetIdleMinutes(mins) => app.cfg.idle_minutes = mins,
+            AppCommand::SetDeskIdleMode(mode) => app.cfg.desk_idle_mode = mode,
+            AppCommand::SetSkin(skin) => {
+                app.cfg.skin = skin;
+                app.cfg.custom_skin = None;
+            }
+            AppCommand::ClearCustomSkin => app.cfg.custom_skin = None,
+            AppCommand::SelectCustomSkin(idx) => {
+                if let Some((name, _)) = app.custom_skins.get(idx) {
+                    app.cfg.custom_skin = Some(name.clone());
+                }
+            }
+            AppCommand::SetHeadAccessory(acc) => app.cfg.head_accessory = acc,
+            AppCommand::SetDeskProp(prop) => app.cfg.desk_prop = prop,
+            AppCommand::SetRoamZone(zone) => app.cfg.roam_zone = zone,
+            AppCommand::SetLang(lang) => {
+                app.cfg.lang = lang;
+                eff.tray_tip = Some((app.desk_hwnd, t(app.cfg.lang, Key::AppTitle)));
+            }
+            AppCommand::ToggleAutoHideFullscreen => {
+                app.cfg.auto_hide_fullscreen = !app.cfg.auto_hide_fullscreen;
+                if !app.cfg.auto_hide_fullscreen {
+                    app.last_fs_check = Instant::now();
+                }
+            }
+            AppCommand::ToggleShowKeyPopups => {
+                app.cfg.show_key_popups = !app.cfg.show_key_popups;
+            }
+            AppCommand::ToggleShowKpmBadge => app.cfg.show_kpm_badge = !app.cfg.show_kpm_badge,
+            AppCommand::ToggleRgbPulse => app.cfg.rgb_keyboard_pulse = !app.cfg.rgb_keyboard_pulse,
+            AppCommand::ResetPosition => {
+                let pscale = desk_pixel_scale(app.desk_hwnd, &app.cfg);
+                let desk_w = (DESK_CANVAS_W * pscale).round().max(1.0) as i32;
+                let desk_h = (DESK_CANVAS_H * pscale).round().max(1.0) as i32;
+                let (dx, dy) = default_desk_pos(desk_w, desk_h);
+                app.desk_x = dx;
+                app.desk_y = dy;
+                app.cfg.desk_pos = None;
+            }
+            AppCommand::ToggleFullClickThrough => {
+                app.cfg.full_click_through = !app.cfg.full_click_through;
+                eff.click_through =
+                    Some((app.desk_hwnd, app.roam_hwnd, app.cfg.full_click_through));
+            }
+            AppCommand::ToggleLaunchAtLogin => {
+                let target = !app.cfg.launch_at_login;
+                if set_launch_at_login(target) {
+                    app.cfg.launch_at_login = target;
+                }
+            }
+            AppCommand::CheckUpdates => {
+                eff.spawn_update = Some((app.desk_hwnd.0 as isize, app.cfg.lang));
+            }
+            AppCommand::Quit => {
+                save_config(&app.cfg);
+                eff.quit = true;
+                eff.need_render = false;
+                return eff;
+            }
+        }
 
-        let Some(effects) = effects else {
+        app.cfg.sanitize();
+        if scale_changed && clamp_desk_pos_in_app(app) && app.cfg.desk_pos.is_some() {
+            app.cfg.desk_pos = Some(ScreenPos {
+                x: app.desk_x,
+                y: app.desk_y,
+            });
+        }
+        save_config(&app.cfg);
+        eff
+    }
+
+    unsafe fn dispatch_command(cmd: AppCommand) {
+        let Some(effects) = try_with_app(|app| apply_command(app, cmd)) else {
             return;
         };
         if effects.quit {
@@ -653,7 +932,7 @@ mod win_app {
             updater::spawn_update_check(hwnd_raw, lang, true);
         }
         if effects.need_render {
-            tick_and_render();
+            tick_and_render_with_force(true);
         }
     }
 
@@ -689,9 +968,21 @@ mod win_app {
 
         match msg {
             WM_INPUT => {
-                try_with_app(|app| {
+                let wake_timer = try_with_app(|app| {
                     handle_raw_input(lparam, &mut app.kb);
-                });
+                    if !app.hidden_by_fullscreen && app.timer_ms > 33 && app.kb.any_activity {
+                        app.timer_ms = 16;
+                        Some((app.desk_hwnd, 16u32))
+                    } else {
+                        None
+                    }
+                })
+                .flatten();
+                if let Some((desk_hwnd, ms)) = wake_timer {
+                    if !desk_hwnd.0.is_null() && IsWindow(desk_hwnd).as_bool() {
+                        SetTimer(desk_hwnd, TIMER_ID, ms, None);
+                    }
+                }
                 LRESULT(0)
             }
             WM_TIMER => {
@@ -842,14 +1133,17 @@ mod win_app {
                 LRESULT(0)
             }
             WM_COMMAND => {
-                let cmd = (wparam.0 & 0xFFFF) as u16;
-                handle_command(cmd);
+                let id = (wparam.0 & 0xFFFF) as u16;
+                if let Some(cmd) = AppCommand::from_menu_id(id) {
+                    dispatch_command(cmd);
+                }
                 LRESULT(0)
             }
             WM_DESTROY => {
                 let _ = KillTimer(hwnd, TIMER_ID);
                 let _ = UnregisterHotKey(hwnd, HOTKEY_ID);
                 remove_tray_icon(hwnd);
+                release_render_context();
                 PostQuitMessage(0);
                 LRESULT(0)
             }
@@ -892,7 +1186,7 @@ mod win_app {
                         idle_minutes: app.cfg.idle_minutes,
                         desk_idle_mode: app.cfg.desk_idle_mode,
                         roam_zone: app.cfg.roam_zone,
-                        system_audio_active: false,
+                        audio: AudioTelemetry::default(),
                         suppress_auto_roam: app.pomodoro.is_focusing(),
                         scale: pscale,
                         rng: &mut app.rng,
@@ -940,7 +1234,7 @@ mod win_app {
                                 idle_minutes: app.cfg.idle_minutes,
                                 desk_idle_mode: app.cfg.desk_idle_mode,
                                 roam_zone: app.cfg.roam_zone,
-                                system_audio_active: false,
+                                audio: AudioTelemetry::default(),
                                 suppress_auto_roam: app.pomodoro.is_focusing(),
                                 scale: pscale,
                                 rng: &mut app.rng,
@@ -990,7 +1284,7 @@ mod win_app {
                                 idle_minutes: app.cfg.idle_minutes,
                                 desk_idle_mode: app.cfg.desk_idle_mode,
                                 roam_zone: app.cfg.roam_zone,
-                                system_audio_active: false,
+                                audio: AudioTelemetry::default(),
                                 suppress_auto_roam: app.pomodoro.is_focusing(),
                                 scale: pscale,
                                 rng: &mut app.rng,
@@ -1168,7 +1462,7 @@ mod win_app {
                 };
 
             let audio_sync_enabled = Arc::new(AtomicBool::new(cfg.sync_system_audio));
-            let audio_active = spawn_audio_monitor(Arc::clone(&audio_sync_enabled));
+            let audio_monitor = spawn_audio_monitor(Arc::clone(&audio_sync_enabled));
             let custom_skins = load_custom_skins();
 
             APP.with(|cell| {
@@ -1188,7 +1482,7 @@ mod win_app {
                     hidden_by_fullscreen: false,
                     last_fs_check: Instant::now(),
                     audio_sync_enabled,
-                    audio_active,
+                    audio_monitor,
                     pomodoro: PomodoroTimer::default(),
                     custom_skins,
                     dragging_desk: false,
@@ -1201,7 +1495,7 @@ mod win_app {
                 });
             });
 
-            tick_and_render();
+            tick_and_render_with_force(true);
             let _ = ShowWindow(desk_hwnd, SW_SHOWNOACTIVATE);
             SetTimer(desk_hwnd, TIMER_ID, 33, None);
             if let Some(lang) = auto_check_lang {
@@ -1213,6 +1507,7 @@ mod win_app {
                 let _ = TranslateMessage(&msg);
                 DispatchMessageW(&msg);
             }
+            release_render_context();
         }
     }
 }
