@@ -4,7 +4,7 @@ pub mod sprites;
 
 use meomeo_core::brain::{DESK_CANVAS_H, DESK_CANVAS_W, ROAM_CANVAS_H, ROAM_CANVAS_W};
 use meomeo_core::pose::{DeskSubPose, Facing, LeftPawMode, RightPawMode, RoamSubPose, ViewMode};
-use meomeo_core::{BubbleKind, KeyboardState, Pose, SkinId};
+use meomeo_core::{BubbleKind, DeskProp, HeadAccessory, KeyboardState, Pose, SkinId};
 use tiny_skia::{Color, Paint, Pixmap, Transform};
 
 use props::{draw_bubble, rounded_rect_path};
@@ -21,6 +21,8 @@ pub struct DeskRenderOpts {
     pub kpm: u32,
     pub rgb_phase: f32,
     pub rgb_pulse: bool,
+    pub head_accessory: HeadAccessory,
+    pub desk_prop: DeskProp,
 }
 
 impl Default for DeskRenderOpts {
@@ -31,6 +33,8 @@ impl Default for DeskRenderOpts {
             kpm: 0,
             rgb_phase: 0.0,
             rgb_pulse: true,
+            head_accessory: HeadAccessory::None,
+            desk_prop: DeskProp::None,
         }
     }
 }
@@ -124,6 +128,30 @@ pub fn render_desk(
         } else if pose.eye_open >= 0.25 && !matches!(pose.desk_sub, DeskSubPose::Dozing) {
             draw_dynamic_desk_eyes(&mut native, skin, pose.gaze, hunting, flip_body);
         }
+
+        // Optional head accessory layer (beanie skipped while wearing headphones)
+        let acc_cell = match opts.head_accessory {
+            HeadAccessory::None => None,
+            HeadAccessory::Glasses => Some((0, 1)),
+            HeadAccessory::Bow => Some((1, 1)),
+            HeadAccessory::Beanie if !is_music => Some((0, 3)),
+            HeadAccessory::Beanie => None,
+        };
+        if let Some((ac, ar)) = acc_cell {
+            composite_cell_onto(
+                &mut native,
+                sheet,
+                ac,
+                ar,
+                DESK_CELL_W,
+                DESK_CELL_H,
+                head_dx,
+                head_dy,
+                flip_body,
+                Some(50),
+                SkinId::Black,
+            );
+        }
     }
 
     // Layer 3: Desk edge + large horizontal RGB keyboard (drawn after body so y>=45 cleanly masks bobbing)
@@ -142,6 +170,26 @@ pub fn render_desk(
     );
     if opts.rgb_pulse {
         animate_keyboard_rgb_strip(&mut native, opts.rgb_phase);
+    }
+    let prop_cell = match opts.desk_prop {
+        DeskProp::None => None,
+        DeskProp::CoffeeMug => Some((1, 3)),
+        DeskProp::MiniPlant => Some((2, 3)),
+    };
+    if let Some((pc, pr)) = prop_cell {
+        composite_cell_onto(
+            &mut native,
+            sheet,
+            pc,
+            pr,
+            DESK_CELL_W,
+            DESK_CELL_H,
+            0,
+            0,
+            false,
+            None,
+            SkinId::Black,
+        );
     }
 
     if draw_cat {

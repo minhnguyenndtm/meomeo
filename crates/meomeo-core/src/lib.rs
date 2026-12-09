@@ -6,7 +6,7 @@ pub mod math;
 pub mod pose;
 
 pub use brain::{ActiveWindow, BrainState, CatBrain, CatFrame, DeskMode, Env, Rect, RoamAction};
-pub use config::{Config, DeskIdleMode, ScreenPos, SkinId};
+pub use config::{Config, DeskIdleMode, DeskProp, HeadAccessory, RoamZone, ScreenPos, SkinId};
 pub use i18n::{t, Key, Lang};
 pub use input::{
     InputEvent, InputSnapshot, KeyPopup, KeyboardState, KpmTracker, MouseButton, PhysicalKey,

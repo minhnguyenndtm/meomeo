@@ -1,4 +1,4 @@
-use meomeo_core::{t, Config, DeskIdleMode, Key, Lang, SkinId};
+use meomeo_core::{t, Config, DeskIdleMode, DeskProp, HeadAccessory, Key, Lang, RoamZone, SkinId};
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{HINSTANCE, HWND, POINT};
 use windows::Win32::UI::Shell::{
@@ -33,6 +33,18 @@ pub const CMD_SKIN_BLACK: u16 = 1030;
 pub const CMD_SKIN_ORANGE: u16 = 1031;
 pub const CMD_SKIN_WHITE: u16 = 1032;
 pub const CMD_SKIN_GREY: u16 = 1033;
+pub const CMD_SKIN_TUXEDO: u16 = 1034;
+pub const CMD_SKIN_SIAMESE: u16 = 1035;
+pub const CMD_SKIN_CALICO: u16 = 1036;
+pub const CMD_ACC_NONE: u16 = 1070;
+pub const CMD_ACC_GLASSES: u16 = 1071;
+pub const CMD_ACC_BEANIE: u16 = 1072;
+pub const CMD_ACC_BOW: u16 = 1073;
+pub const CMD_PROP_NONE: u16 = 1075;
+pub const CMD_PROP_COFFEE: u16 = 1076;
+pub const CMD_PROP_PLANT: u16 = 1077;
+pub const CMD_ROAM_ZONE_FULL: u16 = 1080;
+pub const CMD_ROAM_ZONE_TASKBAR: u16 = 1081;
 pub const CMD_LANG_VI: u16 = 1040;
 pub const CMD_LANG_EN: u16 = 1041;
 pub const CMD_FULL_CLICK_THROUGH: u16 = 1050;
@@ -221,11 +233,61 @@ pub unsafe fn show_context_menu(
             (CMD_SKIN_ORANGE, Key::SkinOrange, SkinId::Orange),
             (CMD_SKIN_WHITE, Key::SkinWhite, SkinId::White),
             (CMD_SKIN_GREY, Key::SkinGrey, SkinId::Grey),
+            (CMD_SKIN_TUXEDO, Key::SkinTuxedo, SkinId::Tuxedo),
+            (CMD_SKIN_SIAMESE, Key::SkinSiamese, SkinId::Siamese),
+            (CMD_SKIN_CALICO, Key::SkinCalico, SkinId::Calico),
         ];
         for (id, k, sk) in skins {
             add_item(sub_skin, id, t(lang, k), cfg.skin == sk);
         }
         add_submenu(menu, sub_skin, t(lang, Key::Skin));
+    }
+
+    // Head accessory submenu
+    if let Ok(sub_acc) = CreatePopupMenu() {
+        let accs = [
+            (CMD_ACC_NONE, Key::AccNone, HeadAccessory::None),
+            (CMD_ACC_GLASSES, Key::AccGlasses, HeadAccessory::Glasses),
+            (CMD_ACC_BEANIE, Key::AccBeanie, HeadAccessory::Beanie),
+            (CMD_ACC_BOW, Key::AccBow, HeadAccessory::Bow),
+        ];
+        for (id, k, a) in accs {
+            add_item(sub_acc, id, t(lang, k), cfg.head_accessory == a);
+        }
+        add_submenu(menu, sub_acc, t(lang, Key::HeadAccessory));
+    }
+
+    // Desk prop submenu
+    if let Ok(sub_prop) = CreatePopupMenu() {
+        let props = [
+            (CMD_PROP_NONE, Key::PropNone, DeskProp::None),
+            (CMD_PROP_COFFEE, Key::PropCoffeeMug, DeskProp::CoffeeMug),
+            (CMD_PROP_PLANT, Key::PropMiniPlant, DeskProp::MiniPlant),
+        ];
+        for (id, k, p) in props {
+            add_item(sub_prop, id, t(lang, k), cfg.desk_prop == p);
+        }
+        add_submenu(menu, sub_prop, t(lang, Key::DeskProp));
+    }
+
+    // Roam zone submenu
+    if let Ok(sub_rz) = CreatePopupMenu() {
+        let zones = [
+            (
+                CMD_ROAM_ZONE_FULL,
+                Key::RoamZoneFullScreen,
+                RoamZone::FullScreen,
+            ),
+            (
+                CMD_ROAM_ZONE_TASKBAR,
+                Key::RoamZoneTaskbarEdge,
+                RoamZone::TaskbarEdge,
+            ),
+        ];
+        for (id, k, z) in zones {
+            add_item(sub_rz, id, t(lang, k), cfg.roam_zone == z);
+        }
+        add_submenu(menu, sub_rz, t(lang, Key::RoamZone));
     }
 
     // Language submenu

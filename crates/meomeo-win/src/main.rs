@@ -21,8 +21,8 @@ mod win_app {
 
     use meomeo_core::brain::{DESK_CANVAS_H, DESK_CANVAS_W, ROAM_CANVAS_H, ROAM_CANVAS_W};
     use meomeo_core::{
-        t, ActiveWindow, CatBrain, Config, DeskIdleMode, DeskSubPose, Env, Key, KeyboardState,
-        Lang, Rect, Rng, ScreenPos, SkinId,
+        t, ActiveWindow, CatBrain, Config, DeskIdleMode, DeskProp, DeskSubPose, Env, HeadAccessory,
+        Key, KeyboardState, Lang, Rect, Rng, RoamZone, ScreenPos, SkinId,
     };
     use meomeo_render::{render_desk, render_roam, DeskRenderOpts};
     use windows::core::{w, PCWSTR};
@@ -56,14 +56,17 @@ mod win_app {
     };
     use crate::raw_input::{handle_raw_input, register_raw_input, sync_win32_modifiers};
     use crate::tray::{
-        add_tray_icon, remove_tray_icon, show_context_menu, update_tray_tip,
-        CMD_AUTO_HIDE_FULLSCREEN, CMD_CHECK_UPDATES, CMD_FULL_CLICK_THROUGH, CMD_IDLE_1,
-        CMD_IDLE_10, CMD_IDLE_3, CMD_IDLE_5, CMD_IDLE_MODE_DOZE_ONLY, CMD_IDLE_MODE_MUSIC_DOZE,
-        CMD_IDLE_MODE_MUSIC_ONLY, CMD_IDLE_NEVER, CMD_LANG_EN, CMD_LANG_VI, CMD_LAUNCH_AT_LOGIN,
-        CMD_OPACITY_100, CMD_OPACITY_50, CMD_OPACITY_70, CMD_OPACITY_85, CMD_QUIT,
-        CMD_RESET_POSITION, CMD_RGB_PULSE, CMD_SHOW_KEY_POPUPS, CMD_SHOW_KPM_BADGE, CMD_SIZE_100,
-        CMD_SIZE_125, CMD_SIZE_150, CMD_SIZE_60, CMD_SIZE_80, CMD_SKIN_BLACK, CMD_SKIN_GREY,
-        CMD_SKIN_ORANGE, CMD_SKIN_WHITE, CMD_TOGGLE_MUSIC, CMD_TOGGLE_ROAM, WM_TRAYICON,
+        add_tray_icon, remove_tray_icon, show_context_menu, update_tray_tip, CMD_ACC_BEANIE,
+        CMD_ACC_BOW, CMD_ACC_GLASSES, CMD_ACC_NONE, CMD_AUTO_HIDE_FULLSCREEN, CMD_CHECK_UPDATES,
+        CMD_FULL_CLICK_THROUGH, CMD_IDLE_1, CMD_IDLE_10, CMD_IDLE_3, CMD_IDLE_5,
+        CMD_IDLE_MODE_DOZE_ONLY, CMD_IDLE_MODE_MUSIC_DOZE, CMD_IDLE_MODE_MUSIC_ONLY,
+        CMD_IDLE_NEVER, CMD_LANG_EN, CMD_LANG_VI, CMD_LAUNCH_AT_LOGIN, CMD_OPACITY_100,
+        CMD_OPACITY_50, CMD_OPACITY_70, CMD_OPACITY_85, CMD_PROP_COFFEE, CMD_PROP_NONE,
+        CMD_PROP_PLANT, CMD_QUIT, CMD_RESET_POSITION, CMD_RGB_PULSE, CMD_ROAM_ZONE_FULL,
+        CMD_ROAM_ZONE_TASKBAR, CMD_SHOW_KEY_POPUPS, CMD_SHOW_KPM_BADGE, CMD_SIZE_100, CMD_SIZE_125,
+        CMD_SIZE_150, CMD_SIZE_60, CMD_SIZE_80, CMD_SKIN_BLACK, CMD_SKIN_CALICO, CMD_SKIN_GREY,
+        CMD_SKIN_ORANGE, CMD_SKIN_SIAMESE, CMD_SKIN_TUXEDO, CMD_SKIN_WHITE, CMD_TOGGLE_MUSIC,
+        CMD_TOGGLE_ROAM, WM_TRAYICON,
     };
     use crate::updater;
 
@@ -123,6 +126,8 @@ mod win_app {
 
         // Drag tracking
         dragging_desk: bool,
+        desk_drag_moved: bool,
+        desk_drag_start_cursor: (i32, i32),
         drag_offset: (i32, i32),
         dragging_roam: bool,
         roam_drag_moved: bool,
@@ -256,6 +261,7 @@ mod win_app {
             cursor_rel,
             idle_minutes: app.cfg.idle_minutes,
             desk_idle_mode: app.cfg.desk_idle_mode,
+            roam_zone: app.cfg.roam_zone,
             scale: pscale,
             rng: &mut app.rng,
         };
@@ -278,6 +284,8 @@ mod win_app {
             kpm: app.kb.kpm.current_kpm(),
             rgb_phase: app.rgb_phase,
             rgb_pulse: app.cfg.rgb_keyboard_pulse,
+            head_accessory: app.cfg.head_accessory,
+            desk_prop: app.cfg.desk_prop,
         };
         let alpha = (app.cfg.opacity * 255.0).round().clamp(102.0, 255.0) as u8;
 
@@ -414,6 +422,7 @@ mod win_app {
                             cursor_rel,
                             idle_minutes: app.cfg.idle_minutes,
                             desk_idle_mode: app.cfg.desk_idle_mode,
+                            roam_zone: app.cfg.roam_zone,
                             scale: pscale,
                             rng: &mut app.rng,
                         };
@@ -466,6 +475,18 @@ mod win_app {
                 CMD_SKIN_ORANGE => app.cfg.skin = SkinId::Orange,
                 CMD_SKIN_WHITE => app.cfg.skin = SkinId::White,
                 CMD_SKIN_GREY => app.cfg.skin = SkinId::Grey,
+                CMD_SKIN_TUXEDO => app.cfg.skin = SkinId::Tuxedo,
+                CMD_SKIN_SIAMESE => app.cfg.skin = SkinId::Siamese,
+                CMD_SKIN_CALICO => app.cfg.skin = SkinId::Calico,
+                CMD_ACC_NONE => app.cfg.head_accessory = HeadAccessory::None,
+                CMD_ACC_GLASSES => app.cfg.head_accessory = HeadAccessory::Glasses,
+                CMD_ACC_BEANIE => app.cfg.head_accessory = HeadAccessory::Beanie,
+                CMD_ACC_BOW => app.cfg.head_accessory = HeadAccessory::Bow,
+                CMD_PROP_NONE => app.cfg.desk_prop = DeskProp::None,
+                CMD_PROP_COFFEE => app.cfg.desk_prop = DeskProp::CoffeeMug,
+                CMD_PROP_PLANT => app.cfg.desk_prop = DeskProp::MiniPlant,
+                CMD_ROAM_ZONE_FULL => app.cfg.roam_zone = RoamZone::FullScreen,
+                CMD_ROAM_ZONE_TASKBAR => app.cfg.roam_zone = RoamZone::TaskbarEdge,
                 CMD_LANG_VI => {
                     app.cfg.lang = Lang::Vi;
                     eff.tray_tip = Some((app.desk_hwnd, t(app.cfg.lang, Key::AppTitle)));
@@ -618,6 +639,8 @@ mod win_app {
                 let _ = GetCursorPos(&mut pt);
                 try_with_app(|app| {
                     app.dragging_desk = true;
+                    app.desk_drag_moved = false;
+                    app.desk_drag_start_cursor = (pt.x, pt.y);
                     app.drag_offset = (pt.x - app.desk_x, pt.y - app.desk_y);
                 });
                 SetCapture(hwnd);
@@ -628,12 +651,16 @@ mod win_app {
                 let _ = GetCursorPos(&mut pt);
                 let need_render = try_with_app(|app| {
                     if app.dragging_desk {
-                        app.desk_x = pt.x - app.drag_offset.0;
-                        app.desk_y = pt.y - app.drag_offset.1;
-                        true
-                    } else {
-                        false
+                        let dist = (pt.x - app.desk_drag_start_cursor.0).abs()
+                            + (pt.y - app.desk_drag_start_cursor.1).abs();
+                        if dist > 4 {
+                            app.desk_drag_moved = true;
+                            app.desk_x = pt.x - app.drag_offset.0;
+                            app.desk_y = pt.y - app.drag_offset.1;
+                            return true;
+                        }
                     }
+                    false
                 })
                 .unwrap_or(false);
                 if need_render {
@@ -642,24 +669,29 @@ mod win_app {
                 LRESULT(0)
             }
             WM_LBUTTONUP => {
-                let (was_dragging, clamped) = try_with_app(|app| {
+                let (was_dragging, should_render) = try_with_app(|app| {
                     let d = app.dragging_desk;
-                    let mut clamped = false;
+                    let mut should_render = false;
                     if d {
                         app.dragging_desk = false;
-                        clamped = clamp_desk_pos_in_app(app);
-                        app.cfg.desk_pos = Some(ScreenPos {
-                            x: app.desk_x,
-                            y: app.desk_y,
-                        });
-                        save_config(&app.cfg);
+                        if app.desk_drag_moved {
+                            should_render = clamp_desk_pos_in_app(app);
+                            app.cfg.desk_pos = Some(ScreenPos {
+                                x: app.desk_x,
+                                y: app.desk_y,
+                            });
+                            save_config(&app.cfg);
+                        } else {
+                            app.brain.on_desk_petted();
+                            should_render = true;
+                        }
                     }
-                    (d, clamped)
+                    (d, should_render)
                 })
                 .unwrap_or((false, false));
                 if was_dragging {
                     let _ = ReleaseCapture();
-                    if clamped {
+                    if should_render {
                         tick_and_render();
                     }
                 }
@@ -746,6 +778,7 @@ mod win_app {
                         cursor_rel,
                         idle_minutes: app.cfg.idle_minutes,
                         desk_idle_mode: app.cfg.desk_idle_mode,
+                        roam_zone: app.cfg.roam_zone,
                         scale: pscale,
                         rng: &mut app.rng,
                     };
@@ -791,6 +824,7 @@ mod win_app {
                                 cursor_rel,
                                 idle_minutes: app.cfg.idle_minutes,
                                 desk_idle_mode: app.cfg.desk_idle_mode,
+                                roam_zone: app.cfg.roam_zone,
                                 scale: pscale,
                                 rng: &mut app.rng,
                             };
@@ -838,6 +872,7 @@ mod win_app {
                                 cursor_rel,
                                 idle_minutes: app.cfg.idle_minutes,
                                 desk_idle_mode: app.cfg.desk_idle_mode,
+                                roam_zone: app.cfg.roam_zone,
                                 scale: pscale,
                                 rng: &mut app.rng,
                             };
@@ -1027,6 +1062,8 @@ mod win_app {
                     hidden_by_fullscreen: false,
                     last_fs_check: Instant::now(),
                     dragging_desk: false,
+                    desk_drag_moved: false,
+                    desk_drag_start_cursor: (0, 0),
                     drag_offset: (0, 0),
                     dragging_roam: false,
                     roam_drag_moved: false,

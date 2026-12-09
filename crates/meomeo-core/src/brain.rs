@@ -1,4 +1,4 @@
-use crate::config::DeskIdleMode;
+use crate::config::{DeskIdleMode, RoamZone};
 use crate::input::InputSnapshot;
 use crate::math::{lerp, smoothstep, Rng, Spring};
 use crate::pose::{
@@ -69,6 +69,8 @@ pub struct Env<'a> {
     pub idle_minutes: u32,
     /// Configured behavior while idle on the desk.
     pub desk_idle_mode: DeskIdleMode,
+    /// Where the cat is allowed to roam when idle.
+    pub roam_zone: RoamZone,
     /// Current UI scale (0.6..=1.5).
     pub scale: f32,
     pub rng: &'a mut Rng,
@@ -272,6 +274,13 @@ impl CatBrain {
         }
     }
 
+    pub fn on_desk_petted(&mut self) {
+        if matches!(self.state, BrainState::Desk(_)) {
+            self.heart_remaining_s = 1.6;
+            self.bubble_phase = 0.0;
+        }
+    }
+
     pub fn start_drag_roam(&mut self) {
         if matches!(self.state, BrainState::Roam { .. }) {
             self.state = BrainState::Roam {
@@ -284,14 +293,16 @@ impl CatBrain {
     pub fn move_drag_roam(&mut self, x: f32, y: f32, env: &Env<'_>) {
         let rw = ROAM_CANVAS_W * env.scale;
         let rh = ROAM_CANVAS_H * env.scale;
+        let max_y = (env.work_area.y + env.work_area.h - rh).max(env.work_area.y);
         self.roam_x = x.clamp(
             env.work_area.x,
             (env.work_area.x + env.work_area.w - rw).max(env.work_area.x),
         );
-        self.roam_y = y.clamp(
-            env.work_area.y,
-            (env.work_area.y + env.work_area.h - rh).max(env.work_area.y),
-        );
+        self.roam_y = if env.roam_zone == RoamZone::TaskbarEdge {
+            max_y
+        } else {
+            y.clamp(env.work_area.y, max_y)
+        };
     }
 
     pub fn end_drag_roam(&mut self, env: &mut Env<'_>) {
@@ -331,7 +342,11 @@ impl CatBrain {
             1.0
         };
         let lx = (hx + dir * 72.0 * env.scale).clamp(min_x, max_x);
-        let ly = (hy + 54.0 * env.scale).clamp(min_y, max_y);
+        let ly = if env.roam_zone == RoamZone::TaskbarEdge {
+            max_y
+        } else {
+            (hy + 54.0 * env.scale).clamp(min_y, max_y)
+        };
         (lx, ly)
     }
 
@@ -387,7 +402,9 @@ impl CatBrain {
 
             // Walk around work area, slightly favouring the lower/outer bands like a desktop pet.
             let tx = env.rng.range_f32(min_x, max_x.max(min_x + 1.0));
-            let ty = if env.rng.next_f32() < 0.65 {
+            let ty = if env.roam_zone == RoamZone::TaskbarEdge {
+                max_y
+            } else if env.rng.next_f32() < 0.65 {
                 let low_min = min_y + (max_y - min_y) * 0.55;
                 env.rng.range_f32(low_min, max_y.max(low_min + 1.0))
             } else {
@@ -835,15 +852,20 @@ impl CatBrain {
                     active_window: ActiveWindow::Desk,
                     roam_pos: Self::home_roam_pos(env),
                     pose,
-                    bubble: match mode {
-                        DeskMode::Dozing => BubbleKind::Zzz,
-                        DeskMode::ListeningMusic => BubbleKind::MusicNote,
-                        _ => BubbleKind::None,
+                    bubble: if self.heart_remaining_s > 0.0 {
+                        BubbleKind::Heart
+                    } else {
+                        match mode {
+                            DeskMode::Dozing => BubbleKind::Zzz,
+                            DeskMode::ListeningMusic => BubbleKind::MusicNote,
+                            _ => BubbleKind::None,
+                        }
                     },
                     bubble_phase: self.bubble_phase,
                     high_activity: matches!(mode, DeskMode::Typing | DeskMode::Hunting)
                         || snap.any_activity
-                        || self.blink_progress_s >= 0.0,
+                        || self.blink_progress_s >= 0.0
+                        || self.heart_remaining_s > 0.0,
                 }
             }
             BrainState::Leaving { .. } | BrainState::Returning { .. } => {
@@ -962,6 +984,7 @@ mod tests {
             cursor_rel: (-420.0, -220.0),
             idle_minutes: 1,
             desk_idle_mode: DeskIdleMode::MusicThenDoze,
+            roam_zone: RoamZone::FullScreen,
             scale: 1.0,
             rng,
         }
@@ -1303,5 +1326,35 @@ mod tests {
             h: 200.0,
         };
         assert_eq!(tiny.clamp_window_pos(500, 500, 360, 320), (100, 50));
+    }
+
+    #[test]
+    fn taskbar_edge_roam_stays_on_bottom_band() {
+        let mut rng = Rng::new(77);
+        let mut brain = CatBrain::new();
+        for _ in 0..40 {
+            let mut env = test_env(&mut rng);
+            env.roam_zone = RoamZone::TaskbarEdge;
+            brain.pick_next_roam_action(&mut env);
+            if let BrainState::Roam {
+                action: RoamAction::Walk { target_y, .. },
+                ..
+            } = brain.state
+            {
+                let expected_y = env.work_area.y + env.work_area.h - ROAM_CANVAS_H;
+                assert!((target_y - expected_y).abs() < 1e-3);
+            }
+        }
+    }
+
+    #[test]
+    fn desk_petting_shows_heart_bubble() {
+        let mut rng = Rng::new(88);
+        let mut brain = CatBrain::new();
+        brain.on_desk_petted();
+        let mut env = test_env(&mut rng);
+        let frame = brain.tick(0.016, &InputSnapshot::default(), &mut env);
+        assert_eq!(frame.bubble, BubbleKind::Heart);
+        assert!(frame.high_activity);
     }
 }

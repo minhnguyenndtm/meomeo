@@ -1,7 +1,7 @@
 """Generates crisp, palette-quantized pixel art sprite sheets.
 
 Outputs:
-  assets/sprites/desk.png (4x3 layered atlas, 100x80 px per cell -> 400x240 px)
+  assets/sprites/desk.png (4x4 layered atlas, 100x80 px per cell -> 400x320 px)
   assets/sprites/roam.png (5x2 cells, 56x64 px each -> 280x128 px)
 """
 
@@ -561,8 +561,107 @@ def make_headphones_cell() -> Image.Image:
     return out
 
 
+def make_glasses_cell() -> Image.Image:
+    """Draws pixel sunglasses aligned to centered cat eyes (y = 27..33)."""
+    cell_w, cell_h = 100, 80
+    img = Image.new("RGBA", (cell_w, cell_h), (0, 0, 0, 0))
+    px = img.load()
+
+    # Frame outline & dark lenses over left (34..45) and right (55..66) eyes
+    for lx0, lx1 in [(34, 44), (55, 65)]:
+        for y in range(27, 34):
+            for x in range(lx0, lx1 + 1):
+                if (x in (lx0, lx1)) and (y in (27, 33)):
+                    continue
+                is_rim = x == lx0 or x == lx1 or y == 27 or y == 33
+                px[x, y] = (*DESK_OUTLINE, 255) if is_rim else (*PAD_DARK, 255)
+        # Glint diagonal
+        px[lx0 + 2, 29] = (*RGB_CYAN, 255)
+        px[lx0 + 3, 29] = (*KB_WHITE, 255)
+        px[lx0 + 2, 30] = (*RGB_CYAN, 255)
+
+    # Bridge & temples
+    for x in range(45, 55):
+        px[x, 29] = (*DESK_OUTLINE, 255)
+    for x in range(27, 34):
+        px[x, 29] = (*DESK_OUTLINE, 255)
+    for x in range(66, 73):
+        px[x, 29] = (*DESK_OUTLINE, 255)
+    return img
+
+
+def make_bow_cell() -> Image.Image:
+    """Draws a cute pixel ribbon bow beside viewer-right ear (x = 57..69, y = 11..19)."""
+    cell_w, cell_h = 100, 80
+    fill = Image.new("RGBA", (cell_w, cell_h), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(fill)
+    bow_dark = (182, 48, 86)
+    bow_light = (242, 98, 138)
+    draw.polygon([(58, 12), (63, 15), (58, 18)], fill=(*bow_light, 255))
+    draw.polygon([(69, 12), (64, 15), (69, 18)], fill=(*bow_light, 255))
+    draw.rectangle([62, 14, 65, 16], fill=(*bow_dark, 255))
+    return add_outline(fill, DESK_OUTLINE, 1)
+
+
+def make_beanie_cell() -> Image.Image:
+    """Draws a cozy knit beanie sitting between/above cat ears (x = 34..66, y = 6..19)."""
+    cell_w, cell_h = 100, 80
+    fill = Image.new("RGBA", (cell_w, cell_h), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(fill)
+    knit_mid = (206, 76, 86)
+    knit_dark = (152, 48, 58)
+    knit_cuff = (238, 126, 134)
+    # Pom-pom
+    draw.ellipse([47, 4, 53, 9], fill=(*KB_WHITE, 255))
+    # Dome
+    draw.chord([36, 7, 64, 24], start=180, end=360, fill=(*knit_mid, 255))
+    # Ribbed cuff
+    draw.rectangle([35, 14, 65, 17], fill=(*knit_cuff, 255))
+    px = fill.load()
+    for x in range(37, 64, 3):
+        px[x, 15] = (*knit_dark, 255)
+        px[x, 16] = (*knit_dark, 255)
+    return add_outline(fill, DESK_OUTLINE, 1)
+
+
+def make_coffee_mug_cell() -> Image.Image:
+    """Draws a tiny pixel coffee mug on the clear right desk corner (x = 84..94, y = 37..47)."""
+    cell_w, cell_h = 100, 80
+    fill = Image.new("RGBA", (cell_w, cell_h), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(fill)
+    mug_body = (242, 236, 224)
+    mug_shade = (196, 186, 172)
+    coffee = (118, 72, 44)
+    draw.rectangle([85, 38, 92, 46], fill=(*mug_body, 255))
+    draw.rectangle([90, 38, 92, 46], fill=(*mug_shade, 255))
+    draw.rectangle([86, 38, 91, 39], fill=(*coffee, 255))
+    draw.rectangle([93, 40, 94, 44], fill=(*mug_shade, 255))
+    out = add_outline(fill, DESK_OUTLINE, 1)
+    opx = out.load()
+    for sx, sy in [(87, 34), (88, 33), (90, 35), (90, 33)]:
+        opx[sx, sy] = (*KB_WHITE, 210)
+    return out
+
+
+def make_mini_plant_cell() -> Image.Image:
+    """Draws a tiny pixel succulent in a terracotta pot on the right desk corner (x = 84..94, y = 34..47)."""
+    cell_w, cell_h = 100, 80
+    fill = Image.new("RGBA", (cell_w, cell_h), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(fill)
+    pot = (196, 102, 62)
+    pot_rim = (224, 132, 88)
+    leaf_dark = (54, 148, 86)
+    leaf_light = (92, 224, 136)
+    draw.rectangle([86, 42, 92, 46], fill=(*pot, 255))
+    draw.rectangle([85, 40, 93, 42], fill=(*pot_rim, 255))
+    draw.ellipse([85, 35, 89, 40], fill=(*leaf_dark, 255))
+    draw.ellipse([89, 35, 93, 40], fill=(*leaf_dark, 255))
+    draw.ellipse([87, 33, 91, 39], fill=(*leaf_light, 255))
+    return add_outline(fill, DESK_OUTLINE, 1)
+
+
 def build_desk() -> None:
-    cols, rows = 4, 3
+    cols, rows = 4, 4
     cell_w, cell_h = 100, 80
     sheet = Image.new("RGBA", (cell_w * cols, cell_h * rows), (0, 0, 0, 0))
 
@@ -571,12 +670,17 @@ def build_desk() -> None:
         (1, 0): make_cat_body_cell(0, 0, dozing=False, hunting=False),
         (2, 0): make_cat_body_cell(0, 2, dozing=True, hunting=False),
         (3, 0): make_cat_body_cell(2, 2, dozing=False, hunting=True),
+        (0, 1): make_glasses_cell(),
+        (1, 1): make_bow_cell(),
         (2, 1): make_paw_cell("left_raised"),
         (3, 1): make_paw_cell("left_slap_kb"),
         (0, 2): make_paw_cell("right_raised"),
         (1, 2): make_paw_cell("right_slap_left"),
         (2, 2): make_paw_cell("right_slap_right"),
         (3, 2): make_headphones_cell(),
+        (0, 3): make_beanie_cell(),
+        (1, 3): make_coffee_mug_cell(),
+        (2, 3): make_mini_plant_cell(),
     }
 
     for (c, r), cell in cells.items():

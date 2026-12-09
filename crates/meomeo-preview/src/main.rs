@@ -4,7 +4,7 @@ use std::path::Path;
 use meomeo_core::pose::{
     DeskSubPose, Facing, LeftPawMode, Pose, RightPawMode, RoamSubPose, ViewMode,
 };
-use meomeo_core::{BubbleKind, InputEvent, KeyboardState, SkinId};
+use meomeo_core::{BubbleKind, DeskProp, HeadAccessory, InputEvent, KeyboardState, SkinId};
 use meomeo_render::{render_desk, render_roam, DeskRenderOpts};
 use tiny_skia::{Pixmap, Transform};
 
@@ -230,6 +230,9 @@ fn main() {
         ("desk_orange.png", SkinId::Orange),
         ("desk_white.png", SkinId::White),
         ("desk_grey.png", SkinId::Grey),
+        ("desk_tuxedo.png", SkinId::Tuxedo),
+        ("desk_siamese.png", SkinId::Siamese),
+        ("desk_calico.png", SkinId::Calico),
     ] {
         if let Some(pm) = render_desk(
             &idle_pose,
@@ -243,6 +246,42 @@ fn main() {
         ) {
             save_pixmap(&pm, &out_dir.join(name));
         }
+    }
+
+    // Accessories & desk props previews
+    let acc_opts_1 = DeskRenderOpts {
+        head_accessory: HeadAccessory::Glasses,
+        desk_prop: DeskProp::CoffeeMug,
+        ..DeskRenderOpts::default()
+    };
+    if let Some(pm) = render_desk(
+        &idle_pose,
+        &kb_empty,
+        SkinId::Siamese,
+        true,
+        BubbleKind::None,
+        0.0,
+        2.0,
+        &acc_opts_1,
+    ) {
+        save_pixmap(&pm, &out_dir.join("desk_acc_glasses_coffee.png"));
+    }
+    let acc_opts_2 = DeskRenderOpts {
+        head_accessory: HeadAccessory::Beanie,
+        desk_prop: DeskProp::MiniPlant,
+        ..DeskRenderOpts::default()
+    };
+    if let Some(pm) = render_desk(
+        &idle_pose,
+        &kb_empty,
+        SkinId::Calico,
+        true,
+        BubbleKind::None,
+        0.0,
+        2.0,
+        &acc_opts_2,
+    ) {
+        save_pixmap(&pm, &out_dir.join("desk_acc_beanie_plant.png"));
     }
 
     // ListeningMusic pose across all 4 skins

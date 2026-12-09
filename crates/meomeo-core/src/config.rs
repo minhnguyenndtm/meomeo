@@ -10,6 +10,36 @@ pub enum SkinId {
     Orange,
     White,
     Grey,
+    Tuxedo,
+    Siamese,
+    Calico,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum HeadAccessory {
+    #[default]
+    None,
+    Glasses,
+    Beanie,
+    Bow,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum DeskProp {
+    #[default]
+    None,
+    CoffeeMug,
+    MiniPlant,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum RoamZone {
+    #[default]
+    FullScreen,
+    TaskbarEdge,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -46,6 +76,9 @@ pub struct Config {
     pub show_key_popups: bool,
     pub show_kpm_badge: bool,
     pub rgb_keyboard_pulse: bool,
+    pub head_accessory: HeadAccessory,
+    pub desk_prop: DeskProp,
+    pub roam_zone: RoamZone,
 }
 
 impl Default for Config {
@@ -66,6 +99,9 @@ impl Default for Config {
             show_key_popups: true,
             show_kpm_badge: false,
             rgb_keyboard_pulse: true,
+            head_accessory: HeadAccessory::None,
+            desk_prop: DeskProp::None,
+            roam_zone: RoamZone::FullScreen,
         }
     }
 }

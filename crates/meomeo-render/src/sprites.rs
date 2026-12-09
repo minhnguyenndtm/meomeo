@@ -76,6 +76,9 @@ pub(crate) fn swap_cat_pixel(px: [u8; 4], skin: SkinId) -> [u8; 4] {
             SkinId::Orange => [72, 34, 16],
             SkinId::White => [76, 74, 92],
             SkinId::Grey => [34, 38, 48],
+            SkinId::Tuxedo => [12, 13, 18],
+            SkinId::Siamese => [58, 38, 30],
+            SkinId::Calico => [52, 32, 24],
             SkinId::Black => [r, g, b],
         },
         // CAT_FUR_DARK (30, 32, 42)
@@ -83,6 +86,9 @@ pub(crate) fn swap_cat_pixel(px: [u8; 4], skin: SkinId) -> [u8; 4] {
             SkinId::Orange => [194, 96, 36],
             SkinId::White => [190, 192, 208],
             SkinId::Grey => [94, 100, 118],
+            SkinId::Tuxedo => [24, 26, 34],
+            SkinId::Siamese => [98, 68, 52],
+            SkinId::Calico => [118, 72, 44],
             SkinId::Black => [r, g, b],
         },
         // CAT_FUR_MID (46, 50, 62)
@@ -90,6 +96,9 @@ pub(crate) fn swap_cat_pixel(px: [u8; 4], skin: SkinId) -> [u8; 4] {
             SkinId::Orange => [238, 142, 62],
             SkinId::White => [234, 235, 244],
             SkinId::Grey => [144, 150, 168],
+            SkinId::Tuxedo => [38, 41, 52],
+            SkinId::Siamese => [228, 210, 184],
+            SkinId::Calico => [232, 148, 74],
             SkinId::Black => [r, g, b],
         },
         // CAT_FUR_LIGHT (66, 71, 86)
@@ -97,6 +106,9 @@ pub(crate) fn swap_cat_pixel(px: [u8; 4], skin: SkinId) -> [u8; 4] {
             SkinId::Orange => [252, 194, 122],
             SkinId::White => [254, 252, 255],
             SkinId::Grey => [194, 200, 216],
+            SkinId::Tuxedo => [244, 246, 252],
+            SkinId::Siamese => [248, 238, 220],
+            SkinId::Calico => [250, 242, 226],
             SkinId::Black => [r, g, b],
         },
         // CAT_EYE_DARK (112, 58, 16) -> deep pupil/shadow tone
@@ -104,6 +116,9 @@ pub(crate) fn swap_cat_pixel(px: [u8; 4], skin: SkinId) -> [u8; 4] {
             SkinId::Orange => [28, 48, 28],
             SkinId::White => [26, 44, 72],
             SkinId::Grey => [28, 52, 36],
+            SkinId::Tuxedo => [22, 56, 34],
+            SkinId::Siamese => [28, 58, 112],
+            SkinId::Calico => [68, 44, 18],
             SkinId::Black => [r, g, b],
         },
         // CAT_EYE_MID (188, 108, 28)
@@ -111,6 +126,9 @@ pub(crate) fn swap_cat_pixel(px: [u8; 4], skin: SkinId) -> [u8; 4] {
             SkinId::Orange => [74, 178, 86],
             SkinId::White => [78, 162, 240],
             SkinId::Grey => [86, 188, 120],
+            SkinId::Tuxedo => [62, 186, 98],
+            SkinId::Siamese => [72, 148, 236],
+            SkinId::Calico => [156, 112, 42],
             SkinId::Black => [r, g, b],
         },
         // CAT_EYE_BRIGHT (244, 188, 68)
@@ -118,6 +136,9 @@ pub(crate) fn swap_cat_pixel(px: [u8; 4], skin: SkinId) -> [u8; 4] {
             SkinId::Orange => [142, 232, 128],
             SkinId::White => [146, 218, 255],
             SkinId::Grey => [156, 234, 170],
+            SkinId::Tuxedo => [138, 238, 152],
+            SkinId::Siamese => [156, 216, 255],
+            SkinId::Calico => [226, 188, 88],
             SkinId::Black => [r, g, b],
         },
         // Leave DESK_*, PAD_*, KB_*, CAT_PINK_*, CAT_EYE_WHITE, CAT_EYE_BLUE untouched
