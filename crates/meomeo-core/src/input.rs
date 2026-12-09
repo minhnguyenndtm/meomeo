@@ -1097,4 +1097,18 @@ mod tests {
         kpm.advance(60.0);
         assert_eq!(kpm.current_kpm(), 0);
     }
+
+    #[test]
+    fn kpm_ignores_key_repeat_held_events() {
+        let mut kb = KeyboardState::default();
+        for _ in 0..5 {
+            kb.push_event(InputEvent::KeyDown {
+                scan: 0x1E,
+                vk: b'A' as u16,
+                extended: false,
+            });
+        }
+        assert_eq!(kb.total_keystrokes, 1);
+        assert_eq!(kb.kpm.current_kpm(), 1);
+    }
 }

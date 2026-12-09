@@ -1,3 +1,4 @@
+pub mod audio;
 pub mod brain;
 pub mod config;
 pub mod i18n;
@@ -6,9 +7,11 @@ pub mod math;
 pub mod pomodoro;
 pub mod pose;
 
+pub use audio::{AudioSourceKind, AudioTelemetry};
 pub use brain::{ActiveWindow, BrainState, CatBrain, CatFrame, DeskMode, Env, Rect, RoamAction};
 pub use config::{
-    Config, CustomPalette, DeskIdleMode, DeskProp, HeadAccessory, RoamZone, ScreenPos, SkinId,
+    load_custom_skins_from_dir, Config, CustomPalette, DeskIdleMode, DeskProp, HeadAccessory,
+    RoamZone, ScreenPos, SkinId,
 };
 pub use i18n::{t, Key, Lang};
 pub use input::{

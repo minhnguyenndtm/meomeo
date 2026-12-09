@@ -1,6 +1,12 @@
+use std::fs;
+use std::path::Path;
+
 use serde::{Deserialize, Serialize};
 
 use crate::i18n::Lang;
+
+pub const MAX_CUSTOM_SKINS: usize = 16;
+const MAX_CUSTOM_SKIN_BYTES: u64 = 32 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
@@ -132,25 +138,71 @@ impl Default for Config {
 }
 
 impl Config {
-    pub fn clamp(&mut self) {
+    pub fn sanitize(&mut self) {
+        if !self.scale.is_finite() {
+            self.scale = 1.0;
+        }
         self.scale = self.scale.clamp(0.6, 1.5);
         if !self.opacity.is_finite() {
             self.opacity = 1.0;
         }
         self.opacity = self.opacity.clamp(0.4, 1.0);
+        self.idle_minutes = self.idle_minutes.min(1440);
         self.pomodoro_focus_mins = self.pomodoro_focus_mins.clamp(1, 120);
         self.pomodoro_break_mins = self.pomodoro_break_mins.clamp(1, 60);
+        if let Some(name) = self.custom_skin.as_mut() {
+            let trimmed = name.trim();
+            if trimmed.is_empty()
+                || trimmed.contains('/')
+                || trimmed.contains('\\')
+                || trimmed.contains("..")
+            {
+                self.custom_skin = None;
+            } else if trimmed.len() != name.len() {
+                *name = trimmed.to_string();
+            }
+        }
     }
 
     pub fn from_toml_str(s: &str) -> Result<Self, toml::de::Error> {
         let mut cfg: Self = toml::from_str(s)?;
-        cfg.clamp();
+        cfg.sanitize();
         Ok(cfg)
     }
 
     pub fn to_toml_string(&self) -> Result<String, toml::ser::Error> {
         toml::to_string_pretty(self)
     }
+}
+
+pub fn load_custom_skins_from_dir(dir: &Path) -> Vec<(String, CustomPalette)> {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|e| e.to_str()) != Some("toml") {
+            continue;
+        }
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        if !meta.is_file() || meta.len() > MAX_CUSTOM_SKIN_BYTES {
+            continue;
+        }
+        let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        if let Ok(content) = fs::read_to_string(&path) {
+            if let Ok(pal) = CustomPalette::from_toml_str(&content) {
+                out.push((stem.to_string(), pal));
+            }
+        }
+    }
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out.truncate(MAX_CUSTOM_SKINS);
+    out
 }
 
 #[cfg(test)]
@@ -195,5 +247,66 @@ eye_bright = [140, 240, 230]
         let pal = CustomPalette::from_toml_str(toml_str).expect("parse custom palette");
         assert_eq!(pal.fur_mid, [90, 50, 130]);
         assert_eq!(pal.eye_bright, [140, 240, 230]);
+    }
+
+    #[test]
+    fn sanitize_clamps_invalid_values_and_rejects_bad_custom_skin_names() {
+        let mut cfg = Config {
+            scale: f32::NAN,
+            opacity: -2.0,
+            idle_minutes: 99_999,
+            pomodoro_focus_mins: 0,
+            pomodoro_break_mins: 999,
+            custom_skin: Some("../secret".to_string()),
+            ..Config::default()
+        };
+        cfg.sanitize();
+        assert!((cfg.scale - 1.0).abs() < f32::EPSILON);
+        assert!((cfg.opacity - 0.4).abs() < f32::EPSILON);
+        assert_eq!(cfg.idle_minutes, 1440);
+        assert_eq!(cfg.pomodoro_focus_mins, 1);
+        assert_eq!(cfg.pomodoro_break_mins, 60);
+        assert!(cfg.custom_skin.is_none());
+
+        let mut ok_cfg = Config {
+            custom_skin: Some("  pastel_cat  ".to_string()),
+            ..Config::default()
+        };
+        ok_cfg.sanitize();
+        assert_eq!(ok_cfg.custom_skin.as_deref(), Some("pastel_cat"));
+    }
+
+    #[test]
+    fn load_custom_skins_skips_corrupt_files_and_caps_at_limit() {
+        let uniq = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(1);
+        let dir = std::env::temp_dir().join(format!("meomeo_skins_test_{uniq}"));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("create temp skins dir");
+
+        fs::write(dir.join("broken.toml"), "not valid = [toml").expect("write broken");
+        fs::write(dir.join("ignored.txt"), "outline = [1, 2, 3]").expect("write txt");
+
+        let valid_toml = r#"
+outline = [10, 12, 16]
+fur_dark = [40, 20, 60]
+fur_mid = [90, 50, 130]
+fur_light = [160, 120, 200]
+eye_dark = [20, 60, 60]
+eye_mid = [60, 180, 170]
+eye_bright = [140, 240, 230]
+"#;
+        for i in 0..20 {
+            fs::write(dir.join(format!("skin_{i:02}.toml")), valid_toml).expect("write skin");
+        }
+
+        let loaded = load_custom_skins_from_dir(&dir);
+        assert_eq!(loaded.len(), MAX_CUSTOM_SKINS);
+        assert_eq!(loaded[0].0, "skin_00");
+        assert_eq!(loaded[15].0, "skin_15");
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

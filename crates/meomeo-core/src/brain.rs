@@ -1,3 +1,4 @@
+use crate::audio::AudioTelemetry;
 use crate::config::{DeskIdleMode, RoamZone};
 use crate::input::InputSnapshot;
 use crate::math::{lerp, smoothstep, Rng, Spring};
@@ -71,8 +72,8 @@ pub struct Env<'a> {
     pub desk_idle_mode: DeskIdleMode,
     /// Where the cat is allowed to roam when idle.
     pub roam_zone: RoamZone,
-    /// True when Windows system audio output is active.
-    pub system_audio_active: bool,
+    /// Windows system audio telemetry (activity, peak level, source kind).
+    pub audio: AudioTelemetry,
     /// True during a Pomodoro Focus phase so the cat stays at the desk.
     pub suppress_auto_roam: bool,
     /// Current UI scale (0.6..=1.5).
@@ -532,7 +533,7 @@ impl CatBrain {
                         self.manual_music = false;
                         DeskMode::Typing
                     } else if self.manual_music
-                        || (env.system_audio_active && self.desk_action_idle_s >= 1.5)
+                        || (env.audio.is_active && self.desk_action_idle_s >= 1.5)
                     {
                         DeskMode::ListeningMusic
                     } else {
@@ -991,7 +992,7 @@ mod tests {
             idle_minutes: 1,
             desk_idle_mode: DeskIdleMode::MusicThenDoze,
             roam_zone: RoamZone::FullScreen,
-            system_audio_active: false,
+            audio: AudioTelemetry::default(),
             suppress_auto_roam: false,
             scale: 1.0,
             rng,
@@ -1376,7 +1377,11 @@ mod tests {
         for _ in 0..700 {
             let mut env = test_env(&mut rng);
             env.idle_minutes = 1;
-            env.system_audio_active = true;
+            env.audio = AudioTelemetry {
+                is_active: true,
+                peak_level: 0.25,
+                source_kind: crate::audio::AudioSourceKind::PeakMeter,
+            };
             env.suppress_auto_roam = true;
             brain.tick(0.1, &snap_idle, &mut env);
         }
@@ -1388,9 +1393,31 @@ mod tests {
         // Audio stops -> returns to Idle when below 10s idle threshold
         brain.desk_action_idle_s = 0.0;
         let mut env = test_env(&mut rng);
-        env.system_audio_active = false;
+        env.audio = AudioTelemetry::default();
         env.suppress_auto_roam = true;
         brain.tick(0.033, &snap_idle, &mut env);
         assert!(matches!(brain.state, BrainState::Desk(DeskMode::Idle)));
+    }
+
+    #[test]
+    fn taskbar_edge_clamps_drag_to_bottom_work_area() {
+        let mut rng = Rng::new(105);
+        let mut brain = CatBrain::new();
+        {
+            let mut env = test_env(&mut rng);
+            env.roam_zone = RoamZone::TaskbarEdge;
+            brain.send_roaming(&mut env);
+            for _ in 0..20 {
+                brain.tick(0.05, &InputSnapshot::default(), &mut env);
+            }
+        }
+        let mut env = test_env(&mut rng);
+        env.roam_zone = RoamZone::TaskbarEdge;
+        brain.start_drag_roam();
+        brain.move_drag_roam(-500.0, 10.0, &env);
+        let frame = brain.tick(0.016, &InputSnapshot::default(), &mut env);
+        let expected_y = env.work_area.y + env.work_area.h - ROAM_CANVAS_H;
+        assert!((frame.roam_pos.0 - env.work_area.x).abs() < 1e-3);
+        assert!((frame.roam_pos.1 - expected_y).abs() < 1e-3);
     }
 }

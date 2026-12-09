@@ -155,4 +155,21 @@ mod tests {
         p.stop();
         assert!(!p.is_active());
     }
+
+    #[test]
+    fn pomodoro_clamps_bounds_and_ignores_invalid_dt() {
+        let mut p = PomodoroTimer::default();
+        p.start(0, 999);
+        assert!(p.is_focusing());
+        assert_eq!(p.status_bar(), Some((0.0, false, "01:00".to_string())));
+
+        assert_eq!(p.tick(0.0), PomodoroEvent::None);
+        assert_eq!(p.tick(-5.0), PomodoroEvent::None);
+        assert_eq!(p.tick(f32::NAN), PomodoroEvent::None);
+        assert_eq!(p.status_bar(), Some((0.0, false, "01:00".to_string())));
+
+        assert_eq!(p.tick(61.0), PomodoroEvent::FocusComplete);
+        assert!(!p.is_focusing());
+        assert_eq!(p.status_bar(), Some((0.0, true, "60:00".to_string())));
+    }
 }
