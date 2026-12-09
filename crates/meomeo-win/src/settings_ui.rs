@@ -2,37 +2,39 @@ use std::cell::{Cell, RefCell};
 use std::sync::OnceLock;
 
 use meomeo_core::{
-    format_streak, t, AudioSyncMode, BeatSensitivity, Config, DeskIdleMode, DeskProp,
-    HeadAccessory, HotkeyAction, HotkeyBinding, Key, KeyboardTheme, Lang, PomodoroPreset,
-    RgbLedMode, RoamZone, SkinId,
+    build_pomodoro_7day_bars, format_streak, t, AudioSyncMode, BeatSensitivity, Config,
+    DeskIdleMode, DeskProp, HeadAccessory, HotkeyAction, HotkeyBinding, Key, KeyboardTheme, Lang,
+    PomodoroPreset, RgbLedMode, RoamZone, SkinId,
 };
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    CreateFontIndirectW, DeleteObject, GetStockObject, GetSysColorBrush, SetBkMode, COLOR_BTNFACE,
-    DEFAULT_GUI_FONT, HBRUSH, HDC, HFONT, TRANSPARENT,
+    CreateFontIndirectW, DeleteObject, GetStockObject, GetSysColorBrush, InvalidateRect, SetBkMode,
+    StretchDIBits, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, COLOR_BTNFACE, DEFAULT_GUI_FONT,
+    DIB_RGB_COLORS, HBRUSH, HDC, HFONT, SRCCOPY, TRANSPARENT,
 };
 use windows::Win32::UI::Controls::{
-    InitCommonControlsEx, ICC_BAR_CLASSES, ICC_STANDARD_CLASSES, ICC_TAB_CLASSES, ICC_UPDOWN_CLASS,
-    INITCOMMONCONTROLSEX, NMHDR, TBM_SETPOS, TBM_SETRANGE, TBM_SETTICFREQ, TBS_AUTOTICKS,
-    TCIF_TEXT, TCITEMW, TCM_ADJUSTRECT, TCM_GETCURSEL, TCM_INSERTITEMW, TCM_SETITEMW,
-    TCN_SELCHANGE, TRACKBAR_CLASSW, UDM_GETPOS32, UDM_SETPOS32, UDM_SETRANGE32, UDS_ALIGNRIGHT,
-    UDS_ARROWKEYS, UDS_SETBUDDYINT, UPDOWN_CLASSW, WC_TABCONTROLW,
+    InitCommonControlsEx, DRAWITEMSTRUCT, ICC_BAR_CLASSES, ICC_STANDARD_CLASSES, ICC_TAB_CLASSES,
+    ICC_UPDOWN_CLASS, INITCOMMONCONTROLSEX, NMHDR, TBM_SETPOS, TBM_SETRANGE, TBM_SETTICFREQ,
+    TBS_AUTOTICKS, TCIF_TEXT, TCITEMW, TCM_ADJUSTRECT, TCM_GETCURSEL, TCM_INSERTITEMW,
+    TCM_SETITEMW, TCN_SELCHANGE, TRACKBAR_CLASSW, UDM_GETPOS32, UDM_SETPOS32, UDM_SETRANGE32,
+    UDS_ALIGNRIGHT, UDS_ARROWKEYS, UDS_SETBUDDYINT, UPDOWN_CLASSW, WC_TABCONTROLW,
 };
 use windows::Win32::UI::HiDpi::{
     AdjustWindowRectExForDpi, GetDpiForWindow, SystemParametersInfoForDpi,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, GetKeyState};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, GetParent, GetWindowRect, IsChild, IsWindow,
-    LoadCursorW, RegisterClassExW, SendMessageW, SetForegroundWindow, SetWindowPos, SetWindowTextW,
-    ShowWindow, BM_GETCHECK, BM_SETCHECK, BN_CLICKED, BS_AUTOCHECKBOX, BS_AUTORADIOBUTTON,
-    BS_GROUPBOX, BS_PUSHBUTTON, CBN_SELCHANGE, CBS_DROPDOWNLIST, CB_ADDSTRING, CB_GETCURSEL,
-    CB_RESETCONTENT, CB_SETCURSEL, EN_CHANGE, ES_NUMBER, ES_READONLY, HMENU, HWND_BOTTOM, IDCANCEL,
-    IDC_ARROW, MSG, NONCLIENTMETRICSW, SPI_GETNONCLIENTMETRICS, SWP_NOACTIVATE, SWP_NOMOVE,
-    SWP_NOSIZE, SW_HIDE, SW_RESTORE, SW_SHOW, WINDOW_EX_STYLE, WINDOW_STYLE, WM_CLOSE, WM_COMMAND,
-    WM_CTLCOLORBTN, WM_CTLCOLORSTATIC, WM_HSCROLL, WM_KEYDOWN, WM_NCDESTROY, WM_NOTIFY, WM_SETFONT,
-    WM_SYSKEYDOWN, WNDCLASSEXW, WS_BORDER, WS_CAPTION, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect, GetParent, GetWindowRect,
+    IsChild, IsWindow, LoadCursorW, RegisterClassExW, SendMessageW, SetForegroundWindow,
+    SetWindowPos, SetWindowTextW, ShowWindow, BM_GETCHECK, BM_SETCHECK, BN_CLICKED,
+    BS_AUTOCHECKBOX, BS_AUTORADIOBUTTON, BS_GROUPBOX, BS_PUSHBUTTON, CBN_SELCHANGE,
+    CBS_DROPDOWNLIST, CB_ADDSTRING, CB_GETCURSEL, CB_RESETCONTENT, CB_SETCURSEL, EN_CHANGE,
+    ES_NUMBER, ES_READONLY, HMENU, HWND_BOTTOM, IDCANCEL, IDC_ARROW, MSG, NONCLIENTMETRICSW,
+    SPI_GETNONCLIENTMETRICS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_HIDE, SW_RESTORE, SW_SHOW,
+    WINDOW_EX_STYLE, WINDOW_STYLE, WM_CLOSE, WM_COMMAND, WM_CTLCOLORBTN, WM_CTLCOLORSTATIC,
+    WM_DRAWITEM, WM_HSCROLL, WM_KEYDOWN, WM_NCDESTROY, WM_NOTIFY, WM_SETFONT, WM_SYSKEYDOWN,
+    WNDCLASSEXW, WS_BORDER, WS_CAPTION, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS,
     WS_EX_CONTROLPARENT, WS_GROUP, WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU, WS_TABSTOP,
     WS_VISIBLE, WS_VSCROLL,
 };
@@ -59,6 +61,10 @@ const ID_CHK_AUTO_UPDATE: i32 = 2110;
 const ID_CHK_WINDOW_PERCH: i32 = 2111;
 const ID_CHK_PETTING: i32 = 2112;
 const ID_CHK_PETTING_SOUND: i32 = 2113;
+const ID_CHK_DAILY_RHYTHM: i32 = 2114;
+const ID_CHK_GENTLE_NUDGE: i32 = 2115;
+const ID_ED_GENTLE_NUDGE_MINS: i32 = 2116;
+const ID_UD_GENTLE_NUDGE_MINS: i32 = 2117;
 
 // Tab 1 — Appearance
 const ID_CB_SKIN: i32 = 2201;
@@ -100,6 +106,7 @@ const ID_ED_POMO_SESSIONS: i32 = 2408;
 const ID_UD_POMO_SESSIONS: i32 = 2409;
 const ID_CHK_POMO_AUTOREPEAT: i32 = 2410;
 const ID_CHK_POMO_SOUND: i32 = 2411;
+const ID_POMO_CHART: i32 = 2412;
 
 const TB_THUMBTRACK_CODE: u32 = 5;
 const TB_ENDTRACK_CODE: u32 = 8;
@@ -122,6 +129,7 @@ pub struct SettingsSnapshot {
     pub custom_skin_names: Vec<String>,
     pub is_portable: bool,
     pub portable_fallback_used: bool,
+    pub today_ymd: String,
 }
 
 pub type CommandCallback = unsafe fn(AppCommand);
@@ -156,6 +164,11 @@ struct SettingsControls {
     chk_window_perch: HWND,
     chk_petting: HWND,
     chk_petting_sound: HWND,
+    chk_daily_rhythm: HWND,
+    chk_gentle_nudge: HWND,
+    lbl_gentle_nudge_mins: HWND,
+    ed_gentle_nudge_mins: HWND,
+    ud_gentle_nudge_mins: HWND,
     lbl_storage: HWND,
 
     // Appearance labels & controls
@@ -209,6 +222,8 @@ struct SettingsControls {
     grp_pomo_stats: HWND,
     lbl_pomo_stats: HWND,
     lbl_pomo_streak: HWND,
+    lbl_pomo_chart: HWND,
+    ctrl_pomo_chart: HWND,
 
     // Hotkeys labels & controls
     lbl_hk: [HWND; 4],
@@ -226,6 +241,9 @@ struct SettingsWindowState {
     recording_action: Option<HotkeyAction>,
     hk_status_key: Option<Key>,
     lang: Lang,
+    pomo_chart_bgra: Vec<u8>,
+    pomo_chart_w: u32,
+    pomo_chart_h: u32,
 }
 
 thread_local! {
@@ -451,7 +469,7 @@ pub unsafe fn open_or_focus(
         96
     };
     let client_w = scale_px(480, dpi);
-    let client_h = scale_px(530, dpi);
+    let client_h = scale_px(572, dpi);
     let style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
     let mut win_rect = RECT {
         left: 0,
@@ -931,6 +949,92 @@ pub unsafe fn open_or_focus(
         y,
         chk_w - s(16),
         s(20),
+    );
+    y += s(22);
+    let chk_daily_rhythm = create_ctrl(
+        p0,
+        hinst,
+        font,
+        w!("BUTTON"),
+        "",
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | WINDOW_STYLE(BS_AUTOCHECKBOX as u32),
+        Default::default(),
+        ID_CHK_DAILY_RHYTHM,
+        s(8),
+        y,
+        chk_w,
+        s(20),
+    );
+    y += s(22);
+    let chk_gentle_nudge = create_ctrl(
+        p0,
+        hinst,
+        font,
+        w!("BUTTON"),
+        "",
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | WINDOW_STYLE(BS_AUTOCHECKBOX as u32),
+        Default::default(),
+        ID_CHK_GENTLE_NUDGE,
+        s(8),
+        y,
+        chk_w,
+        s(20),
+    );
+    y += s(24);
+    let ud_w_nudge = s(84);
+    let lbl_gentle_nudge_mins = create_ctrl(
+        p0,
+        hinst,
+        font,
+        w!("STATIC"),
+        "",
+        WS_CHILD | WS_VISIBLE,
+        Default::default(),
+        0,
+        s(24),
+        y + s(3),
+        label_w - s(16),
+        s(20),
+    );
+    let ed_gentle_nudge_mins = create_ctrl(
+        p0,
+        hinst,
+        font,
+        w!("EDIT"),
+        "",
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_BORDER | WINDOW_STYLE(ES_NUMBER as u32),
+        Default::default(),
+        ID_ED_GENTLE_NUDGE_MINS,
+        ctrl_x,
+        y,
+        ud_w_nudge,
+        s(22),
+    );
+    let ud_gentle_nudge_mins = create_ctrl(
+        p0,
+        hinst,
+        font,
+        UPDOWN_CLASSW,
+        "",
+        WS_CHILD | WS_VISIBLE | WINDOW_STYLE(UDS_SETBUDDYINT | UDS_ALIGNRIGHT | UDS_ARROWKEYS),
+        Default::default(),
+        ID_UD_GENTLE_NUDGE_MINS,
+        ctrl_x + ud_w_nudge,
+        y,
+        s(18),
+        s(22),
+    );
+    SendMessageW(
+        ud_gentle_nudge_mins,
+        0x0469,
+        WPARAM(ed_gentle_nudge_mins.0 as usize),
+        LPARAM(0),
+    );
+    SendMessageW(
+        ud_gentle_nudge_mins,
+        UDM_SETRANGE32,
+        WPARAM(15),
+        LPARAM(180),
     );
     y += s(26);
     let lbl_storage = create_ctrl(
@@ -1535,6 +1639,37 @@ pub unsafe fn open_or_focus(
         pw - s(36),
         s(18),
     );
+    y3 += s(72);
+    let lbl_pomo_chart = create_ctrl(
+        p3,
+        hinst,
+        font,
+        w!("STATIC"),
+        "",
+        WS_CHILD | WS_VISIBLE,
+        Default::default(),
+        0,
+        s(8),
+        y3,
+        pw - s(16),
+        s(18),
+    );
+    y3 += s(20);
+    // SS_OWNERDRAW = 0x000D
+    let ctrl_pomo_chart = create_ctrl(
+        p3,
+        hinst,
+        font,
+        w!("STATIC"),
+        "",
+        WS_CHILD | WS_VISIBLE | WINDOW_STYLE(0x000D),
+        Default::default(),
+        ID_POMO_CHART,
+        s(8),
+        y3,
+        pw - s(16),
+        s(96),
+    );
 
     // --- Tab 4: Hotkeys ---
     let p4 = pages[4];
@@ -1669,6 +1804,11 @@ pub unsafe fn open_or_focus(
         chk_window_perch,
         chk_petting,
         chk_petting_sound,
+        chk_daily_rhythm,
+        chk_gentle_nudge,
+        lbl_gentle_nudge_mins,
+        ed_gentle_nudge_mins,
+        ud_gentle_nudge_mins,
         lbl_storage,
         lbl_skin,
         cb_skin,
@@ -1716,6 +1856,8 @@ pub unsafe fn open_or_focus(
         grp_pomo_stats,
         lbl_pomo_stats,
         lbl_pomo_streak,
+        lbl_pomo_chart,
+        ctrl_pomo_chart,
         lbl_hk,
         ed_hk,
         btn_hk_rec,
@@ -1732,6 +1874,9 @@ pub unsafe fn open_or_focus(
             recording_action: None,
             hk_status_key: None,
             lang: snap.cfg.lang,
+            pomo_chart_bgra: Vec::new(),
+            pomo_chart_w: 0,
+            pomo_chart_h: 0,
         });
     });
 
@@ -1967,6 +2112,16 @@ pub unsafe fn sync_from_snapshot(snap: &SettingsSnapshot) {
     set_checked(c.chk_petting, cfg.petting_enabled);
     set_text(c.chk_petting_sound, t(lang, Key::PettingSound));
     set_checked(c.chk_petting_sound, cfg.petting_sound_enabled);
+    set_text(c.chk_daily_rhythm, t(lang, Key::DailyRhythm));
+    set_checked(c.chk_daily_rhythm, cfg.daily_rhythm_enabled);
+    set_text(c.chk_gentle_nudge, t(lang, Key::GentleNudge));
+    set_checked(c.chk_gentle_nudge, cfg.gentle_nudge_enabled);
+    set_text(c.lbl_gentle_nudge_mins, t(lang, Key::GentleNudgeMinutes));
+    set_updown_if_unfocused(
+        c.ed_gentle_nudge_mins,
+        c.ud_gentle_nudge_mins,
+        u32::from(cfg.gentle_nudge_minutes),
+    );
     let storage_key = if snap.portable_fallback_used {
         Key::StoragePortableFallback
     } else if snap.is_portable {
@@ -2006,6 +2161,7 @@ pub unsafe fn sync_from_snapshot(snap: &SettingsSnapshot) {
         HeadAccessory::Glasses => 1,
         HeadAccessory::Beanie => 2,
         HeadAccessory::Bow => 3,
+        HeadAccessory::Crown => 4,
     };
     populate_combo(
         c.cb_acc,
@@ -2014,6 +2170,7 @@ pub unsafe fn sync_from_snapshot(snap: &SettingsSnapshot) {
             t(lang, Key::AccGlasses),
             t(lang, Key::AccBeanie),
             t(lang, Key::AccBow),
+            t(lang, Key::AccCrown),
         ],
         acc_sel,
     );
@@ -2023,6 +2180,8 @@ pub unsafe fn sync_from_snapshot(snap: &SettingsSnapshot) {
         DeskProp::None => 0,
         DeskProp::CoffeeMug => 1,
         DeskProp::MiniPlant => 2,
+        DeskProp::DeskLamp => 3,
+        DeskProp::Cactus => 4,
     };
     populate_combo(
         c.cb_prop,
@@ -2030,6 +2189,8 @@ pub unsafe fn sync_from_snapshot(snap: &SettingsSnapshot) {
             t(lang, Key::PropNone),
             t(lang, Key::PropCoffeeMug),
             t(lang, Key::PropMiniPlant),
+            t(lang, Key::PropDeskLamp),
+            t(lang, Key::PropCactus),
         ],
         prop_sel,
     );
@@ -2173,6 +2334,26 @@ pub unsafe fn sync_from_snapshot(snap: &SettingsSnapshot) {
         c.lbl_pomo_streak,
         &format_streak(lang, cfg.pomodoro_current_streak, cfg.pomodoro_best_streak),
     );
+    set_text(c.lbl_pomo_chart, t(lang, Key::PomodoroChartTitle));
+    if !c.ctrl_pomo_chart.0.is_null() && IsWindow(c.ctrl_pomo_chart).as_bool() {
+        let mut rc = RECT::default();
+        if GetClientRect(c.ctrl_pomo_chart, &mut rc).is_ok() {
+            let cw = (rc.right - rc.left).max(1) as u32;
+            let ch = (rc.bottom - rc.top).max(1) as u32;
+            let bars = build_pomodoro_7day_bars(&cfg.pomodoro_history, &snap.today_ymd);
+            let bgra = meomeo_render::render_pomodoro_chart_bgra(&bars, cw, ch, lang);
+            SETTINGS.with(|cell| {
+                if let Ok(mut guard) = cell.try_borrow_mut() {
+                    if let Some(s) = guard.as_mut() {
+                        s.pomo_chart_bgra = bgra;
+                        s.pomo_chart_w = cw;
+                        s.pomo_chart_h = ch;
+                    }
+                }
+            });
+            let _ = InvalidateRect(c.ctrl_pomo_chart, None, false);
+        }
+    }
 
     // Tab 4 — Hotkeys
     let hk_label_keys = [
@@ -2229,7 +2410,7 @@ unsafe extern "system" fn page_wnd_proc(
     lparam: LPARAM,
 ) -> LRESULT {
     match msg {
-        WM_COMMAND | WM_HSCROLL | WM_NOTIFY => {
+        WM_COMMAND | WM_HSCROLL | WM_NOTIFY | WM_DRAWITEM => {
             if let Ok(parent) = GetParent(hwnd) {
                 if !parent.0.is_null() {
                     return SendMessageW(parent, msg, wparam, lparam);
@@ -2253,6 +2434,58 @@ unsafe extern "system" fn settings_wnd_proc(
     lparam: LPARAM,
 ) -> LRESULT {
     match msg {
+        WM_DRAWITEM => {
+            if lparam.0 == 0 {
+                return LRESULT(0);
+            }
+            let dis = &*(lparam.0 as *const DRAWITEMSTRUCT);
+            if dis.CtlID as i32 == ID_POMO_CHART && !dis.hDC.0.is_null() {
+                SETTINGS.with(|cell| {
+                    if let Ok(guard) = cell.try_borrow() {
+                        if let Some(s) = guard.as_ref() {
+                            let cw = s.pomo_chart_w as i32;
+                            let ch = s.pomo_chart_h as i32;
+                            if cw > 0
+                                && ch > 0
+                                && s.pomo_chart_bgra.len() >= (cw as usize) * (ch as usize) * 4
+                            {
+                                let bmi = BITMAPINFO {
+                                    bmiHeader: BITMAPINFOHEADER {
+                                        biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                                        biWidth: cw,
+                                        biHeight: -ch,
+                                        biPlanes: 1,
+                                        biBitCount: 32,
+                                        biCompression: BI_RGB.0,
+                                        ..Default::default()
+                                    },
+                                    ..Default::default()
+                                };
+                                let dst_w = (dis.rcItem.right - dis.rcItem.left).max(1);
+                                let dst_h = (dis.rcItem.bottom - dis.rcItem.top).max(1);
+                                let _ = StretchDIBits(
+                                    dis.hDC,
+                                    dis.rcItem.left,
+                                    dis.rcItem.top,
+                                    dst_w,
+                                    dst_h,
+                                    0,
+                                    0,
+                                    cw,
+                                    ch,
+                                    Some(s.pomo_chart_bgra.as_ptr().cast()),
+                                    &bmi,
+                                    DIB_RGB_COLORS,
+                                    SRCCOPY,
+                                );
+                            }
+                        }
+                    }
+                });
+                return LRESULT(1);
+            }
+            LRESULT(0)
+        }
         WM_NOTIFY => {
             if lparam.0 == 0 {
                 return LRESULT(0);
@@ -2391,6 +2624,12 @@ unsafe extern "system" fn settings_wnd_proc(
                 (ID_CHK_WINDOW_PERCH, BN_CLICKED) => Some(AppCommand::ToggleWindowPerching),
                 (ID_CHK_PETTING, BN_CLICKED) => Some(AppCommand::TogglePetting),
                 (ID_CHK_PETTING_SOUND, BN_CLICKED) => Some(AppCommand::TogglePettingSound),
+                (ID_CHK_DAILY_RHYTHM, BN_CLICKED) => Some(AppCommand::ToggleDailyRhythm),
+                (ID_CHK_GENTLE_NUDGE, BN_CLICKED) => Some(AppCommand::ToggleGentleNudge),
+                (ID_ED_GENTLE_NUDGE_MINS, EN_CHANGE) => {
+                    read_updown(c.ud_gentle_nudge_mins, 15, 180)
+                        .map(|v| AppCommand::SetGentleNudgeMinutes(v as u16))
+                }
                 (ID_CB_SKIN, CBN_SELCHANGE) => {
                     let idx = combo_sel(c.cb_skin);
                     if idx < BUILTIN_SKINS.len() {
@@ -2409,6 +2648,7 @@ unsafe extern "system" fn settings_wnd_proc(
                         1 => HeadAccessory::Glasses,
                         2 => HeadAccessory::Beanie,
                         3 => HeadAccessory::Bow,
+                        4 => HeadAccessory::Crown,
                         _ => HeadAccessory::None,
                     };
                     Some(AppCommand::SetHeadAccessory(acc))
@@ -2417,6 +2657,8 @@ unsafe extern "system" fn settings_wnd_proc(
                     let prop = match combo_sel(c.cb_prop) {
                         1 => DeskProp::CoffeeMug,
                         2 => DeskProp::MiniPlant,
+                        3 => DeskProp::DeskLamp,
+                        4 => DeskProp::Cactus,
                         _ => DeskProp::None,
                     };
                     Some(AppCommand::SetDeskProp(prop))

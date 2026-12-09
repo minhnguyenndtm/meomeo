@@ -1,3 +1,4 @@
+pub mod chart;
 pub mod font;
 pub mod props;
 pub mod sprites;
@@ -10,12 +11,13 @@ use meomeo_core::{
 };
 use tiny_skia::{Color, Paint, Pixmap, Transform};
 
+pub use chart::render_pomodoro_chart_bgra;
 use props::{draw_bubble, rounded_rect_path};
 use sprites::{
     blit_roam_cell_with_accessory, composite_premul_cell_onto, desk_sheet, draw_dynamic_desk_eyes,
-    draw_petting_desk_eyes, draw_pixel_ground_shadow, draw_relaxed_music_eyes,
-    draw_turbo_desk_overlay, keyboard_off_strip_color, roam_sheet, DESK_CELL_H, DESK_CELL_W,
-    ROAM_CELL_H, ROAM_CELL_W,
+    draw_morning_stretch_desk_eyes, draw_petting_desk_eyes, draw_pixel_ground_shadow,
+    draw_relaxed_music_eyes, draw_turbo_desk_overlay, draw_yawn_desk_overlay,
+    keyboard_off_strip_color, roam_sheet, DESK_CELL_H, DESK_CELL_W, ROAM_CELL_H, ROAM_CELL_W,
 };
 pub use sprites::{
     desk_prop_meta, head_accessory_meta, skin_static_accent, AccessoryLayer, DeskPropMeta,
@@ -90,6 +92,8 @@ pub struct DeskVisualKey {
     pub petted_q: u8,
     pub turbo_typing: bool,
     pub turbo_frame: u8,
+    pub nudge_q: u8,
+    pub rhythm_phase: u8,
 }
 
 impl DeskVisualKey {
@@ -106,15 +110,21 @@ impl DeskVisualKey {
         opts: &DeskRenderOpts,
         popups_empty: bool,
     ) -> Self {
-        let (sub_kind, beat_dx, beat_dy) = match pose.desk_sub {
-            DeskSubPose::Typing | DeskSubPose::Idle => (0, 0, 0),
-            DeskSubPose::Hunting(Facing::Left) => (1, 0, 0),
-            DeskSubPose::Hunting(Facing::Right) => (2, 0, 0),
-            DeskSubPose::Dozing => (3, 0, 0),
+        let (sub_kind, beat_dx, beat_dy, rhythm_phase) = match pose.desk_sub {
+            DeskSubPose::Typing | DeskSubPose::Idle => (0, 0, 0, 0),
+            DeskSubPose::Hunting(Facing::Left) => (1, 0, 0, 0),
+            DeskSubPose::Hunting(Facing::Right) => (2, 0, 0, 0),
+            DeskSubPose::Dozing => (3, 0, 0, 0),
             DeskSubPose::ListeningMusic { beat_phase } => {
                 let (dx, dy) =
                     listening_head_offset(beat_phase, pose.audio_energy, pose.audio_beat_pulse);
-                (4, dx as i8, dy as i8)
+                (4, dx as i8, dy as i8, 0)
+            }
+            DeskSubPose::MorningStretch { elapsed_s } => {
+                (5, 0, 0, (elapsed_s * 20.0).round().clamp(0.0, 255.0) as u8)
+            }
+            DeskSubPose::Yawn { elapsed_s } => {
+                (6, 0, 0, (elapsed_s * 20.0).round().clamp(0.0, 255.0) as u8)
             }
         };
         let gaze_qx = (pose.gaze.0 * 1.4).round().clamp(-1.0, 1.0) as i8;
@@ -202,6 +212,8 @@ impl DeskVisualKey {
             petted_q,
             turbo_typing: pose.turbo_typing,
             turbo_frame,
+            nudge_q: (pose.nudge_pulse.clamp(0.0, 1.0) * 16.0).round() as u8,
+            rhythm_phase,
         }
     }
 }
@@ -363,6 +375,19 @@ impl Renderer {
                         );
                         (1, 0, false, false, dx, dy, true)
                     }
+                    DeskSubPose::MorningStretch { elapsed_s } => {
+                        let t = (elapsed_s / 2.4).clamp(0.0, 1.0);
+                        let env = if t < 0.25 {
+                            t / 0.25
+                        } else if t > 0.75 {
+                            (1.0 - t) / 0.25
+                        } else {
+                            1.0
+                        };
+                        let dy = if env > 0.35 { -1 } else { 0 };
+                        (1, 0, false, false, 0, dy, false)
+                    }
+                    DeskSubPose::Yawn { .. } => (1, 0, false, false, 0, 0, false),
                     DeskSubPose::Typing | DeskSubPose::Idle => {
                         let row_col = if effective_pose.eye_open < 0.25 {
                             (2, 0)
@@ -421,6 +446,11 @@ impl Renderer {
                 }
             } else if is_petted {
                 draw_petting_desk_eyes(native, head_dx, head_dy, effective_pose.petted_intensity);
+            } else if matches!(effective_pose.desk_sub, DeskSubPose::MorningStretch { .. }) {
+                draw_morning_stretch_desk_eyes(native, head_dx, head_dy);
+            } else if let DeskSubPose::Yawn { elapsed_s } = effective_pose.desk_sub {
+                let open = (std::f32::consts::PI * (elapsed_s / 1.6).clamp(0.0, 1.0)).sin();
+                draw_yawn_desk_overlay(native, head_dx, head_dy, open, true);
             } else if effective_pose.eye_open >= 0.25
                 && !matches!(effective_pose.desk_sub, DeskSubPose::Dozing)
             {
@@ -483,6 +513,13 @@ impl Renderer {
             effective_pose.reactive_flash,
             static_accent,
         );
+        if effective_pose.nudge_pulse > 0.01 && !effective_pose.turbo_typing {
+            apply_gentle_nudge_rim_glow(
+                native,
+                effective_pose.nudge_pulse,
+                opts.rgb_led_mode == RgbLedMode::Off,
+            );
+        }
         if let Some(meta) = desk_prop_meta(opts.desk_prop) {
             composite_premul_cell_onto(
                 native,
@@ -500,6 +537,20 @@ impl Renderer {
         }
 
         if draw_cat {
+            let stretch_paw_dy = match effective_pose.desk_sub {
+                DeskSubPose::MorningStretch { elapsed_s } => {
+                    let t = (elapsed_s / 2.4).clamp(0.0, 1.0);
+                    let env = if t < 0.25 {
+                        t / 0.25
+                    } else if t > 0.75 {
+                        (1.0 - t) / 0.25
+                    } else {
+                        1.0
+                    };
+                    -(2.0 * env).round() as i32
+                }
+                _ => 0,
+            };
             // Layer 4: Viewer-left paw (raised with toe beans or slapping outer/inner left keys)
             let (l_col, l_row) = match effective_pose.left_paw_mode {
                 LeftPawMode::Raised => (2, 1),
@@ -515,7 +566,7 @@ impl Renderer {
                 DESK_CELL_W,
                 DESK_CELL_H,
                 0,
-                0,
+                stretch_paw_dy,
                 false,
                 None,
             );
@@ -535,7 +586,7 @@ impl Renderer {
                 DESK_CELL_W,
                 DESK_CELL_H,
                 0,
-                0,
+                stretch_paw_dy,
                 false,
                 None,
             );
@@ -867,6 +918,44 @@ fn animate_keyboard_rgb_strip(
         data[off + 1] = g;
         data[off + 2] = b;
         data[off + 3] = 255;
+    }
+}
+
+fn apply_gentle_nudge_rim_glow(native: &mut Pixmap, pulse: f32, rgb_is_off: bool) {
+    let blend = (0.45 * pulse.clamp(0.0, 1.0)).clamp(0.0, 0.45);
+    if blend <= 0.01 {
+        return;
+    }
+    let w = native.width();
+    let h = native.height();
+    if w <= 88 || h <= 74 {
+        return;
+    }
+    let data = native.data_mut();
+    let target = [96.0f32, 210.0f32, 255.0f32];
+
+    let mut tint_px = |x: u32, y: u32| {
+        let off = ((y * w + x) * 4) as usize;
+        if data[off + 3] == 255 {
+            data[off] = (data[off] as f32 * (1.0 - blend) + target[0] * blend).round() as u8;
+            data[off + 1] =
+                (data[off + 1] as f32 * (1.0 - blend) + target[1] * blend).round() as u8;
+            data[off + 2] =
+                (data[off + 2] as f32 * (1.0 - blend) + target[2] * blend).round() as u8;
+        }
+    };
+
+    for x in 13u32..=87u32 {
+        tint_px(x, 48);
+    }
+    for y in 49u32..=73u32 {
+        tint_px(12, y);
+        tint_px(88, y);
+    }
+    if rgb_is_off {
+        for x in 14u32..87u32 {
+            tint_px(x, 73);
+        }
     }
 }
 
@@ -1902,5 +1991,135 @@ mod tests {
             true,
         );
         assert_ne!(k0, k1);
+    }
+
+    #[test]
+    fn desk_atlas_4x5_and_non_swapped_row4() {
+        let sheet = desk_sheet();
+        assert_eq!(sheet.width, 400);
+        assert_eq!(sheet.height, 400);
+
+        let mut cache = SkinnedAtlasCache::new();
+        for skin in [
+            SkinId::Black,
+            SkinId::Orange,
+            SkinId::White,
+            SkinId::Grey,
+            SkinId::Tuxedo,
+            SkinId::Siamese,
+            SkinId::Calico,
+        ] {
+            cache.ensure(skin, None, KeyboardTheme::Dark);
+            let baked = cache.desk_premul();
+            let row4_start = (DESK_CELL_H * 4 * sheet.width * 4) as usize;
+            assert_eq!(
+                &baked[row4_start..],
+                &sheet.premul_rgba[row4_start..],
+                "row 4 must bypass palette swap for {skin:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn roam_crown_renders_pixels() {
+        let mut renderer = Renderer::new();
+        for facing in [Facing::Right, Facing::Left] {
+            let pose = Pose {
+                view: ViewMode::Side(facing),
+                roam_sub: RoamSubPose::Sit,
+                ..Pose::default()
+            };
+            let plain = renderer
+                .render_roam(
+                    &pose,
+                    SkinId::Orange,
+                    None,
+                    HeadAccessory::None,
+                    BubbleKind::None,
+                    0.0,
+                    1.0,
+                )
+                .expect("plain roam")
+                .data()
+                .to_vec();
+            let with_crown = renderer
+                .render_roam(
+                    &pose,
+                    SkinId::Orange,
+                    None,
+                    HeadAccessory::Crown,
+                    BubbleKind::None,
+                    0.0,
+                    1.0,
+                )
+                .expect("crown roam")
+                .data()
+                .to_vec();
+            assert_ne!(plain, with_crown);
+        }
+    }
+
+    #[test]
+    fn desk_pack2_flipped_no_panic() {
+        let mut renderer = Renderer::new();
+        let kb = KeyboardState::default();
+        let stretch = Pose {
+            desk_sub: DeskSubPose::MorningStretch { elapsed_s: 1.0 },
+            nudge_pulse: 0.8,
+            ..Pose::default()
+        };
+        let yawn = Pose {
+            desk_sub: DeskSubPose::Yawn { elapsed_s: 0.8 },
+            nudge_pulse: 0.5,
+            ..Pose::default()
+        };
+        for (pose, prop) in [(&stretch, DeskProp::DeskLamp), (&yawn, DeskProp::Cactus)] {
+            let opts = DeskRenderOpts {
+                head_accessory: HeadAccessory::Crown,
+                desk_prop: prop,
+                desk_flip_horizontal: true,
+                rgb_led_mode: RgbLedMode::Off,
+                ..DeskRenderOpts::default()
+            };
+            let pm = renderer
+                .render_desk(
+                    pose,
+                    &kb,
+                    SkinId::Siamese,
+                    true,
+                    BubbleKind::WaterDrop,
+                    0.5,
+                    1.0,
+                    &opts,
+                )
+                .expect("render pack2 flipped");
+            assert_eq!(pm.width(), 360);
+            assert_eq!(pm.height(), 320);
+        }
+    }
+
+    #[test]
+    fn pomodoro_chart_bgra_bounds() {
+        use meomeo_core::{build_pomodoro_7day_bars, Lang, PomodoroDayRecord};
+
+        let empty_bars = build_pomodoro_7day_bars(&[], "2026-12-09");
+        let buf_empty = render_pomodoro_chart_bgra(&empty_bars, 280, 92, Lang::Vi);
+        assert_eq!(buf_empty.len(), 280 * 92 * 4);
+
+        let high_history = vec![PomodoroDayRecord {
+            date: "2026-12-09".to_string(),
+            sessions: 99,
+            focus_minutes: 2475,
+        }];
+        let high_bars = build_pomodoro_7day_bars(&high_history, "2026-12-09");
+        let buf_high = render_pomodoro_chart_bgra(&high_bars, 360, 100, Lang::En);
+        assert_eq!(buf_high.len(), 360 * 100 * 4);
+        assert_ne!(
+            buf_empty,
+            render_pomodoro_chart_bgra(&high_bars, 280, 92, Lang::Vi)
+        );
+
+        assert!(render_pomodoro_chart_bgra(&empty_bars, 0, 92, Lang::Vi).is_empty());
+        assert!(render_pomodoro_chart_bgra(&empty_bars, 280, 0, Lang::En).is_empty());
     }
 }

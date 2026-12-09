@@ -39,10 +39,13 @@ pub enum Key {
     AccGlasses,
     AccBeanie,
     AccBow,
+    AccCrown,
     DeskProp,
     PropNone,
     PropCoffeeMug,
     PropMiniPlant,
+    PropDeskLamp,
+    PropCactus,
     RoamZone,
     RoamZoneFullScreen,
     RoamZoneTaskbarEdge,
@@ -156,6 +159,10 @@ pub enum Key {
     StoragePortable,
     StorageAppData,
     StoragePortableFallback,
+    DailyRhythm,
+    GentleNudge,
+    GentleNudgeMinutes,
+    PomodoroChartTitle,
 }
 
 pub fn t(lang: Lang, key: Key) -> &'static str {
@@ -226,6 +233,8 @@ pub fn t(lang: Lang, key: Key) -> &'static str {
         (Lang::En, Key::AccBeanie) => "Beanie",
         (Lang::Vi, Key::AccBow) => "Nơ xinh",
         (Lang::En, Key::AccBow) => "Ribbon bow",
+        (Lang::Vi, Key::AccCrown) => "Vương miện mini",
+        (Lang::En, Key::AccCrown) => "Mini crown",
 
         (Lang::Vi, Key::DeskProp) => "Đồ trên bàn",
         (Lang::En, Key::DeskProp) => "Desk prop",
@@ -235,6 +244,10 @@ pub fn t(lang: Lang, key: Key) -> &'static str {
         (Lang::En, Key::PropCoffeeMug) => "Coffee mug",
         (Lang::Vi, Key::PropMiniPlant) => "Chậu cây nhỏ",
         (Lang::En, Key::PropMiniPlant) => "Mini plant",
+        (Lang::Vi, Key::PropDeskLamp) => "Đèn bàn nhỏ",
+        (Lang::En, Key::PropDeskLamp) => "Desk lamp",
+        (Lang::Vi, Key::PropCactus) => "Xương rồng pixel",
+        (Lang::En, Key::PropCactus) => "Pixel cactus",
 
         (Lang::Vi, Key::RoamZone) => "Vùng đi dạo",
         (Lang::En, Key::RoamZone) => "Roam zone",
@@ -501,5 +514,13 @@ pub fn t(lang: Lang, key: Key) -> &'static str {
         (Lang::En, Key::StoragePortableFallback) => {
             "Storage: %APPDATA% (Portable folder not writable, fallback)"
         }
+        (Lang::Vi, Key::DailyRhythm) => "Nhịp sinh học theo giờ (Sáng / Khuya)",
+        (Lang::En, Key::DailyRhythm) => "Daily rhythm (Morning / Late night)",
+        (Lang::Vi, Key::GentleNudge) => "Nhắc nghỉ mắt / uống nước nhẹ nhàng",
+        (Lang::En, Key::GentleNudge) => "Gentle break & hydration nudge",
+        (Lang::Vi, Key::GentleNudgeMinutes) => "Nhắc sau (phút)",
+        (Lang::En, Key::GentleNudgeMinutes) => "Nudge after (min)",
+        (Lang::Vi, Key::PomodoroChartTitle) => "Lịch sử 7 ngày gần nhất",
+        (Lang::En, Key::PomodoroChartTitle) => "Last 7 days",
     }
 }

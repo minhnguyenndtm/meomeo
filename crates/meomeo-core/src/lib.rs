@@ -15,8 +15,8 @@ pub use brain::{
 pub use config::{
     hash_display_topology, load_custom_skins_from_dir, skin_static_accent, AudioSyncMode,
     BeatSensitivity, Config, CustomPalette, DeskIdleMode, DeskProp, HeadAccessory, HotkeyAction,
-    HotkeyBinding, HotkeyConfig, KeyboardTheme, MonitorGeometry, RgbLedMode, RoamZone, ScreenPos,
-    SkinId,
+    HotkeyBinding, HotkeyConfig, KeyboardTheme, MonitorGeometry, PomodoroDayRecord, RgbLedMode,
+    RoamZone, ScreenPos, SkinId,
 };
 pub use i18n::{t, Key, Lang};
 pub use input::{
@@ -25,8 +25,8 @@ pub use input::{
 };
 pub use math::{Rng, Spring};
 pub use pomodoro::{
-    format_streak, parse_ymd_to_days, PomodoroEvent, PomodoroHud, PomodoroPhase, PomodoroPreset,
-    PomodoroTimer,
+    build_pomodoro_7day_bars, days_to_ymd, format_streak, parse_ymd_to_days, weekday_from_days,
+    PomodoroChartBar, PomodoroEvent, PomodoroHud, PomodoroPhase, PomodoroPreset, PomodoroTimer,
 };
 pub use pose::{
     BubbleKind, DeskSubPose, Facing, LeftPawMode, Pose, RightPawMode, RoamSubPose, ViewMode,

@@ -5,10 +5,12 @@ use meomeo_core::pose::{
     DeskSubPose, Facing, LeftPawMode, Pose, RightPawMode, RoamSubPose, ViewMode,
 };
 use meomeo_core::{
-    BubbleKind, DeskProp, HeadAccessory, InputEvent, KeyboardState, KeyboardTheme, PomodoroHud,
-    PomodoroPhase, RgbLedMode, SkinId,
+    build_pomodoro_7day_bars, BubbleKind, DeskProp, HeadAccessory, InputEvent, KeyboardState,
+    KeyboardTheme, Lang, PomodoroDayRecord, PomodoroHud, PomodoroPhase, RgbLedMode, SkinId,
 };
-use meomeo_render::{render_desk, render_roam, DeskRenderOpts, Renderer};
+use meomeo_render::{
+    render_desk, render_pomodoro_chart_bgra, render_roam, DeskRenderOpts, Renderer,
+};
 use tiny_skia::{Pixmap, Transform};
 
 fn unpremultiply(rgba: &[u8]) -> Vec<u8> {
@@ -632,6 +634,151 @@ fn main() {
         &flipped_opts,
     ) {
         save_pixmap(&pm, &out_dir.join("desk_flipped.png"));
+    }
+
+    // v0.9.5 Pack 2, Daily Rhythm, Gentle Nudge & 7-day Pomodoro Chart previews
+    let crown_opts = DeskRenderOpts {
+        head_accessory: HeadAccessory::Crown,
+        desk_prop: DeskProp::DeskLamp,
+        ..DeskRenderOpts::default()
+    };
+    if let Some(pm) = render_desk(
+        &idle_pose,
+        &kb_empty,
+        SkinId::Black,
+        true,
+        BubbleKind::None,
+        0.0,
+        2.0,
+        &crown_opts,
+    ) {
+        save_pixmap(&pm, &out_dir.join("desk_crown.png"));
+    }
+    if let Some(pm) = render_desk(
+        &idle_pose,
+        &kb_empty,
+        SkinId::Orange,
+        true,
+        BubbleKind::None,
+        0.0,
+        2.0,
+        &DeskRenderOpts {
+            desk_prop: DeskProp::DeskLamp,
+            ..DeskRenderOpts::default()
+        },
+    ) {
+        save_pixmap(&pm, &out_dir.join("desk_lamp.png"));
+    }
+    if let Some(pm) = render_desk(
+        &idle_pose,
+        &kb_empty,
+        SkinId::White,
+        true,
+        BubbleKind::None,
+        0.0,
+        2.0,
+        &DeskRenderOpts {
+            desk_prop: DeskProp::Cactus,
+            ..DeskRenderOpts::default()
+        },
+    ) {
+        save_pixmap(&pm, &out_dir.join("desk_cactus.png"));
+    }
+    if let Some(pm) = render_roam(
+        &Pose {
+            view: ViewMode::Side(Facing::Right),
+            roam_sub: RoamSubPose::Sit,
+            ..Pose::default()
+        },
+        SkinId::Orange,
+        None,
+        HeadAccessory::Crown,
+        BubbleKind::None,
+        0.0,
+        2.0,
+    ) {
+        save_pixmap(&pm, &out_dir.join("roam_crown.png"));
+    }
+    if let Some(pm) = render_desk(
+        &Pose {
+            desk_sub: DeskSubPose::MorningStretch { elapsed_s: 1.2 },
+            ..Pose::default()
+        },
+        &kb_empty,
+        SkinId::Black,
+        true,
+        BubbleKind::None,
+        0.0,
+        2.0,
+        &default_opts,
+    ) {
+        save_pixmap(&pm, &out_dir.join("desk_stretch.png"));
+    }
+    if let Some(pm) = render_desk(
+        &Pose {
+            desk_sub: DeskSubPose::Yawn { elapsed_s: 0.8 },
+            ..Pose::default()
+        },
+        &kb_empty,
+        SkinId::Grey,
+        true,
+        BubbleKind::None,
+        0.0,
+        2.0,
+        &default_opts,
+    ) {
+        save_pixmap(&pm, &out_dir.join("desk_yawn.png"));
+    }
+    if let Some(pm) = render_desk(
+        &Pose {
+            nudge_pulse: 1.0,
+            ..Pose::default()
+        },
+        &kb_empty,
+        SkinId::Black,
+        true,
+        BubbleKind::WaterDrop,
+        0.2,
+        2.0,
+        &DeskRenderOpts {
+            rgb_led_mode: RgbLedMode::Off,
+            ..DeskRenderOpts::default()
+        },
+    ) {
+        save_pixmap(&pm, &out_dir.join("desk_nudge.png"));
+    }
+    let sample_history = vec![
+        PomodoroDayRecord {
+            date: "2026-12-03".to_string(),
+            sessions: 2,
+            focus_minutes: 50,
+        },
+        PomodoroDayRecord {
+            date: "2026-12-05".to_string(),
+            sessions: 5,
+            focus_minutes: 125,
+        },
+        PomodoroDayRecord {
+            date: "2026-12-06".to_string(),
+            sessions: 3,
+            focus_minutes: 75,
+        },
+        PomodoroDayRecord {
+            date: "2026-12-08".to_string(),
+            sessions: 4,
+            focus_minutes: 100,
+        },
+        PomodoroDayRecord {
+            date: "2026-12-09".to_string(),
+            sessions: 6,
+            focus_minutes: 150,
+        },
+    ];
+    let bars = build_pomodoro_7day_bars(&sample_history, "2026-12-09");
+    let chart_bgra = render_pomodoro_chart_bgra(&bars, 360, 100, Lang::Vi);
+    if let Some(mut chart_pm) = Pixmap::new(360, 100) {
+        meomeo_render::rgba_to_bgra(&chart_bgra, chart_pm.data_mut());
+        save_pixmap(&chart_pm, &out_dir.join("pomo_chart.png"));
     }
 
     generate_app_icon(Path::new("assets/meomeo.ico"));

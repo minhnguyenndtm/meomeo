@@ -46,9 +46,12 @@ pub const CMD_ACC_NONE: u16 = 1070;
 pub const CMD_ACC_GLASSES: u16 = 1071;
 pub const CMD_ACC_BEANIE: u16 = 1072;
 pub const CMD_ACC_BOW: u16 = 1073;
+pub const CMD_ACC_CROWN: u16 = 1074;
 pub const CMD_PROP_NONE: u16 = 1075;
 pub const CMD_PROP_COFFEE: u16 = 1076;
 pub const CMD_PROP_PLANT: u16 = 1077;
+pub const CMD_PROP_LAMP: u16 = 1078;
+pub const CMD_PROP_CACTUS: u16 = 1079;
 pub const CMD_ROAM_ZONE_FULL: u16 = 1080;
 pub const CMD_ROAM_ZONE_TASKBAR: u16 = 1081;
 pub const CMD_LANG_VI: u16 = 1040;
@@ -138,6 +141,9 @@ pub enum AppCommand {
     SetKeyboardTheme(KeyboardTheme),
     SetRgbLedMode(RgbLedMode),
     ToggleDeskFlipHorizontal,
+    ToggleDailyRhythm,
+    ToggleGentleNudge,
+    SetGentleNudgeMinutes(u16),
     SetHotkey(HotkeyAction, Option<HotkeyBinding>),
     ResetHotkeys,
     SuspendHotkeys,
@@ -208,9 +214,12 @@ impl AppCommand {
             CMD_ACC_GLASSES => Some(Self::SetHeadAccessory(HeadAccessory::Glasses)),
             CMD_ACC_BEANIE => Some(Self::SetHeadAccessory(HeadAccessory::Beanie)),
             CMD_ACC_BOW => Some(Self::SetHeadAccessory(HeadAccessory::Bow)),
+            CMD_ACC_CROWN => Some(Self::SetHeadAccessory(HeadAccessory::Crown)),
             CMD_PROP_NONE => Some(Self::SetDeskProp(DeskProp::None)),
             CMD_PROP_COFFEE => Some(Self::SetDeskProp(DeskProp::CoffeeMug)),
             CMD_PROP_PLANT => Some(Self::SetDeskProp(DeskProp::MiniPlant)),
+            CMD_PROP_LAMP => Some(Self::SetDeskProp(DeskProp::DeskLamp)),
+            CMD_PROP_CACTUS => Some(Self::SetDeskProp(DeskProp::Cactus)),
             CMD_ROAM_ZONE_FULL => Some(Self::SetRoamZone(RoamZone::FullScreen)),
             CMD_ROAM_ZONE_TASKBAR => Some(Self::SetRoamZone(RoamZone::TaskbarEdge)),
             CMD_LANG_VI => Some(Self::SetLang(Lang::Vi)),
@@ -532,6 +541,7 @@ pub unsafe fn show_context_menu(
             (CMD_ACC_GLASSES, Key::AccGlasses, HeadAccessory::Glasses),
             (CMD_ACC_BEANIE, Key::AccBeanie, HeadAccessory::Beanie),
             (CMD_ACC_BOW, Key::AccBow, HeadAccessory::Bow),
+            (CMD_ACC_CROWN, Key::AccCrown, HeadAccessory::Crown),
         ];
         for (id, k, a) in accs {
             add_item(sub_acc, id, t(lang, k), cfg.head_accessory == a);

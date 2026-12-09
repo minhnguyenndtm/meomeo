@@ -1,7 +1,7 @@
 """Generates crisp, palette-quantized pixel art sprite sheets.
 
 Outputs:
-  assets/sprites/desk.png (4x4 layered atlas, 100x80 px per cell -> 400x320 px)
+  assets/sprites/desk.png (4x5 layered atlas, 100x80 px per cell -> 400x400 px)
   assets/sprites/roam.png (5x2 cells, 56x64 px each -> 280x128 px)
 """
 
@@ -689,8 +689,129 @@ def make_mini_plant_cell() -> Image.Image:
     return add_outline(fill, DESK_OUTLINE, 1)
 
 
+def make_crown_cell() -> Image.Image:
+    """Draws a tiny 3-peak golden pixel crown centered on the cat head (cx=50, y=7..15)."""
+    cell_w, cell_h = 100, 80
+    fill = Image.new("RGBA", (cell_w, cell_h), (0, 0, 0, 0))
+    px = fill.load()
+
+    gold_light = (245, 197, 66)
+    gold_dark = (201, 138, 27)
+    ruby = (228, 66, 86)
+
+    # Crown base band (x=44..55, y=12..14)
+    for y in range(12, 15):
+        for x in range(44, 56):
+            px[x, y] = (*gold_dark, 255) if y == 14 or x >= 54 else (*gold_light, 255)
+
+    # 3 peaks: left (44..46), center (49..50, taller), right (53..55)
+    for x in (44, 45, 54, 55):
+        px[x, 10] = (*gold_light, 255)
+        px[x, 11] = (*gold_light, 255)
+    px[44, 9] = (*gold_light, 255)
+    px[55, 9] = (*gold_light, 255)
+
+    for y in range(8, 12):
+        px[49, y] = (*gold_light, 255)
+        px[50, y] = (*gold_light, 255)
+    px[48, 11] = (*gold_dark, 255)
+    px[51, 11] = (*gold_dark, 255)
+
+    # Center ruby gem
+    px[49, 13] = (*ruby, 255)
+    px[50, 13] = (*ruby, 255)
+
+    return add_outline(fill, DESK_OUTLINE, 1)
+
+
+def make_desk_lamp_cell() -> Image.Image:
+    """Draws a small pixel desk lamp on the right desk corner (x=84..95, y=28..47)."""
+    cell_w, cell_h = 100, 80
+    fill = Image.new("RGBA", (cell_w, cell_h), (0, 0, 0, 0))
+    px = fill.load()
+
+    metal_dark = (58, 64, 78)
+    metal_mid = (102, 110, 128)
+    shade_warm = (218, 168, 72)
+    shade_light = (245, 206, 112)
+    bulb = (255, 244, 186)
+
+    # Base (x=87..94, y=45..46)
+    for x in range(87, 95):
+        px[x, 45] = (*metal_mid, 255)
+        px[x, 46] = (*metal_dark, 255)
+
+    # Stem (x=92..93, y=34..44)
+    for y in range(34, 45):
+        px[92, y] = (*metal_mid, 255)
+        px[93, y] = (*metal_dark, 255)
+
+    # Angled arm (x=88..93, y=31..34)
+    px[91, 33] = (*metal_mid, 255)
+    px[90, 32] = (*metal_mid, 255)
+    px[89, 31] = (*metal_mid, 255)
+    px[88, 31] = (*metal_dark, 255)
+
+    # Lamp shade (x=84..91, y=29..34)
+    for x in range(86, 91):
+        px[x, 30] = (*shade_light, 255)
+        px[x, 31] = (*shade_warm, 255)
+    for x in range(85, 91):
+        px[x, 32] = (*shade_light, 255)
+        px[x, 33] = (*shade_warm, 255)
+    for x in range(85, 90):
+        px[x, 34] = (*bulb, 255)
+
+    out = add_outline(fill, DESK_OUTLINE, 1)
+    opx = out.load()
+    # Soft warm 1-2px glow under shade
+    glow = (255, 238, 156, 175)
+    for gx, gy in [(86, 36), (87, 36), (88, 36), (86, 37), (87, 37)]:
+        if opx[gx, gy][3] == 0:
+            opx[gx, gy] = glow
+    return out
+
+
+def make_cactus_cell() -> Image.Image:
+    """Draws a pixel cactus in a terracotta pot on the right desk corner (x=85..94, y=32..47)."""
+    cell_w, cell_h = 100, 80
+    fill = Image.new("RGBA", (cell_w, cell_h), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(fill)
+
+    pot = (196, 102, 62)
+    pot_rim = (224, 132, 88)
+    cactus_dark = (54, 148, 86)
+    cactus_light = (92, 224, 136)
+    flower = (242, 98, 138)
+
+    # Terracotta pot
+    draw.rectangle([86, 42, 92, 46], fill=(*pot, 255))
+    draw.rectangle([85, 40, 93, 42], fill=(*pot_rim, 255))
+
+    # Main cactus trunk
+    draw.rectangle([88, 34, 90, 40], fill=(*cactus_light, 255))
+    px = fill.load()
+    px[90, 35] = (*cactus_dark, 255)
+    px[90, 37] = (*cactus_dark, 255)
+    px[90, 39] = (*cactus_dark, 255)
+
+    # Left & right arms
+    px[86, 36] = (*cactus_light, 255)
+    px[86, 37] = (*cactus_dark, 255)
+    px[87, 37] = (*cactus_dark, 255)
+    px[92, 35] = (*cactus_light, 255)
+    px[92, 36] = (*cactus_dark, 255)
+    px[91, 36] = (*cactus_dark, 255)
+
+    # Tiny pink flower bud on top
+    px[89, 32] = (*flower, 255)
+    px[89, 33] = (*flower, 255)
+
+    return add_outline(fill, DESK_OUTLINE, 1)
+
+
 def build_desk() -> None:
-    cols, rows = 4, 4
+    cols, rows = 4, 5
     cell_w, cell_h = 100, 80
     sheet = Image.new("RGBA", (cell_w * cols, cell_h * rows), (0, 0, 0, 0))
 
@@ -711,6 +832,9 @@ def build_desk() -> None:
         (1, 3): make_coffee_mug_cell(),
         (2, 3): make_mini_plant_cell(),
         (3, 3): make_paw_cell("left_slap_inner"),
+        (0, 4): make_crown_cell(),
+        (1, 4): make_desk_lamp_cell(),
+        (2, 4): make_cactus_cell(),
     }
 
     verify_paw_mirror_symmetry(cells[(2, 1)], cells[(0, 2)])

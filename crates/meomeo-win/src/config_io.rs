@@ -173,6 +173,14 @@ pub fn local_date_yyyy_mm_dd() -> String {
     format!("{:04}-{:02}-{:02}", st.wYear, st.wMonth, st.wDay)
 }
 
+pub fn local_date_and_hour() -> (String, u8) {
+    let st = unsafe { GetLocalTime() };
+    (
+        format!("{:04}-{:02}-{:02}", st.wYear, st.wMonth, st.wDay),
+        (st.wHour as u8).min(23),
+    )
+}
+
 pub fn default_system_lang() -> Lang {
     let lang_id = unsafe { GetUserDefaultUILanguage() };
     if lang_id == 0x042A {

@@ -18,6 +18,7 @@ pub enum BubbleKind {
     Heart,
     Zzz,
     MusicNote,
+    WaterDrop,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -27,6 +28,8 @@ pub enum DeskSubPose {
     Hunting(Facing),
     Dozing,
     ListeningMusic { beat_phase: f32 },
+    MorningStretch { elapsed_s: f32 },
+    Yawn { elapsed_s: f32 },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -90,6 +93,7 @@ pub struct Pose {
     pub turbo_phase: f32,
     pub pounce_arc: f32,
     pub reactive_flash: f32,
+    pub nudge_pulse: f32,
 }
 
 impl Default for Pose {
@@ -123,6 +127,7 @@ impl Default for Pose {
             turbo_phase: 0.0,
             pounce_arc: 0.0,
             reactive_flash: 0.0,
+            nudge_pulse: 0.0,
         }
     }
 }

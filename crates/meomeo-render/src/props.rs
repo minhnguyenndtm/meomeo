@@ -364,5 +364,26 @@ pub fn draw_bubble(
                 }
             }
         }
+        BubbleKind::WaterDrop => {
+            let bob = (phase * 1.4).sin() * 2.5;
+            let cx = anchor.0;
+            let cy = anchor.1 - 9.0 + bob;
+            if let Some(bg) = oval_path(cx, cy, 11.5, 11.5) {
+                fill_solid(pixmap, &bg, rgba(244, 251, 255, 235), tf);
+                stroke_solid(pixmap, &bg, rgba(96, 210, 255, 230), 1.3, tf);
+            }
+            let mut pb = PathBuilder::new();
+            pb.move_to(cx, cy - 6.0);
+            pb.cubic_to(cx + 4.8, cy - 0.8, cx + 5.2, cy + 5.2, cx, cy + 5.2);
+            pb.cubic_to(cx - 5.2, cy + 5.2, cx - 4.8, cy - 0.8, cx, cy - 6.0);
+            pb.close();
+            if let Some(drop) = pb.finish() {
+                fill_solid(pixmap, &drop, rgba(96, 210, 255, 255), tf);
+                stroke_solid(pixmap, &drop, rgba(24, 58, 86, 235), 0.9, tf);
+            }
+            if let Some(hi) = oval_path(cx - 1.6, cy + 1.0, 1.1, 1.4) {
+                fill_solid(pixmap, &hi, rgba(248, 252, 255, 255), tf);
+            }
+        }
     }
 }

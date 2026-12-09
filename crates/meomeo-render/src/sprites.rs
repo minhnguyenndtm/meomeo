@@ -308,6 +308,8 @@ impl SkinnedAtlasCache {
             let y = (i as u32) / w;
             let swapped = if x < DESK_CELL_W && y < DESK_CELL_H {
                 swap_keyboard_desk_pixel(x, y, px, theme)
+            } else if y >= DESK_CELL_H * 4 {
+                px
             } else {
                 swap_cat_pixel(px, skin, custom)
             };
@@ -410,6 +412,14 @@ pub const HEAD_ACCESSORY_TABLE: &[HeadAccessoryMeta] = &[
         layer: AccessoryLayer::OverHead,
         conflicts_with_headphones: true,
     },
+    HeadAccessoryMeta {
+        accessory: HeadAccessory::Crown,
+        desk_cell: (0, 4),
+        desk_offset: (0, 0),
+        roam_offset: Some((0, -2)),
+        layer: AccessoryLayer::OverHead,
+        conflicts_with_headphones: true,
+    },
 ];
 
 pub const DESK_PROP_TABLE: &[DeskPropMeta] = &[
@@ -422,6 +432,18 @@ pub const DESK_PROP_TABLE: &[DeskPropMeta] = &[
     DeskPropMeta {
         prop: DeskProp::MiniPlant,
         desk_cell: (2, 3),
+        desk_offset: (0, 0),
+        layer: AccessoryLayer::OnDesk,
+    },
+    DeskPropMeta {
+        prop: DeskProp::DeskLamp,
+        desk_cell: (1, 4),
+        desk_offset: (0, 0),
+        layer: AccessoryLayer::OnDesk,
+    },
+    DeskPropMeta {
+        prop: DeskProp::Cactus,
+        desk_cell: (2, 4),
         desk_offset: (0, 0),
         layer: AccessoryLayer::OnDesk,
     },
@@ -788,6 +810,51 @@ pub fn draw_roam_head_accessory(cell: &mut Pixmap, col: u32, row: u32, accessory
                 put_premul_pixel(cell, cx + dx, cy + 2, OUTLINE);
             }
         }
+        HeadAccessory::Crown => {
+            if anchor.is_sleep {
+                return;
+            }
+            const GOLD_LIGHT: [u8; 4] = [245, 197, 66, 255];
+            const GOLD_DARK: [u8; 4] = [201, 138, 27, 255];
+            const RUBY: [u8; 4] = [228, 66, 86, 255];
+            let cx = anchor.crown_cx + ox;
+            let cy = anchor.crown_y + oy;
+
+            // Outline border around 9x5 crown
+            for dx in -5i32..=5 {
+                put_premul_pixel(cell, cx + dx, cy + 2, OUTLINE);
+            }
+            for dy in -2i32..=1 {
+                put_premul_pixel(cell, cx - 5, cy + dy, OUTLINE);
+                put_premul_pixel(cell, cx + 5, cy + dy, OUTLINE);
+            }
+            put_premul_pixel(cell, cx - 4, cy - 3, OUTLINE);
+            put_premul_pixel(cell, cx - 2, cy - 2, OUTLINE);
+            put_premul_pixel(cell, cx - 1, cy - 3, OUTLINE);
+            put_premul_pixel(cell, cx, cy - 4, OUTLINE);
+            put_premul_pixel(cell, cx + 1, cy - 3, OUTLINE);
+            put_premul_pixel(cell, cx + 2, cy - 2, OUTLINE);
+            put_premul_pixel(cell, cx + 4, cy - 3, OUTLINE);
+
+            // Base band
+            for dx in -4i32..=4 {
+                put_premul_pixel(cell, cx + dx, cy, GOLD_LIGHT);
+                put_premul_pixel(cell, cx + dx, cy + 1, GOLD_DARK);
+            }
+            // Three peaks
+            for dx in [-4i32, -3, 3, 4] {
+                put_premul_pixel(cell, cx + dx, cy - 1, GOLD_LIGHT);
+            }
+            put_premul_pixel(cell, cx - 4, cy - 2, GOLD_LIGHT);
+            put_premul_pixel(cell, cx + 4, cy - 2, GOLD_LIGHT);
+            for dy in -3i32..=-1 {
+                put_premul_pixel(cell, cx, cy + dy, GOLD_LIGHT);
+            }
+            put_premul_pixel(cell, cx - 1, cy - 1, GOLD_DARK);
+            put_premul_pixel(cell, cx + 1, cy - 1, GOLD_DARK);
+            // Ruby jewel
+            put_premul_pixel(cell, cx, cy + 1, RUBY);
+        }
     }
 }
 
@@ -1070,6 +1137,64 @@ pub fn draw_roam_petting_overlay(cell: &mut Pixmap, col: u32, row: u32, intensit
         for bx in [anchor.eye_cx - 3, anchor.eye_cx + 2] {
             if sample_premul_pixel(cell, bx, cy)[3] > 0 {
                 put_premul_pixel(cell, bx, cy, blush);
+            }
+        }
+    }
+}
+
+/// Draws happy curved `^ ^` eyes for `MorningStretch` on the `100x80` desk grid.
+pub fn draw_morning_stretch_desk_eyes(dst: &mut Pixmap, head_dx: i32, head_dy: i32) {
+    const SMILE_INK: [u8; 4] = [18, 20, 26, 255];
+    for ex in [39 + head_dx, 61 + head_dx] {
+        let ey = 30 + head_dy;
+        for (ox, oy) in [(-2, 1), (-1, 0), (0, -1), (1, 0), (2, 1)] {
+            put_premul_pixel(dst, ex + ox, ey + oy, SMILE_INK);
+        }
+    }
+}
+
+/// Draws drowsy squint eyes and an animated oval yawn mouth for late-night `Yawn` on the `100x80` desk grid.
+pub fn draw_yawn_desk_overlay(
+    dst: &mut Pixmap,
+    head_dx: i32,
+    head_dy: i32,
+    open_amount: f32,
+    draw_drowsy_eyes: bool,
+) {
+    const INK: [u8; 4] = [18, 20, 26, 255];
+    const MOUTH_INNER: [u8; 4] = [220, 110, 130, 255];
+
+    if draw_drowsy_eyes {
+        for ex in [39 + head_dx, 61 + head_dx] {
+            let ey = 30 + head_dy;
+            for ox in -2..=2 {
+                put_premul_pixel(dst, ex + ox, ey, INK);
+            }
+        }
+    }
+
+    let open = open_amount.clamp(0.0, 1.0);
+    if open <= 0.15 {
+        return;
+    }
+    let rx = if open > 0.65 { 2 } else { 1 };
+    let ry = if open > 0.72 {
+        3
+    } else if open > 0.35 {
+        2
+    } else {
+        1
+    };
+    let cx = 50 + head_dx;
+    let cy = 35 + head_dy;
+    for dy in -(ry + 1)..=(ry + 1) {
+        for dx in -(rx + 1)..=(rx + 1) {
+            let norm =
+                (dx as f32 / (rx as f32 + 0.3)).powi(2) + (dy as f32 / (ry as f32 + 0.3)).powi(2);
+            if norm <= 1.0 {
+                put_premul_pixel(dst, cx + dx, cy + dy, MOUTH_INNER);
+            } else if norm <= 1.95 {
+                put_premul_pixel(dst, cx + dx, cy + dy, INK);
             }
         }
     }

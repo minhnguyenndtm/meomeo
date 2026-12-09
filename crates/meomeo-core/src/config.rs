@@ -76,6 +76,7 @@ pub enum HeadAccessory {
     Glasses,
     Beanie,
     Bow,
+    Crown,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -85,6 +86,8 @@ pub enum DeskProp {
     None,
     CoffeeMug,
     MiniPlant,
+    DeskLamp,
+    Cactus,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -379,6 +382,17 @@ fn default_turbo_kpm_threshold() -> u32 {
     200
 }
 
+fn default_gentle_nudge_minutes() -> u16 {
+    50
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PomodoroDayRecord {
+    pub date: String,
+    pub sessions: u32,
+    pub focus_minutes: u32,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -449,6 +463,14 @@ pub struct Config {
     pub turbo_typing_enabled: bool,
     #[serde(default = "default_turbo_kpm_threshold")]
     pub turbo_typing_kpm_threshold: u32,
+    #[serde(default = "default_true")]
+    pub daily_rhythm_enabled: bool,
+    #[serde(default = "default_true")]
+    pub gentle_nudge_enabled: bool,
+    #[serde(default = "default_gentle_nudge_minutes")]
+    pub gentle_nudge_minutes: u16,
+    #[serde(default)]
+    pub pomodoro_history: Vec<PomodoroDayRecord>,
 }
 
 impl Default for Config {
@@ -499,6 +521,10 @@ impl Default for Config {
             petting_sound_enabled: false,
             turbo_typing_enabled: true,
             turbo_typing_kpm_threshold: 200,
+            daily_rhythm_enabled: true,
+            gentle_nudge_enabled: true,
+            gentle_nudge_minutes: 50,
+            pomodoro_history: Vec::new(),
         }
     }
 }
@@ -553,6 +579,25 @@ impl Config {
         }
         self.pomodoro_best_streak = self.pomodoro_best_streak.max(self.pomodoro_current_streak);
         self.turbo_typing_kpm_threshold = self.turbo_typing_kpm_threshold.clamp(100, 500);
+        self.gentle_nudge_minutes = self.gentle_nudge_minutes.clamp(15, 180);
+
+        let mut clean_history: Vec<PomodoroDayRecord> =
+            Vec::with_capacity(self.pomodoro_history.len());
+        for mut rec in self.pomodoro_history.drain(..) {
+            let trimmed = rec.date.trim().to_string();
+            if parse_ymd_to_days(&trimmed).is_none() {
+                continue;
+            }
+            rec.date = trimmed;
+            if let Some(existing) = clean_history.iter_mut().find(|r| r.date == rec.date) {
+                existing.sessions = existing.sessions.max(rec.sessions);
+                existing.focus_minutes = existing.focus_minutes.max(rec.focus_minutes);
+            } else {
+                clean_history.push(rec);
+            }
+        }
+        clean_history.sort_by_key(|r| parse_ymd_to_days(&r.date).unwrap_or(0));
+        self.pomodoro_history = clean_history;
         if let Some(name) = self.custom_skin.as_mut() {
             let trimmed = name.trim();
             if trimmed.is_empty()
@@ -569,6 +614,18 @@ impl Config {
 
     pub fn sync_pomodoro_stats_date(&mut self, today: &str) -> bool {
         let mut changed = false;
+        if self.pomodoro_history.is_empty()
+            && self.pomodoro_stats_date == today
+            && self.pomodoro_completed_today > 0
+            && parse_ymd_to_days(today).is_some()
+        {
+            self.pomodoro_history.push(PomodoroDayRecord {
+                date: today.to_string(),
+                sessions: self.pomodoro_completed_today,
+                focus_minutes: self.pomodoro_focus_mins_today,
+            });
+            changed = true;
+        }
         if self.pomodoro_stats_date != today {
             self.pomodoro_stats_date = today.to_string();
             self.pomodoro_completed_today = 0;
@@ -585,6 +642,25 @@ impl Config {
                     changed = true;
                 }
             }
+        }
+        if let Some(today_days) = parse_ymd_to_days(today) {
+            let max_hist_day = self
+                .pomodoro_history
+                .iter()
+                .filter_map(|r| parse_ymd_to_days(&r.date))
+                .max();
+            if max_hist_day.is_none_or(|m| m <= today_days) {
+                let prev_len = self.pomodoro_history.len();
+                self.pomodoro_history.retain(|r| {
+                    parse_ymd_to_days(&r.date)
+                        .is_some_and(|d| d >= today_days - 6 && d <= today_days)
+                });
+                if self.pomodoro_history.len() != prev_len {
+                    changed = true;
+                }
+            }
+            self.pomodoro_history
+                .sort_by_key(|r| parse_ymd_to_days(&r.date).unwrap_or(0));
         }
         changed
     }
@@ -611,6 +687,32 @@ impl Config {
         self.pomodoro_last_streak_date = today.to_string();
         self.pomodoro_best_streak = self.pomodoro_best_streak.max(self.pomodoro_current_streak);
         self.turbo_typing_kpm_threshold = self.turbo_typing_kpm_threshold.clamp(100, 500);
+
+        if let Some(today_days) = parse_ymd_to_days(today) {
+            if let Some(rec) = self.pomodoro_history.iter_mut().find(|r| r.date == today) {
+                rec.sessions = self.pomodoro_completed_today;
+                rec.focus_minutes = self.pomodoro_focus_mins_today;
+            } else {
+                self.pomodoro_history.push(PomodoroDayRecord {
+                    date: today.to_string(),
+                    sessions: self.pomodoro_completed_today,
+                    focus_minutes: self.pomodoro_focus_mins_today,
+                });
+            }
+            let max_hist_day = self
+                .pomodoro_history
+                .iter()
+                .filter_map(|r| parse_ymd_to_days(&r.date))
+                .max();
+            if max_hist_day.is_none_or(|m| m <= today_days) {
+                self.pomodoro_history.retain(|r| {
+                    parse_ymd_to_days(&r.date)
+                        .is_some_and(|d| d >= today_days - 6 && d <= today_days)
+                });
+            }
+            self.pomodoro_history
+                .sort_by_key(|r| parse_ymd_to_days(&r.date).unwrap_or(0));
+        }
     }
 
     pub fn from_toml_str(s: &str) -> Result<Self, toml::de::Error> {
@@ -722,6 +824,11 @@ audio_sync_mode = "media_only"
             pomodoro_stats_date: "2026-12-08".to_string(),
             pomodoro_completed_today: 3,
             pomodoro_focus_mins_today: 75,
+            pomodoro_history: vec![PomodoroDayRecord {
+                date: "2026-12-08".to_string(),
+                sessions: 3,
+                focus_minutes: 75,
+            }],
             ..Config::default()
         };
         assert!(!cfg.sync_pomodoro_stats_date("2026-12-08"));
@@ -1142,5 +1249,81 @@ rgb_keyboard_pulse = true
         }
         cfg.sanitize();
         assert!(cfg.desk_pos_by_display.len() <= 16);
+    }
+
+    #[test]
+    fn config_v090_backward_compat() {
+        let v090 = r#"
+lang = "en"
+scale = 1.0
+keyboard_theme = "pastel"
+rgb_led_mode = "breathing"
+desk_flip_horizontal = true
+gentle_nudge_minutes = 999
+"#;
+        let cfg = Config::from_toml_str(v090).expect("parse v0.9.0 config");
+        assert!(cfg.daily_rhythm_enabled);
+        assert!(cfg.gentle_nudge_enabled);
+        assert_eq!(cfg.gentle_nudge_minutes, 180);
+        assert!(cfg.pomodoro_history.is_empty());
+
+        let mut low_cfg = Config {
+            gentle_nudge_minutes: 3,
+            ..Config::default()
+        };
+        low_cfg.sanitize();
+        assert_eq!(low_cfg.gentle_nudge_minutes, 15);
+    }
+
+    #[test]
+    fn pack2_enum_roundtrip() {
+        let cfg = Config {
+            head_accessory: HeadAccessory::Crown,
+            desk_prop: DeskProp::DeskLamp,
+            ..Config::default()
+        };
+        let toml_str = cfg.to_toml_string().expect("serialize lamp");
+        let parsed = Config::from_toml_str(&toml_str).expect("deserialize lamp");
+        assert_eq!(parsed.head_accessory, HeadAccessory::Crown);
+        assert_eq!(parsed.desk_prop, DeskProp::DeskLamp);
+
+        let cfg_cactus = Config {
+            desk_prop: DeskProp::Cactus,
+            ..Config::default()
+        };
+        let parsed_cactus =
+            Config::from_toml_str(&cfg_cactus.to_toml_string().expect("serialize cactus"))
+                .expect("deserialize cactus");
+        assert_eq!(parsed_cactus.desk_prop, DeskProp::Cactus);
+    }
+
+    #[test]
+    fn pomodoro_7day_history_rolling() {
+        let mut cfg = Config::default();
+        // 8 consecutive days -> keeps only latest 7
+        for day in 2..=9 {
+            let ymd = format!("2026-12-{day:02}");
+            cfg.record_pomodoro_focus_complete(&ymd, 25);
+        }
+        assert_eq!(cfg.pomodoro_history.len(), 7);
+        assert_eq!(cfg.pomodoro_history[0].date, "2026-12-03");
+        assert_eq!(cfg.pomodoro_history[6].date, "2026-12-09");
+
+        // Clock rollback must NOT delete history
+        let _ = cfg.sync_pomodoro_stats_date("2026-12-01");
+        assert_eq!(cfg.pomodoro_history.len(), 7);
+
+        // One-time migration from legacy today stats when pomodoro_history is empty
+        let mut legacy_cfg = Config {
+            pomodoro_stats_date: "2026-12-09".to_string(),
+            pomodoro_completed_today: 3,
+            pomodoro_focus_mins_today: 75,
+            pomodoro_history: Vec::new(),
+            ..Config::default()
+        };
+        assert!(legacy_cfg.sync_pomodoro_stats_date("2026-12-09"));
+        assert_eq!(legacy_cfg.pomodoro_history.len(), 1);
+        assert_eq!(legacy_cfg.pomodoro_history[0].sessions, 3);
+        assert_eq!(legacy_cfg.pomodoro_history[0].focus_minutes, 75);
     }
 }

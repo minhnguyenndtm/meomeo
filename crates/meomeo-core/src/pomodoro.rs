@@ -1,4 +1,4 @@
-use crate::config::Config;
+use crate::config::{Config, PomodoroDayRecord};
 use crate::i18n::Lang;
 
 fn is_leap_year(year: i64) -> bool {
@@ -45,6 +45,65 @@ pub fn parse_ymd_to_days(date: &str) -> Option<i64> {
     let doy = (153 * m_adj + 2) / 5 + day - 1;
     let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
     Some(era * 146_097 + doe - 719_468)
+}
+
+/// Converts days since Unix epoch to `"YYYY-MM-DD"` (Howard Hinnant's civil-from-days algorithm).
+pub fn days_to_ymd(days: i64) -> String {
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = (yoe as i64) + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = y + i64::from(m <= 2);
+    format!("{year:04}-{m:02}-{d:02}")
+}
+
+/// Returns weekday index (`0 = Mon/T2 .. 6 = Sun/CN`) from Unix epoch days (`1970-01-01` was Thursday = `3`).
+pub fn weekday_from_days(days: i64) -> u8 {
+    (days + 3).rem_euclid(7) as u8
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PomodoroChartBar {
+    pub date: String,
+    pub weekday: u8,
+    pub sessions: u32,
+    pub focus_minutes: u32,
+    pub is_today: bool,
+}
+
+/// Builds a fixed 7-day rolling window ending at `today_ymd` (oldest -> newest).
+pub fn build_pomodoro_7day_bars(
+    history: &[PomodoroDayRecord],
+    today_ymd: &str,
+) -> [PomodoroChartBar; 7] {
+    if let Some(today_days) = parse_ymd_to_days(today_ymd) {
+        std::array::from_fn(|i| {
+            let d = today_days - 6 + i as i64;
+            let rec = history
+                .iter()
+                .find(|r| parse_ymd_to_days(&r.date) == Some(d));
+            PomodoroChartBar {
+                date: days_to_ymd(d),
+                weekday: weekday_from_days(d),
+                sessions: rec.map_or(0, |r| r.sessions),
+                focus_minutes: rec.map_or(0, |r| r.focus_minutes),
+                is_today: i == 6,
+            }
+        })
+    } else {
+        std::array::from_fn(|i| PomodoroChartBar {
+            date: String::new(),
+            weekday: i as u8,
+            sessions: 0,
+            focus_minutes: 0,
+            is_today: i == 6,
+        })
+    }
 }
 
 pub fn format_streak(lang: Lang, current: u32, best: u32) -> String {
@@ -530,5 +589,35 @@ mod tests {
         assert_eq!(parse_ymd_to_days("2026-00-10"), None);
         assert_eq!(parse_ymd_to_days("2026-12-9"), None);
         assert_eq!(parse_ymd_to_days("invalid"), None);
+    }
+
+    #[test]
+    fn weekday_and_7day_bars_align_with_calendar() {
+        // 2026-12-09 is a Wednesday -> weekday index 2 (Mon=0, Tue=1, Wed=2)
+        let wed_days = parse_ymd_to_days("2026-12-09").expect("valid date");
+        assert_eq!(weekday_from_days(wed_days), 2);
+        assert_eq!(days_to_ymd(wed_days), "2026-12-09");
+
+        let history = vec![
+            PomodoroDayRecord {
+                date: "2026-12-07".to_string(),
+                sessions: 2,
+                focus_minutes: 50,
+            },
+            PomodoroDayRecord {
+                date: "2026-12-09".to_string(),
+                sessions: 4,
+                focus_minutes: 100,
+            },
+        ];
+        let bars = build_pomodoro_7day_bars(&history, "2026-12-09");
+        assert_eq!(bars[0].date, "2026-12-03");
+        assert_eq!(bars[4].date, "2026-12-07");
+        assert_eq!(bars[4].sessions, 2);
+        assert!(!bars[4].is_today);
+        assert_eq!(bars[6].date, "2026-12-09");
+        assert_eq!(bars[6].sessions, 4);
+        assert_eq!(bars[6].weekday, 2);
+        assert!(bars[6].is_today);
     }
 }

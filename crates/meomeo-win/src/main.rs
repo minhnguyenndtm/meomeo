@@ -69,8 +69,8 @@ mod win_app {
     use crate::chime::{play_chime_async, ChimeKind};
     use crate::config_io::{
         cleanup_old_exe, crash_log_path, create_skin_template, data_paths, init_data_paths,
-        load_config, load_custom_skins, local_date_yyyy_mm_dd, open_skins_folder, save_config,
-        set_launch_at_login,
+        load_config, load_custom_skins, local_date_and_hour, local_date_yyyy_mm_dd,
+        open_skins_folder, save_config, set_launch_at_login,
     };
     use crate::display::compute_display_topology_hash;
     use crate::hotkeys;
@@ -142,6 +142,7 @@ mod win_app {
         hidden_by_fullscreen: bool,
         last_fs_check: Instant,
         last_perch_scan: Instant,
+        last_local_time_sync: Instant,
         audio_monitor: AudioMonitorHandle,
         pomodoro: PomodoroTimer,
         custom_skins: Vec<(String, CustomPalette)>,
@@ -373,6 +374,7 @@ mod win_app {
             custom_skin_names: app.custom_skins.iter().map(|(n, _)| n.clone()).collect(),
             is_portable: dp.is_portable,
             portable_fallback_used: dp.portable_fallback_used,
+            today_ymd: local_date_yyyy_mm_dd(),
         }
     }
 
@@ -528,6 +530,10 @@ mod win_app {
             audio_reactive_visuals: app.cfg.audio_reactive_visuals,
             audio_beat_sensitivity: app.cfg.audio_beat_sensitivity,
             suppress_auto_roam: app.pomodoro.is_focusing_active(),
+            daily_rhythm_enabled: app.cfg.daily_rhythm_enabled,
+            gentle_nudge_enabled: app.cfg.gentle_nudge_enabled,
+            gentle_nudge_minutes: app.cfg.gentle_nudge_minutes,
+            pomodoro_off: app.pomodoro.phase == PomodoroPhase::Off,
             scale: pscale,
             rng: &mut app.rng,
         };
@@ -836,6 +842,28 @@ mod win_app {
     }
 
     unsafe fn tick_and_render_with_force(force_render: bool) {
+        let need_time_sync =
+            try_with_app(|app| app.last_local_time_sync.elapsed().as_secs() >= 30).unwrap_or(false);
+        if need_time_sync {
+            let (ymd, hour) = local_date_and_hour();
+            let sync_snap = try_with_app(|app| {
+                app.last_local_time_sync = Instant::now();
+                app.brain.set_local_date_and_hour(&ymd, hour);
+                if app.cfg.sync_pomodoro_stats_date(&ymd) {
+                    save_config(&app.cfg);
+                    Some(build_settings_snapshot(app))
+                } else {
+                    None
+                }
+            })
+            .flatten();
+            if let Some(snap) = sync_snap {
+                if settings_ui::active_hwnd().is_some() {
+                    settings_ui::sync_from_snapshot(&snap);
+                }
+            }
+        }
+
         let scan_targets = try_with_app(|app| {
             if !app.hidden_by_fullscreen
                 && app.cfg.roam_window_perching
@@ -934,6 +962,10 @@ mod win_app {
                         audio_reactive_visuals: app.cfg.audio_reactive_visuals,
                         audio_beat_sensitivity: app.cfg.audio_beat_sensitivity,
                         suppress_auto_roam: app.pomodoro.is_focusing_active(),
+                        daily_rhythm_enabled: app.cfg.daily_rhythm_enabled,
+                        gentle_nudge_enabled: app.cfg.gentle_nudge_enabled,
+                        gentle_nudge_minutes: app.cfg.gentle_nudge_minutes,
+                        pomodoro_off: app.pomodoro.phase == PomodoroPhase::Off,
                         scale: pscale,
                         rng: &mut app.rng,
                     };
@@ -974,6 +1006,10 @@ mod win_app {
                     audio_reactive_visuals: app.cfg.audio_reactive_visuals,
                     audio_beat_sensitivity: app.cfg.audio_beat_sensitivity,
                     suppress_auto_roam: app.pomodoro.is_focusing_active(),
+                    daily_rhythm_enabled: app.cfg.daily_rhythm_enabled,
+                    gentle_nudge_enabled: app.cfg.gentle_nudge_enabled,
+                    gentle_nudge_minutes: app.cfg.gentle_nudge_minutes,
+                    pomodoro_off: app.pomodoro.phase == PomodoroPhase::Off,
                     scale: pscale,
                     rng: &mut app.rng,
                 };
@@ -1097,6 +1133,15 @@ mod win_app {
             AppCommand::SetRgbLedMode(mode) => app.cfg.rgb_led_mode = mode,
             AppCommand::ToggleDeskFlipHorizontal => {
                 app.cfg.desk_flip_horizontal = !app.cfg.desk_flip_horizontal;
+            }
+            AppCommand::ToggleDailyRhythm => {
+                app.cfg.daily_rhythm_enabled = !app.cfg.daily_rhythm_enabled;
+            }
+            AppCommand::ToggleGentleNudge => {
+                app.cfg.gentle_nudge_enabled = !app.cfg.gentle_nudge_enabled;
+            }
+            AppCommand::SetGentleNudgeMinutes(mins) => {
+                app.cfg.gentle_nudge_minutes = mins.clamp(15, 180);
             }
             AppCommand::SetHotkey(action, binding) => {
                 if let Some(b) = binding {
@@ -1652,6 +1697,10 @@ mod win_app {
                         audio_reactive_visuals: app.cfg.audio_reactive_visuals,
                         audio_beat_sensitivity: app.cfg.audio_beat_sensitivity,
                         suppress_auto_roam: app.pomodoro.is_focusing_active(),
+                        daily_rhythm_enabled: app.cfg.daily_rhythm_enabled,
+                        gentle_nudge_enabled: app.cfg.gentle_nudge_enabled,
+                        gentle_nudge_minutes: app.cfg.gentle_nudge_minutes,
+                        pomodoro_off: app.pomodoro.phase == PomodoroPhase::Off,
                         scale: pscale,
                         rng: &mut app.rng,
                     };
@@ -1707,6 +1756,10 @@ mod win_app {
                                 audio_reactive_visuals: app.cfg.audio_reactive_visuals,
                                 audio_beat_sensitivity: app.cfg.audio_beat_sensitivity,
                                 suppress_auto_roam: app.pomodoro.is_focusing_active(),
+                                daily_rhythm_enabled: app.cfg.daily_rhythm_enabled,
+                                gentle_nudge_enabled: app.cfg.gentle_nudge_enabled,
+                                gentle_nudge_minutes: app.cfg.gentle_nudge_minutes,
+                                pomodoro_off: app.pomodoro.phase == PomodoroPhase::Off,
                                 scale: pscale,
                                 rng: &mut app.rng,
                             };
@@ -1764,6 +1817,10 @@ mod win_app {
                                 audio_reactive_visuals: app.cfg.audio_reactive_visuals,
                                 audio_beat_sensitivity: app.cfg.audio_beat_sensitivity,
                                 suppress_auto_roam: app.pomodoro.is_focusing_active(),
+                                daily_rhythm_enabled: app.cfg.daily_rhythm_enabled,
+                                gentle_nudge_enabled: app.cfg.gentle_nudge_enabled,
+                                gentle_nudge_minutes: app.cfg.gentle_nudge_minutes,
+                                pomodoro_off: app.pomodoro.phase == PomodoroPhase::Off,
                                 scale: pscale,
                                 rng: &mut app.rng,
                             };
@@ -1952,7 +2009,7 @@ mod win_app {
                     None
                 };
 
-            let local_today = local_date_yyyy_mm_dd();
+            let (local_today, local_hour) = local_date_and_hour();
             if cfg.sync_pomodoro_stats_date(&local_today) {
                 save_config(&cfg);
             }
@@ -1961,11 +2018,13 @@ mod win_app {
             let mut pomodoro = PomodoroTimer::default();
             pomodoro.sync_config(&cfg);
             let custom_skins = load_custom_skins();
+            let mut brain = CatBrain::new();
+            brain.set_local_date_and_hour(&local_today, local_hour);
 
             APP.with(|cell| {
                 *cell.borrow_mut() = Some(AppState {
                     cfg,
-                    brain: CatBrain::new(),
+                    brain,
                     kb: KeyboardState::default(),
                     rng: Rng::new(0x5EED_CAFE_BABE_1234),
                     hinst: hinst.into(),
@@ -1980,6 +2039,7 @@ mod win_app {
                     hidden_by_fullscreen: false,
                     last_fs_check: Instant::now(),
                     last_perch_scan: Instant::now(),
+                    last_local_time_sync: Instant::now(),
                     audio_monitor,
                     pomodoro,
                     custom_skins,

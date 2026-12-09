@@ -160,6 +160,14 @@ pub struct Env<'a> {
     pub audio_beat_sensitivity: BeatSensitivity,
     /// True during a Pomodoro Focus phase so the cat stays at the desk.
     pub suppress_auto_roam: bool,
+    /// Enable time-of-day Daily Rhythm (morning stretch & late-night yawn/doze).
+    pub daily_rhythm_enabled: bool,
+    /// Enable Gentle Nudge break/hydration reminders when Pomodoro is Off.
+    pub gentle_nudge_enabled: bool,
+    /// Continuous work minutes before triggering a Gentle Nudge (15..=180).
+    pub gentle_nudge_minutes: u16,
+    /// True when Pomodoro timer is in `PomodoroPhase::Off`.
+    pub pomodoro_off: bool,
     /// Current UI scale (0.6..=1.5).
     pub scale: f32,
     pub rng: &'a mut Rng,
@@ -172,6 +180,8 @@ pub enum DeskMode {
     Hunting,
     Dozing,
     ListeningMusic,
+    MorningStretch,
+    Yawn,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -316,6 +326,18 @@ pub struct CatBrain {
     pounce_cooldown_s: f32,
     last_pounce_arc: f32,
     reactive_flash: f32,
+
+    // Daily Rhythm & Gentle Nudge v0.9.5 state
+    local_hour: Option<u8>,
+    today_ymd: String,
+    morning_greeted_ymd: Option<String>,
+    morning_stretch_s: Option<f32>,
+    yawn_elapsed_s: Option<f32>,
+    yawn_cooldown_s: f32,
+    continuous_work_s: f32,
+    nudge_idle_reset_s: f32,
+    nudge_active_s: f32,
+    nudge_phase_s: f32,
 }
 
 impl CatBrain {
@@ -380,7 +402,28 @@ impl CatBrain {
             pounce_cooldown_s: 0.0,
             last_pounce_arc: 0.0,
             reactive_flash: 0.0,
+            local_hour: None,
+            today_ymd: String::new(),
+            morning_greeted_ymd: None,
+            morning_stretch_s: None,
+            yawn_elapsed_s: None,
+            yawn_cooldown_s: 0.0,
+            continuous_work_s: 0.0,
+            nudge_idle_reset_s: 0.0,
+            nudge_active_s: 0.0,
+            nudge_phase_s: 0.0,
         }
+    }
+
+    pub fn set_local_hour(&mut self, hour: u8) {
+        self.local_hour = Some(hour.min(23));
+    }
+
+    pub fn set_local_date_and_hour(&mut self, ymd: &str, hour: u8) {
+        if self.today_ymd != ymd {
+            self.today_ymd = ymd.to_string();
+        }
+        self.local_hour = Some(hour.min(23));
     }
 
     pub fn is_laser_active(&self) -> bool {
@@ -749,6 +792,7 @@ impl CatBrain {
         self.last_work_area = env.work_area;
         self.last_scale = env.scale;
         self.pounce_cooldown_s = (self.pounce_cooldown_s - dt).max(0.0);
+        self.yawn_cooldown_s = (self.yawn_cooldown_s - dt).max(0.0);
         self.bubble_phase += dt * 2.2;
         if self.heart_remaining_s > 0.0 {
             self.heart_remaining_s = (self.heart_remaining_s - dt).max(0.0);
@@ -840,6 +884,11 @@ impl CatBrain {
             }
         }
 
+        let is_morning =
+            env.daily_rhythm_enabled && self.local_hour.is_some_and(|h| (5..=10).contains(&h));
+        let is_late_night =
+            env.daily_rhythm_enabled && self.local_hour.is_some_and(|h| h >= 23 || h <= 4);
+
         // Handle transitions
         match self.state {
             BrainState::Desk(_) => {
@@ -849,6 +898,8 @@ impl CatBrain {
                     env.idle_minutes as f32 * 60.0
                 };
                 if !env.suppress_auto_roam && self.idle_s >= threshold_s && !self.manual_music {
+                    self.morning_stretch_s = None;
+                    self.yawn_elapsed_s = None;
                     self.begin_leaving(env);
                 } else {
                     let has_input = snap.pressed_count > 0
@@ -856,6 +907,18 @@ impl CatBrain {
                         || snap.mouse_left_down
                         || snap.mouse_right_down
                         || snap.wake_action;
+                    let music_active = self.manual_music
+                        || (env.audio.is_active && self.desk_action_idle_s >= 1.5);
+                    if has_input
+                        || self.hunting
+                        || self.laser_active
+                        || music_active
+                        || self.turbo_active
+                    {
+                        self.morning_stretch_s = None;
+                        self.yawn_elapsed_s = None;
+                    }
+
                     let mode = if self.hunting {
                         self.manual_music = false;
                         DeskMode::Hunting
@@ -864,34 +927,98 @@ impl CatBrain {
                     } else if has_input || self.turbo_active {
                         self.manual_music = false;
                         DeskMode::Typing
-                    } else if self.manual_music
-                        || (env.audio.is_active && self.desk_action_idle_s >= 1.5)
-                    {
+                    } else if music_active {
                         DeskMode::ListeningMusic
                     } else {
-                        match env.desk_idle_mode {
-                            DeskIdleMode::MusicThenDoze => {
-                                if self.desk_action_idle_s >= MUSIC_TO_DOZE_IDLE_S {
-                                    DeskMode::Dozing
-                                } else if self.desk_action_idle_s >= MUSIC_ENTER_IDLE_S {
-                                    DeskMode::ListeningMusic
-                                } else {
-                                    DeskMode::Idle
-                                }
+                        let mut active_rhythm: Option<DeskMode> = None;
+
+                        if is_morning
+                            && self.morning_greeted_ymd.as_deref() != Some(self.today_ymd.as_str())
+                            && self.morning_stretch_s.is_none()
+                        {
+                            self.morning_greeted_ymd = Some(self.today_ymd.clone());
+                            self.morning_stretch_s = Some(0.0);
+                        }
+                        if let Some(ref mut elapsed) = self.morning_stretch_s {
+                            *elapsed += dt;
+                            if *elapsed >= 2.4 {
+                                self.morning_stretch_s = None;
+                            } else {
+                                active_rhythm = Some(DeskMode::MorningStretch);
                             }
-                            DeskIdleMode::MusicOnly => {
-                                if self.desk_action_idle_s >= MUSIC_ENTER_IDLE_S {
-                                    DeskMode::ListeningMusic
-                                } else {
-                                    DeskMode::Idle
+                        }
+
+                        if let Some(rm) = active_rhythm {
+                            rm
+                        } else {
+                            let (music_to_doze_s, doze_only_s) = if is_late_night
+                                && !env.suppress_auto_roam
+                                && env.desk_idle_mode != DeskIdleMode::MusicOnly
+                            {
+                                (
+                                    (MUSIC_TO_DOZE_IDLE_S * 0.55).max(15.0),
+                                    (DOZE_ONLY_IDLE_S * 0.55).max(15.0),
+                                )
+                            } else {
+                                (MUSIC_TO_DOZE_IDLE_S, DOZE_ONLY_IDLE_S)
+                            };
+
+                            let base_mode = match env.desk_idle_mode {
+                                DeskIdleMode::MusicThenDoze => {
+                                    if !(is_late_night && env.suppress_auto_roam)
+                                        && self.desk_action_idle_s >= music_to_doze_s
+                                    {
+                                        DeskMode::Dozing
+                                    } else if self.desk_action_idle_s >= MUSIC_ENTER_IDLE_S {
+                                        DeskMode::ListeningMusic
+                                    } else {
+                                        DeskMode::Idle
+                                    }
                                 }
+                                DeskIdleMode::MusicOnly => {
+                                    if self.desk_action_idle_s >= MUSIC_ENTER_IDLE_S {
+                                        DeskMode::ListeningMusic
+                                    } else {
+                                        DeskMode::Idle
+                                    }
+                                }
+                                DeskIdleMode::DozeOnly => {
+                                    if !(is_late_night && env.suppress_auto_roam)
+                                        && self.desk_action_idle_s >= doze_only_s
+                                    {
+                                        DeskMode::Dozing
+                                    } else {
+                                        DeskMode::Idle
+                                    }
+                                }
+                            };
+
+                            if base_mode == DeskMode::Idle
+                                && is_late_night
+                                && !env.suppress_auto_roam
+                                && self.yawn_elapsed_s.is_none()
+                                && self.yawn_cooldown_s <= 0.0
+                                && self.desk_action_idle_s >= 4.0
+                            {
+                                self.yawn_elapsed_s = Some(0.0);
+                                self.yawn_cooldown_s = 90.0;
                             }
-                            DeskIdleMode::DozeOnly => {
-                                if self.desk_action_idle_s >= DOZE_ONLY_IDLE_S {
-                                    DeskMode::Dozing
+
+                            if base_mode == DeskMode::Idle {
+                                if let Some(ref mut elapsed) = self.yawn_elapsed_s {
+                                    *elapsed += dt;
+                                    if *elapsed >= 1.6 {
+                                        self.yawn_elapsed_s = None;
+                                        DeskMode::Idle
+                                    } else {
+                                        DeskMode::Yawn
+                                    }
                                 } else {
                                     DeskMode::Idle
                                 }
+                            } else {
+                                self.yawn_elapsed_s = None;
+                                base_mode
                             }
                         }
                     };
@@ -1261,6 +1388,49 @@ impl CatBrain {
         };
         self.last_cursor_pos = Some(env.cursor_pos);
 
+        let move_dist = (pdx * pdx + pdy * pdy)
+            .sqrt()
+            .max((snap.mouse_dx * snap.mouse_dx + snap.mouse_dy * snap.mouse_dy).sqrt());
+        let had_work_input = snap.had_keystroke
+            || snap.pressed_count > 0
+            || !snap.paw_strokes.is_empty()
+            || snap.mouse_left_down
+            || snap.mouse_right_down
+            || move_dist > 8.0;
+        if !env.gentle_nudge_enabled
+            || !env.pomodoro_off
+            || !matches!(self.state, BrainState::Desk(_))
+        {
+            self.continuous_work_s = 0.0;
+            self.nudge_idle_reset_s = 0.0;
+            self.nudge_active_s = 0.0;
+            self.nudge_phase_s = 0.0;
+        } else {
+            if had_work_input {
+                self.nudge_idle_reset_s = 0.0;
+                self.continuous_work_s += dt;
+            } else if self.continuous_work_s > 0.0 {
+                self.nudge_idle_reset_s += dt;
+                if self.nudge_idle_reset_s >= 120.0 {
+                    self.continuous_work_s = 0.0;
+                    self.nudge_idle_reset_s = 0.0;
+                } else {
+                    self.continuous_work_s += dt;
+                }
+            }
+            let limit_s = (env.gentle_nudge_minutes.clamp(15, 180) as f32) * 60.0;
+            if self.continuous_work_s >= limit_s {
+                self.continuous_work_s = 0.0;
+                self.nudge_idle_reset_s = 0.0;
+                self.nudge_active_s = 12.0;
+                self.nudge_phase_s = 0.0;
+            }
+            if self.nudge_active_s > 0.0 {
+                self.nudge_phase_s += dt;
+                self.nudge_active_s = (self.nudge_active_s - dt).max(0.0);
+            }
+        }
+
         let in_head_hitbox = match self.state {
             BrainState::Desk(_) => {
                 let cx = env.cursor_pos.0;
@@ -1434,6 +1604,8 @@ impl CatBrain {
                     DeskMode::ListeningMusic => 2.2,
                     DeskMode::Dozing => 0.7,
                     DeskMode::Idle => 1.5,
+                    DeskMode::MorningStretch => 3.0,
+                    DeskMode::Yawn => 1.0,
                 };
                 self.tail_phase += dt * tail_speed;
 
@@ -1454,9 +1626,21 @@ impl CatBrain {
                     DeskMode::ListeningMusic => DeskSubPose::ListeningMusic {
                         beat_phase: self.music_beat_phase,
                     },
+                    DeskMode::MorningStretch => DeskSubPose::MorningStretch {
+                        elapsed_s: self.morning_stretch_s.unwrap_or(0.0),
+                    },
+                    DeskMode::Yawn => DeskSubPose::Yawn {
+                        elapsed_s: self.yawn_elapsed_s.unwrap_or(0.0),
+                    },
                 };
 
-                let inactive_paws = matches!(mode, DeskMode::Dozing | DeskMode::ListeningMusic);
+                let inactive_paws = matches!(
+                    mode,
+                    DeskMode::Dozing
+                        | DeskMode::ListeningMusic
+                        | DeskMode::MorningStretch
+                        | DeskMode::Yawn
+                );
                 let left_paw_mode = if self.left_paw.is_slapping() && !inactive_paws {
                     match self.left_paw.depth {
                         PawDepth::Outer => LeftPawMode::SlapOuter,
@@ -1520,27 +1704,39 @@ impl CatBrain {
                     turbo_phase: self.turbo_phase,
                     pounce_arc: 0.0,
                     reactive_flash: self.reactive_flash,
+                    nudge_pulse: if self.nudge_active_s > 0.0 {
+                        0.5 - 0.5 * (self.nudge_phase_s * 2.5).cos()
+                    } else {
+                        0.0
+                    },
                 };
 
                 let (bubble, bubble_phase) = if self.heart_remaining_s > 0.0 {
                     (BubbleKind::Heart, self.bubble_phase)
                 } else {
-                    match mode {
-                        DeskMode::Dozing => (BubbleKind::Zzz, self.bubble_phase),
-                        DeskMode::ListeningMusic => {
-                            if reactive_active {
-                                if self.music_note_timer_s > 0.0 {
-                                    (BubbleKind::MusicNote, self.music_note_phase)
-                                } else if self.since_music_onset_s > 3.5 {
-                                    (BubbleKind::MusicNote, self.bubble_phase)
-                                } else {
-                                    (BubbleKind::None, self.bubble_phase)
-                                }
+                    let music_bubble = if mode == DeskMode::ListeningMusic {
+                        if reactive_active {
+                            if self.music_note_timer_s > 0.0 {
+                                Some((BubbleKind::MusicNote, self.music_note_phase))
+                            } else if self.since_music_onset_s > 3.5 {
+                                Some((BubbleKind::MusicNote, self.bubble_phase))
                             } else {
-                                (BubbleKind::MusicNote, self.bubble_phase)
+                                None
                             }
+                        } else {
+                            Some((BubbleKind::MusicNote, self.bubble_phase))
                         }
-                        _ => (BubbleKind::None, self.bubble_phase),
+                    } else {
+                        None
+                    };
+                    if let Some(mb) = music_bubble {
+                        mb
+                    } else if self.nudge_active_s > 0.0 {
+                        (BubbleKind::WaterDrop, self.nudge_phase_s * 2.2)
+                    } else if mode == DeskMode::Dozing {
+                        (BubbleKind::Zzz, self.bubble_phase)
+                    } else {
+                        (BubbleKind::None, self.bubble_phase)
                     }
                 };
 
@@ -1550,15 +1746,21 @@ impl CatBrain {
                     pose,
                     bubble,
                     bubble_phase,
-                    high_activity: matches!(mode, DeskMode::Typing | DeskMode::Hunting)
-                        || snap.any_activity
+                    high_activity: matches!(
+                        mode,
+                        DeskMode::Typing
+                            | DeskMode::Hunting
+                            | DeskMode::MorningStretch
+                            | DeskMode::Yawn
+                    ) || snap.any_activity
                         || self.left_paw.is_slapping()
                         || self.right_paw.is_slapping()
                         || self.blink_progress_s >= 0.0
                         || self.heart_remaining_s > 0.0
                         || pet_out.intensity > 0.02
                         || pose.turbo_typing
-                        || self.reactive_flash > 0.0,
+                        || self.reactive_flash > 0.0
+                        || self.nudge_active_s > 0.0,
                 }
             }
             BrainState::Leaving { .. } | BrainState::Returning { .. } => {
@@ -1715,6 +1917,10 @@ mod tests {
             audio_reactive_visuals: true,
             audio_beat_sensitivity: BeatSensitivity::Normal,
             suppress_auto_roam: false,
+            daily_rhythm_enabled: true,
+            gentle_nudge_enabled: true,
+            gentle_nudge_minutes: 50,
+            pomodoro_off: true,
             scale: 1.0,
             rng,
         }
@@ -2800,5 +3006,173 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn daily_rhythm_morning_stretch() {
+        let mut rng = Rng::new(950);
+        let mut brain = CatBrain::new();
+        brain.set_local_date_and_hour("2026-12-09", 8);
+
+        let snap_idle = InputSnapshot::default();
+        let mut env = test_env(&mut rng);
+        env.idle_minutes = 5;
+        let f0 = brain.tick(0.05, &snap_idle, &mut env);
+        assert!(matches!(
+            f0.pose.desk_sub,
+            DeskSubPose::MorningStretch { .. }
+        ));
+
+        // Finishes naturally after 2.4s
+        for _ in 0..30 {
+            let mut env = test_env(&mut rng);
+            env.idle_minutes = 5;
+            brain.tick(0.1, &snap_idle, &mut env);
+        }
+        assert!(matches!(brain.state, BrainState::Desk(DeskMode::Idle)));
+
+        // Does not repeat on same day
+        let mut env = test_env(&mut rng);
+        env.idle_minutes = 5;
+        let f_again = brain.tick(0.1, &snap_idle, &mut env);
+        assert!(!matches!(
+            f_again.pose.desk_sub,
+            DeskSubPose::MorningStretch { .. }
+        ));
+
+        // New day morning stretch is cancelled immediately on keystroke
+        brain.set_local_date_and_hour("2026-12-10", 8);
+        let mut env = test_env(&mut rng);
+        env.idle_minutes = 5;
+        let f_next = brain.tick(0.05, &snap_idle, &mut env);
+        assert!(matches!(
+            f_next.pose.desk_sub,
+            DeskSubPose::MorningStretch { .. }
+        ));
+
+        let snap_key = InputSnapshot {
+            pressed_count: 1,
+            any_activity: true,
+            wake_action: true,
+            ..Default::default()
+        };
+        let mut env = test_env(&mut rng);
+        env.idle_minutes = 5;
+        let f_cancel = brain.tick(0.016, &snap_key, &mut env);
+        assert_eq!(f_cancel.pose.desk_sub, DeskSubPose::Typing);
+    }
+
+    #[test]
+    fn daily_rhythm_late_night_yawn_and_doze() {
+        let mut rng = Rng::new(951);
+        let snap_idle = InputSnapshot::default();
+
+        // Late night at 23:00 with DozeOnly: enters Yawn around 4s and Dozing around 15s (shorter than 25s)
+        let mut brain = CatBrain::new();
+        brain.set_local_date_and_hour("2026-12-09", 23);
+        let mut saw_yawn = false;
+        for _ in 0..160 {
+            let mut env = test_env(&mut rng);
+            env.idle_minutes = 5;
+            env.desk_idle_mode = DeskIdleMode::DozeOnly;
+            let f = brain.tick(0.1, &snap_idle, &mut env);
+            if matches!(f.pose.desk_sub, DeskSubPose::Yawn { .. }) {
+                saw_yawn = true;
+            }
+        }
+        assert!(saw_yawn, "expected late-night yawn before dozing");
+        assert!(matches!(brain.state, BrainState::Desk(DeskMode::Dozing)));
+
+        // Late night at 02:00 during Pomodoro Focus (suppress_auto_roam = true): must NOT enter Dozing
+        let mut focus_brain = CatBrain::new();
+        focus_brain.set_local_date_and_hour("2026-12-10", 2);
+        for _ in 0..300 {
+            let mut env = test_env(&mut rng);
+            env.idle_minutes = 5;
+            env.desk_idle_mode = DeskIdleMode::DozeOnly;
+            env.suppress_auto_roam = true;
+            focus_brain.tick(0.1, &snap_idle, &mut env);
+        }
+        assert!(!matches!(
+            focus_brain.state,
+            BrainState::Desk(DeskMode::Dozing)
+        ));
+    }
+
+    #[test]
+    fn gentle_nudge_trigger_and_reset() {
+        let mut rng = Rng::new(952);
+        let mut brain = CatBrain::new();
+        let snap_work = InputSnapshot {
+            had_keystroke: true,
+            pressed_count: 1,
+            any_activity: true,
+            wake_action: true,
+            ..Default::default()
+        };
+
+        // Work 15 minutes (15 * 60 = 900s) -> triggers Gentle Nudge
+        let mut triggered = false;
+        for _ in 0..9050 {
+            let mut env = test_env(&mut rng);
+            env.idle_minutes = 5;
+            env.gentle_nudge_minutes = 15;
+            env.pomodoro_off = true;
+            let f = brain.tick(0.1, &snap_work, &mut env);
+            if f.bubble == BubbleKind::WaterDrop && f.pose.nudge_pulse > 0.0 {
+                triggered = true;
+                break;
+            }
+        }
+        assert!(triggered, "expected WaterDrop + nudge_pulse after 15 min");
+
+        // Wait 12.5s -> nudge expires
+        for _ in 0..130 {
+            let mut env = test_env(&mut rng);
+            env.idle_minutes = 5;
+            env.gentle_nudge_minutes = 15;
+            env.pomodoro_off = true;
+            let _ = brain.tick(0.1, &snap_work, &mut env);
+        }
+        let mut env = test_env(&mut rng);
+        env.idle_minutes = 5;
+        env.gentle_nudge_minutes = 15;
+        env.pomodoro_off = true;
+        let f_after = brain.tick(0.1, &snap_work, &mut env);
+        assert_ne!(f_after.bubble, BubbleKind::WaterDrop);
+        assert!((f_after.pose.nudge_pulse - 0.0).abs() < 1e-6);
+
+        // Accumulate 10 minutes then rest >= 120s -> counter resets (won't trigger after 6 more min)
+        for _ in 0..6000 {
+            let mut env = test_env(&mut rng);
+            env.idle_minutes = 10;
+            env.gentle_nudge_minutes = 15;
+            brain.tick(0.1, &snap_work, &mut env);
+        }
+        let snap_idle = InputSnapshot::default();
+        for _ in 0..1250 {
+            let mut env = test_env(&mut rng);
+            env.idle_minutes = 10;
+            env.gentle_nudge_minutes = 15;
+            brain.tick(0.1, &snap_idle, &mut env);
+        }
+        for _ in 0..3600 {
+            let mut env = test_env(&mut rng);
+            env.idle_minutes = 10;
+            env.gentle_nudge_minutes = 15;
+            let f = brain.tick(0.1, &snap_work, &mut env);
+            assert_ne!(f.bubble, BubbleKind::WaterDrop);
+        }
+
+        // When Pomodoro is active (pomodoro_off = false), Gentle Nudge must NOT trigger
+        let mut pomo_brain = CatBrain::new();
+        for _ in 0..9500 {
+            let mut env = test_env(&mut rng);
+            env.idle_minutes = 5;
+            env.gentle_nudge_minutes = 15;
+            env.pomodoro_off = false;
+            let f = pomo_brain.tick(0.1, &snap_work, &mut env);
+            assert_ne!(f.bubble, BubbleKind::WaterDrop);
+        }
     }
 }
