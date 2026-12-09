@@ -5,15 +5,19 @@ pub mod sprites;
 use meomeo_core::brain::{DESK_CANVAS_H, DESK_CANVAS_W, ROAM_CANVAS_H, ROAM_CANVAS_W};
 use meomeo_core::pose::{DeskSubPose, Facing, LeftPawMode, RightPawMode, RoamSubPose, ViewMode};
 use meomeo_core::{
-    BubbleKind, CustomPalette, DeskProp, HeadAccessory, KeyboardState, Pose, SkinId,
+    BubbleKind, CustomPalette, DeskProp, HeadAccessory, KeyPopup, KeyboardState, Pose, SkinId,
 };
 use tiny_skia::{Color, Paint, Pixmap, Transform};
 
 use props::{draw_bubble, rounded_rect_path};
 use sprites::{
-    blit_cell_nearest, composite_cell_onto, desk_sheet, draw_dynamic_desk_eyes,
+    blit_premul_cell_nearest, composite_premul_cell_onto, desk_sheet, draw_dynamic_desk_eyes,
     draw_pixel_ground_shadow, draw_relaxed_music_eyes, roam_sheet, DESK_CELL_H, DESK_CELL_W,
     ROAM_CELL_H, ROAM_CELL_W,
+};
+pub use sprites::{
+    desk_prop_meta, head_accessory_meta, AccessoryLayer, DeskPropMeta, HeadAccessoryMeta,
+    SkinnedAtlasCache,
 };
 
 #[derive(Debug, Clone)]
@@ -57,31 +61,98 @@ fn checked_canvas_dims(base_w: f32, base_h: f32, pixel_scale: f32) -> Option<(u3
     Some((w as u32, h as u32))
 }
 
-/// Renders the DeskWindow using crisp 3x integer-scaled pixel art sprites + keycap pop-ups.
-/// Output `Pixmap` is premultiplied RGBA; call `rgba_to_bgra` before `UpdateLayeredWindow`.
-#[allow(clippy::too_many_arguments)]
-pub fn render_desk(
-    pose: &Pose,
-    kb: &KeyboardState,
-    skin: SkinId,
-    draw_cat: bool,
-    bubble: BubbleKind,
-    bubble_phase: f32,
-    pixel_scale: f32,
-    opts: &DeskRenderOpts,
-) -> Option<Pixmap> {
-    let (w, h) = checked_canvas_dims(DESK_CANVAS_W, DESK_CANVAS_H, pixel_scale)?;
-    let mut pixmap = Pixmap::new(w, h)?;
-    let tf = Transform::from_scale(pixel_scale, pixel_scale);
+fn acquire_canvas(slot: &mut Option<Pixmap>, w: u32, h: u32) -> Option<&mut Pixmap> {
+    let needs_alloc = slot
+        .as_ref()
+        .is_none_or(|pm| pm.width() != w || pm.height() != h);
+    if needs_alloc {
+        *slot = Pixmap::new(w, h);
+    } else if let Some(pm) = slot.as_mut() {
+        pm.data_mut().fill(0);
+    }
+    slot.as_mut()
+}
 
-    let mut native = Pixmap::new(DESK_CELL_W, DESK_CELL_H)?;
-    let sheet = desk_sheet();
+/// Stateful renderer that caches skin-swapped atlases and reuses scratch `Pixmap` buffers across frames.
+pub struct Renderer {
+    atlas_cache: SkinnedAtlasCache,
+    desk_native: Pixmap,
+    desk_canvas: Option<Pixmap>,
+    roam_cell: Pixmap,
+    roam_canvas: Option<Pixmap>,
+}
 
-    let custom_pal = opts.custom_palette.as_ref();
+impl Default for Renderer {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
-    if draw_cat {
-        let (body_col, body_row, flip_body, hunting, head_dx, head_dy, is_music) =
-            match pose.desk_sub {
+impl Renderer {
+    pub fn new() -> Self {
+        Self {
+            atlas_cache: SkinnedAtlasCache::new(),
+            desk_native: Pixmap::new(DESK_CELL_W, DESK_CELL_H).expect("desk native pixmap"),
+            desk_canvas: None,
+            roam_cell: Pixmap::new(ROAM_CELL_W, ROAM_CELL_H).expect("roam cell pixmap"),
+            roam_canvas: None,
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn render_desk(
+        &mut self,
+        pose: &Pose,
+        kb: &KeyboardState,
+        skin: SkinId,
+        draw_cat: bool,
+        bubble: BubbleKind,
+        bubble_phase: f32,
+        pixel_scale: f32,
+        opts: &DeskRenderOpts,
+    ) -> Option<&Pixmap> {
+        self.render_desk_with_popups(
+            pose,
+            &kb.popups,
+            skin,
+            draw_cat,
+            bubble,
+            bubble_phase,
+            pixel_scale,
+            opts,
+        )
+    }
+
+    /// Renders the DeskWindow using cached skin-swapped atlases and reusable scratch buffers.
+    #[allow(clippy::too_many_arguments)]
+    pub fn render_desk_with_popups(
+        &mut self,
+        pose: &Pose,
+        popups: &[KeyPopup],
+        skin: SkinId,
+        draw_cat: bool,
+        bubble: BubbleKind,
+        bubble_phase: f32,
+        pixel_scale: f32,
+        opts: &DeskRenderOpts,
+    ) -> Option<&Pixmap> {
+        let (w, h) = checked_canvas_dims(DESK_CANVAS_W, DESK_CANVAS_H, pixel_scale)?;
+        self.atlas_cache.ensure(skin, opts.custom_palette.as_ref());
+
+        let tf = Transform::from_scale(pixel_scale, pixel_scale);
+        let custom_pal = opts.custom_palette.as_ref();
+        let desk_sheet = desk_sheet();
+        let desk_sheet_w = desk_sheet.width;
+        let desk_cat_premul = self.atlas_cache.desk_premul();
+        let desk_raw_premul = &desk_sheet.premul_rgba;
+
+        let native = &mut self.desk_native;
+        native.data_mut().fill(0);
+
+        if draw_cat {
+            let (body_col, body_row, flip_body, hunting, head_dx, head_dy, is_music) = match pose
+                .desk_sub
+            {
                 DeskSubPose::Hunting(facing) => (3, 0, facing == Facing::Left, true, 0, 0, false),
                 DeskSubPose::Dozing => (2, 0, false, false, 0, 0, false),
                 DeskSubPose::ListeningMusic { beat_phase } => {
@@ -102,179 +173,275 @@ pub fn render_desk(
                 }
             };
 
-        // Layer 1: Cat body + head (bobbing with beat in ListeningMusic; masked cleanly below y=45)
-        composite_cell_onto(
-            &mut native,
-            sheet,
-            body_col,
-            body_row,
-            DESK_CELL_W,
-            DESK_CELL_H,
-            head_dx,
-            head_dy,
-            flip_body,
-            Some(50),
-            skin,
-            custom_pal,
-        );
-
-        // Layer 2: Eyes + optional LED headphones overlay
-        if is_music {
-            draw_relaxed_music_eyes(&mut native, skin, custom_pal, head_dx, head_dy);
-            composite_cell_onto(
-                &mut native,
-                sheet,
-                3,
-                2,
-                DESK_CELL_W,
-                DESK_CELL_H,
-                head_dx,
-                head_dy,
-                false,
-                None,
-                SkinId::Black,
-                None,
-            );
-        } else if pose.eye_open >= 0.25 && !matches!(pose.desk_sub, DeskSubPose::Dozing) {
-            draw_dynamic_desk_eyes(&mut native, skin, custom_pal, pose.gaze, hunting, flip_body);
-        }
-
-        // Optional head accessory layer (beanie skipped while wearing headphones)
-        let acc_cell = match opts.head_accessory {
-            HeadAccessory::None => None,
-            HeadAccessory::Glasses => Some((0, 1)),
-            HeadAccessory::Bow => Some((1, 1)),
-            HeadAccessory::Beanie if !is_music => Some((0, 3)),
-            HeadAccessory::Beanie => None,
-        };
-        if let Some((ac, ar)) = acc_cell {
-            composite_cell_onto(
-                &mut native,
-                sheet,
-                ac,
-                ar,
+            // Layer 1: Cat body + head (bobbing with beat in ListeningMusic; masked cleanly below y=45)
+            composite_premul_cell_onto(
+                native,
+                desk_cat_premul,
+                desk_sheet_w,
+                body_col,
+                body_row,
                 DESK_CELL_W,
                 DESK_CELL_H,
                 head_dx,
                 head_dy,
                 flip_body,
                 Some(50),
-                SkinId::Black,
+            );
+
+            // Layer 2: Eyes + optional LED headphones overlay
+            if is_music {
+                draw_relaxed_music_eyes(native, skin, custom_pal, head_dx, head_dy);
+                composite_premul_cell_onto(
+                    native,
+                    desk_raw_premul,
+                    desk_sheet_w,
+                    3,
+                    2,
+                    DESK_CELL_W,
+                    DESK_CELL_H,
+                    head_dx,
+                    head_dy,
+                    false,
+                    None,
+                );
+            } else if pose.eye_open >= 0.25 && !matches!(pose.desk_sub, DeskSubPose::Dozing) {
+                draw_dynamic_desk_eyes(native, skin, custom_pal, pose.gaze, hunting, flip_body);
+            }
+
+            // Optional head accessory layer driven by static anchor metadata
+            if let Some(meta) = head_accessory_meta(opts.head_accessory) {
+                if !(is_music && meta.conflicts_with_headphones) {
+                    composite_premul_cell_onto(
+                        native,
+                        desk_raw_premul,
+                        desk_sheet_w,
+                        meta.desk_cell.0,
+                        meta.desk_cell.1,
+                        DESK_CELL_W,
+                        DESK_CELL_H,
+                        head_dx + meta.desk_offset.0,
+                        head_dy + meta.desk_offset.1,
+                        flip_body,
+                        Some(50),
+                    );
+                }
+            }
+        }
+
+        // Layer 3: Desk edge + large horizontal RGB keyboard (drawn after body so y>=45 cleanly masks bobbing)
+        composite_premul_cell_onto(
+            native,
+            desk_raw_premul,
+            desk_sheet_w,
+            0,
+            0,
+            DESK_CELL_W,
+            DESK_CELL_H,
+            0,
+            0,
+            false,
+            None,
+        );
+        if opts.rgb_pulse {
+            animate_keyboard_rgb_strip(native, opts.rgb_phase);
+        }
+        if let Some(meta) = desk_prop_meta(opts.desk_prop) {
+            composite_premul_cell_onto(
+                native,
+                desk_raw_premul,
+                desk_sheet_w,
+                meta.desk_cell.0,
+                meta.desk_cell.1,
+                DESK_CELL_W,
+                DESK_CELL_H,
+                meta.desk_offset.0,
+                meta.desk_offset.1,
+                false,
                 None,
             );
         }
-    }
 
-    // Layer 3: Desk edge + large horizontal RGB keyboard (drawn after body so y>=45 cleanly masks bobbing)
-    composite_cell_onto(
-        &mut native,
-        sheet,
-        0,
-        0,
-        DESK_CELL_W,
-        DESK_CELL_H,
-        0,
-        0,
-        false,
-        None,
-        SkinId::Black,
-        None,
-    );
-    if opts.rgb_pulse {
-        animate_keyboard_rgb_strip(&mut native, opts.rgb_phase);
-    }
-    let prop_cell = match opts.desk_prop {
-        DeskProp::None => None,
-        DeskProp::CoffeeMug => Some((1, 3)),
-        DeskProp::MiniPlant => Some((2, 3)),
-    };
-    if let Some((pc, pr)) = prop_cell {
-        composite_cell_onto(
-            &mut native,
-            sheet,
-            pc,
-            pr,
-            DESK_CELL_W,
-            DESK_CELL_H,
-            0,
-            0,
-            false,
-            None,
-            SkinId::Black,
-            None,
-        );
-    }
+        if draw_cat {
+            // Layer 4: Viewer-left paw (raised with toe beans or slapping left half of keyboard)
+            let (l_col, l_row) = match pose.left_paw_mode {
+                LeftPawMode::Raised => (2, 1),
+                LeftPawMode::SlapKeyboard => (3, 1),
+            };
+            composite_premul_cell_onto(
+                native,
+                desk_cat_premul,
+                desk_sheet_w,
+                l_col,
+                l_row,
+                DESK_CELL_W,
+                DESK_CELL_H,
+                0,
+                0,
+                false,
+                None,
+            );
 
-    if draw_cat {
-        // Layer 4: Viewer-left paw (raised with toe beans or slapping left half of keyboard)
-        let (l_col, l_row) = match pose.left_paw_mode {
-            LeftPawMode::Raised => (2, 1),
-            LeftPawMode::SlapKeyboard => (3, 1),
-        };
-        composite_cell_onto(
-            &mut native,
-            sheet,
-            l_col,
-            l_row,
-            DESK_CELL_W,
-            DESK_CELL_H,
-            0,
-            0,
-            false,
-            None,
-            skin,
-            custom_pal,
-        );
-
-        // Layer 5: Viewer-right paw (raised with toe beans or slapping keyboard)
-        let (r_col, r_row) = match pose.right_paw_mode {
-            RightPawMode::Raised => (0, 2),
-            RightPawMode::SlapKeyboardLeft => (1, 2),
-            RightPawMode::SlapKeyboardRight => (2, 2),
-        };
-        composite_cell_onto(
-            &mut native,
-            sheet,
-            r_col,
-            r_row,
-            DESK_CELL_W,
-            DESK_CELL_H,
-            0,
-            0,
-            false,
-            None,
-            skin,
-            custom_pal,
-        );
-    }
-
-    // 100x80 at exact 3x zoom -> 300x240 centered on 360x320 at (30, 64)
-    let paint = tiny_skia::PixmapPaint {
-        quality: tiny_skia::FilterQuality::Nearest,
-        ..Default::default()
-    };
-    let draw_tf = tf.pre_translate(30.0, 64.0).pre_scale(3.0, 3.0);
-    pixmap.draw_pixmap(0, 0, native.as_ref(), &paint, draw_tf, None);
-
-    if draw_cat {
-        if opts.show_key_popups {
-            draw_desk_key_popups(&mut pixmap, kb, tf);
+            // Layer 5: Viewer-right paw (raised with toe beans or slapping keyboard)
+            let (r_col, r_row) = match pose.right_paw_mode {
+                RightPawMode::Raised => (0, 2),
+                RightPawMode::SlapKeyboardLeft => (1, 2),
+                RightPawMode::SlapKeyboardRight => (2, 2),
+            };
+            composite_premul_cell_onto(
+                native,
+                desk_cat_premul,
+                desk_sheet_w,
+                r_col,
+                r_row,
+                DESK_CELL_W,
+                DESK_CELL_H,
+                0,
+                0,
+                false,
+                None,
+            );
         }
-        let bubble_anchor = if matches!(bubble, BubbleKind::MusicNote) {
-            (242.0, 78.0)
-        } else {
-            (246.0, 94.0)
+
+        let pixmap = acquire_canvas(&mut self.desk_canvas, w, h)?;
+
+        // 100x80 at exact 3x zoom -> 300x240 centered on 360x320 at (30, 64)
+        let paint = tiny_skia::PixmapPaint {
+            quality: tiny_skia::FilterQuality::Nearest,
+            ..Default::default()
         };
-        draw_bubble(&mut pixmap, bubble, bubble_phase, bubble_anchor, tf);
-    }
-    if opts.show_kpm_badge {
-        draw_kpm_badge(&mut pixmap, opts.kpm, tf);
-    }
-    if let Some((progress, is_break, ref label)) = opts.pomodoro_bar {
-        draw_pomodoro_bar(&mut pixmap, progress, is_break, label, tf);
+        let draw_tf = tf.pre_translate(30.0, 64.0).pre_scale(3.0, 3.0);
+        pixmap.draw_pixmap(0, 0, native.as_ref(), &paint, draw_tf, None);
+
+        if draw_cat {
+            if opts.show_key_popups {
+                draw_desk_key_popups(pixmap, popups, tf);
+            }
+            let bubble_anchor = if matches!(bubble, BubbleKind::MusicNote) {
+                (242.0, 78.0)
+            } else {
+                (246.0, 94.0)
+            };
+            draw_bubble(pixmap, bubble, bubble_phase, bubble_anchor, tf);
+        }
+        if opts.show_kpm_badge {
+            draw_kpm_badge(pixmap, opts.kpm, tf);
+        }
+        if let Some((progress, is_break, ref label)) = opts.pomodoro_bar {
+            draw_pomodoro_bar(pixmap, progress, is_break, label, tf);
+        }
+
+        self.desk_canvas.as_ref()
     }
 
-    Some(pixmap)
+    /// Renders the RoamWindow (`200x200` logical units * `pixel_scale`) using cached atlases.
+    pub fn render_roam(
+        &mut self,
+        pose: &Pose,
+        skin: SkinId,
+        custom_palette: Option<&CustomPalette>,
+        bubble: BubbleKind,
+        bubble_phase: f32,
+        pixel_scale: f32,
+    ) -> Option<&Pixmap> {
+        let (w, h) = checked_canvas_dims(ROAM_CANVAS_W, ROAM_CANVAS_H, pixel_scale)?;
+        self.atlas_cache.ensure(skin, custom_palette);
+
+        let roam_sheet_w = roam_sheet().width;
+        let roam_premul = self.atlas_cache.roam_premul();
+        let pixmap = acquire_canvas(&mut self.roam_canvas, w, h)?;
+        let tf = Transform::from_scale(pixel_scale, pixel_scale);
+
+        let flip_x = matches!(pose.view, ViewMode::Side(Facing::Left));
+
+        // 5x2 grid:
+        // Row 0: Walk0(0,0), Walk1(1,0), Walk2(2,0), Walk3(3,0), Sit(4,0)
+        // Row 1: Loaf(0,1), Groom0(1,1), Groom1(2,1), Sleep(3,1), Dragged(4,1)
+        let (col, row) = match pose.roam_sub {
+            RoamSubPose::Walk => {
+                let idx = ((pose.walk_phase / std::f32::consts::FRAC_PI_2).floor() as i32)
+                    .rem_euclid(4) as u32;
+                (idx, 0)
+            }
+            RoamSubPose::Jump => (2, 0),
+            RoamSubPose::Sit => (4, 0),
+            RoamSubPose::Loaf => (0, 1),
+            RoamSubPose::Groom => {
+                let idx = ((pose.groom_phase / 1.8).floor() as i32).rem_euclid(2) as u32;
+                (1 + idx, 1)
+            }
+            RoamSubPose::Sleep => (3, 1),
+            RoamSubPose::Dragged => (4, 1),
+        };
+
+        if !matches!(pose.roam_sub, RoamSubPose::Dragged) {
+            let sw = if matches!(pose.roam_sub, RoamSubPose::Jump) {
+                66.0
+            } else {
+                96.0
+            };
+            draw_pixel_ground_shadow(pixmap, 100.0, 186.0, sw, tf);
+        }
+
+        let dy = if matches!(pose.roam_sub, RoamSubPose::Jump) {
+            -12.0
+        } else {
+            0.0
+        };
+
+        // 56x64 at exact 3x zoom -> 168x192 centered on 200x200 at (16, 4)
+        blit_premul_cell_nearest(
+            pixmap,
+            &mut self.roam_cell,
+            roam_premul,
+            roam_sheet_w,
+            col,
+            row,
+            ROAM_CELL_W,
+            ROAM_CELL_H,
+            16.0,
+            4.0 + dy,
+            3.0,
+            flip_x,
+            tf,
+        );
+
+        let bx = if flip_x { 68.0 } else { 132.0 };
+        let by = if matches!(pose.roam_sub, RoamSubPose::Loaf | RoamSubPose::Sleep) {
+            84.0
+        } else {
+            42.0
+        };
+        draw_bubble(pixmap, bubble, bubble_phase, (bx, by), tf);
+        self.roam_canvas.as_ref()
+    }
+}
+
+/// Renders the DeskWindow using crisp 3x integer-scaled pixel art sprites + keycap pop-ups.
+/// Output `Pixmap` is premultiplied RGBA; call `rgba_to_bgra` before `UpdateLayeredWindow`.
+#[allow(clippy::too_many_arguments)]
+pub fn render_desk(
+    pose: &Pose,
+    kb: &KeyboardState,
+    skin: SkinId,
+    draw_cat: bool,
+    bubble: BubbleKind,
+    bubble_phase: f32,
+    pixel_scale: f32,
+    opts: &DeskRenderOpts,
+) -> Option<Pixmap> {
+    let mut renderer = Renderer::new();
+    renderer
+        .render_desk(
+            pose,
+            kb,
+            skin,
+            draw_cat,
+            bubble,
+            bubble_phase,
+            pixel_scale,
+            opts,
+        )
+        .cloned()
 }
 
 fn draw_pomodoro_bar(
@@ -411,8 +578,8 @@ fn draw_kpm_badge(pixmap: &mut Pixmap, kpm: u32, tf: Transform) {
     );
 }
 
-fn draw_desk_key_popups(pixmap: &mut Pixmap, kb: &KeyboardState, tf: Transform) {
-    for pop in &kb.popups {
+fn draw_desk_key_popups(pixmap: &mut Pixmap, popups: &[KeyPopup], tf: Transform) {
+    for pop in popups {
         let t = (pop.age / 0.65).clamp(0.0, 1.0);
         let alpha = if t < 0.08 {
             0.85 + 0.15 * (t / 0.08)
@@ -475,72 +642,17 @@ pub fn render_roam(
     bubble_phase: f32,
     pixel_scale: f32,
 ) -> Option<Pixmap> {
-    let (w, h) = checked_canvas_dims(ROAM_CANVAS_W, ROAM_CANVAS_H, pixel_scale)?;
-    let mut pixmap = Pixmap::new(w, h)?;
-    let tf = Transform::from_scale(pixel_scale, pixel_scale);
-
-    let flip_x = matches!(pose.view, ViewMode::Side(Facing::Left));
-
-    // 5x2 grid:
-    // Row 0: Walk0(0,0), Walk1(1,0), Walk2(2,0), Walk3(3,0), Sit(4,0)
-    // Row 1: Loaf(0,1), Groom0(1,1), Groom1(2,1), Sleep(3,1), Dragged(4,1)
-    let (col, row) = match pose.roam_sub {
-        RoamSubPose::Walk => {
-            let idx = ((pose.walk_phase / std::f32::consts::FRAC_PI_2).floor() as i32).rem_euclid(4)
-                as u32;
-            (idx, 0)
-        }
-        RoamSubPose::Jump => (2, 0),
-        RoamSubPose::Sit => (4, 0),
-        RoamSubPose::Loaf => (0, 1),
-        RoamSubPose::Groom => {
-            let idx = ((pose.groom_phase / 1.8).floor() as i32).rem_euclid(2) as u32;
-            (1 + idx, 1)
-        }
-        RoamSubPose::Sleep => (3, 1),
-        RoamSubPose::Dragged => (4, 1),
-    };
-
-    if !matches!(pose.roam_sub, RoamSubPose::Dragged) {
-        let sw = if matches!(pose.roam_sub, RoamSubPose::Jump) {
-            66.0
-        } else {
-            96.0
-        };
-        draw_pixel_ground_shadow(&mut pixmap, 100.0, 186.0, sw, tf);
-    }
-
-    let dy = if matches!(pose.roam_sub, RoamSubPose::Jump) {
-        -12.0
-    } else {
-        0.0
-    };
-
-    // 56x64 at exact 3x zoom -> 168x192 centered on 200x200 at (16, 4)
-    blit_cell_nearest(
-        &mut pixmap,
-        roam_sheet(),
-        col,
-        row,
-        ROAM_CELL_W,
-        ROAM_CELL_H,
-        16.0,
-        4.0 + dy,
-        3.0,
-        flip_x,
-        skin,
-        custom_palette,
-        tf,
-    );
-
-    let bx = if flip_x { 68.0 } else { 132.0 };
-    let by = if matches!(pose.roam_sub, RoamSubPose::Loaf | RoamSubPose::Sleep) {
-        84.0
-    } else {
-        42.0
-    };
-    draw_bubble(&mut pixmap, bubble, bubble_phase, (bx, by), tf);
-    Some(pixmap)
+    let mut renderer = Renderer::new();
+    renderer
+        .render_roam(
+            pose,
+            skin,
+            custom_palette,
+            bubble,
+            bubble_phase,
+            pixel_scale,
+        )
+        .cloned()
 }
 
 /// Converts premultiplied RGBA bytes from `tiny_skia::Pixmap` to premultiplied BGRA for Windows GDI DIBs.
@@ -552,5 +664,121 @@ pub fn rgba_to_bgra(src_rgba: &[u8], dst_bgra: &mut [u8]) {
         d[1] = s[1];
         d[2] = s[0];
         d[3] = s[3];
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use meomeo_core::InputEvent;
+
+    #[test]
+    fn renderer_reuses_buffers_and_matches_free_functions() {
+        let mut renderer = Renderer::new();
+        let mut kb = KeyboardState::default();
+        kb.push_event(InputEvent::KeyDown {
+            scan: 0x11,
+            vk: b'W' as u16,
+            extended: false,
+        });
+        let _ = kb.take_snapshot();
+
+        let pose = Pose {
+            desk_sub: DeskSubPose::Typing,
+            gaze: (0.4, -0.3),
+            left_paw_mode: LeftPawMode::SlapKeyboard,
+            right_paw_mode: RightPawMode::SlapKeyboardRight,
+            ..Pose::default()
+        };
+
+        for (skin, acc, prop) in [
+            (SkinId::Black, HeadAccessory::None, DeskProp::None),
+            (SkinId::Orange, HeadAccessory::Glasses, DeskProp::CoffeeMug),
+            (SkinId::Tuxedo, HeadAccessory::Beanie, DeskProp::MiniPlant),
+        ] {
+            let opts = DeskRenderOpts {
+                head_accessory: acc,
+                desk_prop: prop,
+                show_kpm_badge: true,
+                kpm: 72,
+                ..DeskRenderOpts::default()
+            };
+            let free = render_desk(&pose, &kb, skin, true, BubbleKind::Heart, 0.5, 1.0, &opts)
+                .expect("free desk");
+            let cached = renderer
+                .render_desk(&pose, &kb, skin, true, BubbleKind::Heart, 0.5, 1.0, &opts)
+                .expect("cached desk");
+            assert_eq!(cached.data(), free.data());
+        }
+
+        let roam_pose = Pose {
+            view: ViewMode::Side(Facing::Left),
+            roam_sub: RoamSubPose::Walk,
+            walk_phase: 1.6,
+            ..Pose::default()
+        };
+        let free_roam = render_roam(&roam_pose, SkinId::Siamese, None, BubbleKind::Zzz, 0.3, 1.0)
+            .expect("free roam");
+        let cached_roam = renderer
+            .render_roam(&roam_pose, SkinId::Siamese, None, BubbleKind::Zzz, 0.3, 1.0)
+            .expect("cached roam");
+        assert_eq!(cached_roam.data(), free_roam.data());
+    }
+
+    #[test]
+    fn renderer_rejects_invalid_scales_and_hides_beanie_in_music_mode() {
+        let mut renderer = Renderer::new();
+        let kb = KeyboardState::default();
+        let music_pose = Pose {
+            desk_sub: DeskSubPose::ListeningMusic { beat_phase: 0.4 },
+            ..Pose::default()
+        };
+        for invalid in [0.0, -1.0, f32::NAN, 100.0] {
+            assert!(renderer
+                .render_desk(
+                    &music_pose,
+                    &kb,
+                    SkinId::Black,
+                    true,
+                    BubbleKind::MusicNote,
+                    0.2,
+                    invalid,
+                    &DeskRenderOpts::default(),
+                )
+                .is_none());
+        }
+
+        let with_beanie = renderer
+            .render_desk(
+                &music_pose,
+                &kb,
+                SkinId::Black,
+                true,
+                BubbleKind::MusicNote,
+                0.2,
+                1.0,
+                &DeskRenderOpts {
+                    head_accessory: HeadAccessory::Beanie,
+                    ..DeskRenderOpts::default()
+                },
+            )
+            .expect("beanie music")
+            .data()
+            .to_vec();
+        let without_beanie = renderer
+            .render_desk(
+                &music_pose,
+                &kb,
+                SkinId::Black,
+                true,
+                BubbleKind::MusicNote,
+                0.2,
+                1.0,
+                &DeskRenderOpts::default(),
+            )
+            .expect("plain music")
+            .data()
+            .to_vec();
+        assert_eq!(with_beanie, without_beanie);
     }
 }

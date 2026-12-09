@@ -5,7 +5,7 @@ use meomeo_core::pose::{
     DeskSubPose, Facing, LeftPawMode, Pose, RightPawMode, RoamSubPose, ViewMode,
 };
 use meomeo_core::{BubbleKind, DeskProp, HeadAccessory, InputEvent, KeyboardState, SkinId};
-use meomeo_render::{render_desk, render_roam, DeskRenderOpts};
+use meomeo_render::{render_desk, render_roam, DeskRenderOpts, Renderer};
 use tiny_skia::{Pixmap, Transform};
 
 fn unpremultiply(rgba: &[u8]) -> Vec<u8> {
@@ -77,7 +77,91 @@ fn generate_app_icon(out_ico: &Path) {
     dir.write(file).expect("write ico");
 }
 
+fn run_bench() {
+    use std::hint::black_box;
+    use std::time::Instant;
+
+    let mut kb = KeyboardState::default();
+    kb.push_event(InputEvent::KeyDown {
+        scan: 0x11,
+        vk: b'W' as u16,
+        extended: false,
+    });
+    let _ = kb.take_snapshot();
+
+    let desk_pose = Pose {
+        desk_sub: DeskSubPose::Typing,
+        gaze: (0.4, 0.5),
+        left_paw_mode: LeftPawMode::SlapKeyboard,
+        right_paw_mode: RightPawMode::SlapKeyboardRight,
+        ..Pose::default()
+    };
+    let mut desk_opts = DeskRenderOpts {
+        show_key_popups: true,
+        show_kpm_badge: true,
+        kpm: 84,
+        rgb_phase: 0.0,
+        rgb_pulse: true,
+        head_accessory: HeadAccessory::Glasses,
+        desk_prop: DeskProp::CoffeeMug,
+        custom_palette: None,
+        pomodoro_bar: Some((0.65, false, "08:45".to_string())),
+    };
+
+    let mut roam_pose = Pose {
+        view: ViewMode::Side(Facing::Right),
+        roam_sub: RoamSubPose::Walk,
+        walk_phase: 0.0,
+        ..Pose::default()
+    };
+
+    const ITERS: usize = 1000;
+    let mut renderer = Renderer::new();
+
+    let t0 = Instant::now();
+    for i in 0..ITERS {
+        desk_opts.rgb_phase = (i as f32 * 0.05).rem_euclid(4.0);
+        let pm = renderer.render_desk(
+            black_box(&desk_pose),
+            black_box(&kb),
+            SkinId::Orange,
+            true,
+            BubbleKind::None,
+            0.0,
+            1.0,
+            black_box(&desk_opts),
+        );
+        black_box(pm);
+    }
+    let desk_ms = t0.elapsed().as_secs_f64() * 1000.0;
+
+    let t1 = Instant::now();
+    for i in 0..ITERS {
+        roam_pose.walk_phase = (i as f32 * 0.1) % std::f32::consts::TAU;
+        let pm = renderer.render_roam(
+            black_box(&roam_pose),
+            SkinId::Orange,
+            None,
+            BubbleKind::Heart,
+            (i as f32 * 0.05) % 10.0,
+            1.0,
+        );
+        black_box(pm);
+    }
+    let roam_ms = t1.elapsed().as_secs_f64() * 1000.0;
+
+    println!(
+        "BENCH ({ITERS} frames @ 1.0x): desk={desk_ms:.2}ms ({:.1}us/frame), roam={roam_ms:.2}ms ({:.1}us/frame)",
+        (desk_ms * 1000.0) / ITERS as f64,
+        (roam_ms * 1000.0) / ITERS as f64
+    );
+}
+
 fn main() {
+    if std::env::args().any(|a| a == "--bench") {
+        run_bench();
+        return;
+    }
     let out_dir = Path::new("out");
     fs::create_dir_all(out_dir).expect("create out dir");
 
