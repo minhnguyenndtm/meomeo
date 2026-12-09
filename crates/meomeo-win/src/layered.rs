@@ -1,22 +1,31 @@
 use std::ptr::null_mut;
 
+use meomeo_core::brain::{DESK_CANVAS_H, DESK_CANVAS_W};
 use meomeo_core::Rect;
 use meomeo_render::rgba_to_bgra;
 use tiny_skia::Pixmap;
 use windows::Win32::Foundation::{HWND, POINT, RECT, SIZE};
 use windows::Win32::Graphics::Gdi::{
     CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetMonitorInfoW,
-    MonitorFromPoint, SelectObject, AC_SRC_ALPHA, AC_SRC_OVER, BITMAPINFO, BITMAPINFOHEADER,
-    BI_RGB, BLENDFUNCTION, DIB_RGB_COLORS, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    MonitorFromPoint, MonitorFromWindow, SelectObject, AC_SRC_ALPHA, AC_SRC_OVER, BITMAPINFO,
+    BITMAPINFOHEADER, BI_RGB, BLENDFUNCTION, DIB_RGB_COLORS, MONITORINFO, MONITOR_DEFAULTTONEAREST,
 };
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::Shell::{
+    SHQueryUserNotificationState, QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetWindowLongPtrW, IsWindow, SetWindowLongPtrW, SetWindowPos, UpdateLayeredWindow, GWL_EXSTYLE,
-    HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, ULW_ALPHA,
-    WS_EX_TRANSPARENT,
+    GetClassNameW, GetForegroundWindow, GetWindowLongPtrW, GetWindowRect, IsIconic, IsWindow,
+    SetWindowLongPtrW, SetWindowPos, UpdateLayeredWindow, GWL_EXSTYLE, HWND_TOPMOST,
+    SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, ULW_ALPHA, WS_EX_TRANSPARENT,
 };
 
-pub unsafe fn update_layered_pixmap(hwnd: HWND, pixmap: &Pixmap, dst_pos: Option<(i32, i32)>) {
+pub unsafe fn update_layered_pixmap(
+    hwnd: HWND,
+    pixmap: &Pixmap,
+    dst_pos: Option<(i32, i32)>,
+    alpha: u8,
+) {
     if hwnd.0.is_null() || !IsWindow(hwnd).as_bool() {
         return;
     }
@@ -73,7 +82,7 @@ pub unsafe fn update_layered_pixmap(hwnd: HWND, pixmap: &Pixmap, dst_pos: Option
     let blend = BLENDFUNCTION {
         BlendOp: AC_SRC_OVER as u8,
         BlendFlags: 0,
-        SourceConstantAlpha: 255,
+        SourceConstantAlpha: alpha,
         AlphaFormat: AC_SRC_ALPHA as u8,
     };
 
@@ -160,4 +169,54 @@ pub unsafe fn clamp_pos_to_nearest_monitor(x: i32, y: i32, w: i32, h: i32) -> (i
     let cy = y.saturating_add(h / 2);
     let wa = work_area_at_point(cx, cy);
     wa.clamp_window_pos(x, y, w, h)
+}
+
+pub unsafe fn default_desk_pos(desk_w: i32, desk_h: i32) -> (i32, i32) {
+    let wa = work_area_at_point(0, 0);
+    let raw_x = (wa.x + wa.w - desk_w.max(DESK_CANVAS_W as i32) as f32 - 32.0).round() as i32;
+    let raw_y = (wa.y + wa.h - desk_h.max(DESK_CANVAS_H as i32) as f32 - 8.0).round() as i32;
+    wa.clamp_window_pos(raw_x, raw_y, desk_w, desk_h)
+}
+
+pub unsafe fn is_fullscreen_app_active(desk_hwnd: HWND, roam_hwnd: HWND) -> bool {
+    if let Ok(state) = SHQueryUserNotificationState() {
+        if state == QUNS_RUNNING_D3D_FULL_SCREEN || state == QUNS_PRESENTATION_MODE {
+            return true;
+        }
+    }
+
+    let fg = GetForegroundWindow();
+    if fg.0.is_null() || fg == desk_hwnd || fg == roam_hwnd || !IsWindow(fg).as_bool() {
+        return false;
+    }
+    if IsIconic(fg).as_bool() {
+        return false;
+    }
+
+    let mut class_buf = [0u16; 64];
+    let len = GetClassNameW(fg, &mut class_buf);
+    if len > 0 {
+        let cls = String::from_utf16_lossy(&class_buf[..len as usize]);
+        if matches!(
+            cls.as_str(),
+            "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd"
+        ) {
+            return false;
+        }
+    }
+
+    let mut wr = RECT::default();
+    if GetWindowRect(fg, &mut wr).is_err() {
+        return false;
+    }
+    let hmon = MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST);
+    let mut mi = MONITORINFO {
+        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    if !GetMonitorInfoW(hmon, &mut mi).as_bool() {
+        return false;
+    }
+    let mr = mi.rcMonitor;
+    wr.left <= mr.left && wr.top <= mr.top && wr.right >= mr.right && wr.bottom >= mr.bottom
 }

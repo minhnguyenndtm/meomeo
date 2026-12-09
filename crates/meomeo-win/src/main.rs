@@ -24,7 +24,7 @@ mod win_app {
         t, ActiveWindow, CatBrain, Config, DeskIdleMode, DeskSubPose, Env, Key, KeyboardState,
         Lang, Rect, Rng, ScreenPos, SkinId,
     };
-    use meomeo_render::{render_desk, render_roam};
+    use meomeo_render::{render_desk, render_roam, DeskRenderOpts};
     use windows::core::{w, PCWSTR};
     use windows::Win32::Foundation::{
         CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HWND, LPARAM, LRESULT, POINT, WPARAM,
@@ -51,15 +51,17 @@ mod win_app {
         cleanup_old_exe, crash_log_path, load_config, save_config, set_launch_at_login,
     };
     use crate::layered::{
-        clamp_pos_to_nearest_monitor, set_click_through, update_layered_pixmap, window_dpi_scale,
-        work_area_at_point,
+        clamp_pos_to_nearest_monitor, default_desk_pos, is_fullscreen_app_active,
+        set_click_through, update_layered_pixmap, window_dpi_scale, work_area_at_point,
     };
     use crate::raw_input::{handle_raw_input, register_raw_input, sync_win32_modifiers};
     use crate::tray::{
-        add_tray_icon, remove_tray_icon, show_context_menu, update_tray_tip, CMD_CHECK_UPDATES,
-        CMD_FULL_CLICK_THROUGH, CMD_IDLE_1, CMD_IDLE_10, CMD_IDLE_3, CMD_IDLE_5,
-        CMD_IDLE_MODE_DOZE_ONLY, CMD_IDLE_MODE_MUSIC_DOZE, CMD_IDLE_MODE_MUSIC_ONLY,
-        CMD_IDLE_NEVER, CMD_LANG_EN, CMD_LANG_VI, CMD_LAUNCH_AT_LOGIN, CMD_QUIT, CMD_SIZE_100,
+        add_tray_icon, remove_tray_icon, show_context_menu, update_tray_tip,
+        CMD_AUTO_HIDE_FULLSCREEN, CMD_CHECK_UPDATES, CMD_FULL_CLICK_THROUGH, CMD_IDLE_1,
+        CMD_IDLE_10, CMD_IDLE_3, CMD_IDLE_5, CMD_IDLE_MODE_DOZE_ONLY, CMD_IDLE_MODE_MUSIC_DOZE,
+        CMD_IDLE_MODE_MUSIC_ONLY, CMD_IDLE_NEVER, CMD_LANG_EN, CMD_LANG_VI, CMD_LAUNCH_AT_LOGIN,
+        CMD_OPACITY_100, CMD_OPACITY_50, CMD_OPACITY_70, CMD_OPACITY_85, CMD_QUIT,
+        CMD_RESET_POSITION, CMD_RGB_PULSE, CMD_SHOW_KEY_POPUPS, CMD_SHOW_KPM_BADGE, CMD_SIZE_100,
         CMD_SIZE_125, CMD_SIZE_150, CMD_SIZE_60, CMD_SIZE_80, CMD_SKIN_BLACK, CMD_SKIN_GREY,
         CMD_SKIN_ORANGE, CMD_SKIN_WHITE, CMD_TOGGLE_MUSIC, CMD_TOGGLE_ROAM, WM_TRAYICON,
     };
@@ -115,6 +117,9 @@ mod win_app {
         last_tick: Instant,
         timer_ms: u32,
         roam_visible: bool,
+        rgb_phase: f32,
+        hidden_by_fullscreen: bool,
+        last_fs_check: Instant,
 
         // Drag tracking
         dragging_desk: bool,
@@ -128,9 +133,11 @@ mod win_app {
         desk_hwnd: HWND,
         desk_pos: (i32, i32),
         desk_pm: Option<tiny_skia::Pixmap>,
+        desk_show: Option<bool>,
         roam_hwnd: HWND,
         roam_pm: Option<(tiny_skia::Pixmap, i32, i32)>,
         roam_show: Option<bool>,
+        alpha: u8,
         new_timer_ms: Option<u32>,
     }
 
@@ -176,6 +183,47 @@ mod win_app {
         let dt = (now - app.last_tick).as_secs_f32().clamp(0.005, 0.1);
         app.last_tick = now;
 
+        let mut desk_show = None;
+        if app.cfg.auto_hide_fullscreen {
+            if now.duration_since(app.last_fs_check).as_millis() >= 500 {
+                app.last_fs_check = now;
+                let fs = is_fullscreen_app_active(app.desk_hwnd, app.roam_hwnd);
+                if fs != app.hidden_by_fullscreen {
+                    app.hidden_by_fullscreen = fs;
+                    desk_show = Some(!fs);
+                }
+            }
+        } else if app.hidden_by_fullscreen {
+            app.hidden_by_fullscreen = false;
+            desk_show = Some(true);
+        }
+
+        if app.hidden_by_fullscreen {
+            let roam_show = if app.roam_visible {
+                app.roam_visible = false;
+                Some(false)
+            } else {
+                None
+            };
+            let new_timer_ms = if app.timer_ms != 500 {
+                app.timer_ms = 500;
+                Some(500)
+            } else {
+                None
+            };
+            return RenderBatch {
+                desk_hwnd: app.desk_hwnd,
+                desk_pos: (app.desk_x, app.desk_y),
+                desk_pm: None,
+                desk_show,
+                roam_hwnd: app.roam_hwnd,
+                roam_pm: None,
+                roam_show,
+                alpha: 255,
+                new_timer_ms,
+            };
+        }
+
         sync_win32_modifiers(&mut app.kb);
         app.kb.advance_popups(dt);
         let snap = app.kb.take_snapshot();
@@ -214,6 +262,25 @@ mod win_app {
 
         let frame = app.brain.tick(dt, &snap, &mut env);
 
+        if app.cfg.rgb_keyboard_pulse {
+            let rgb_speed = if snap.pressed_count > 0
+                || matches!(frame.pose.desk_sub, DeskSubPose::ListeningMusic { .. })
+            {
+                3.8
+            } else {
+                0.9
+            };
+            app.rgb_phase = (app.rgb_phase + dt * rgb_speed).rem_euclid(4.0);
+        }
+        let desk_opts = DeskRenderOpts {
+            show_key_popups: app.cfg.show_key_popups,
+            show_kpm_badge: app.cfg.show_kpm_badge,
+            kpm: app.kb.kpm.current_kpm(),
+            rgb_phase: app.rgb_phase,
+            rgb_pulse: app.cfg.rgb_keyboard_pulse,
+        };
+        let alpha = (app.cfg.opacity * 255.0).round().clamp(102.0, 255.0) as u8;
+
         let draw_cat_on_desk = frame.active_window == ActiveWindow::Desk;
         let desk_pm = render_desk(
             &frame.pose,
@@ -223,6 +290,7 @@ mod win_app {
             frame.bubble,
             frame.bubble_phase,
             pscale,
+            &desk_opts,
         );
 
         let mut roam_pm = None;
@@ -269,19 +337,27 @@ mod win_app {
             desk_hwnd: app.desk_hwnd,
             desk_pos: (app.desk_x, app.desk_y),
             desk_pm,
+            desk_show,
             roam_hwnd: app.roam_hwnd,
             roam_pm,
             roam_show,
+            alpha,
             new_timer_ms,
         }
     }
 
     unsafe fn apply_render_batch(batch: RenderBatch) {
         if let Some(pm) = batch.desk_pm {
-            update_layered_pixmap(batch.desk_hwnd, &pm, Some(batch.desk_pos));
+            update_layered_pixmap(batch.desk_hwnd, &pm, Some(batch.desk_pos), batch.alpha);
+        }
+        if let Some(show) = batch.desk_show {
+            if !batch.desk_hwnd.0.is_null() && IsWindow(batch.desk_hwnd).as_bool() {
+                let cmd = if show { SW_SHOWNOACTIVATE } else { SW_HIDE };
+                let _ = ShowWindow(batch.desk_hwnd, cmd);
+            }
         }
         if let Some((rpm, rx, ry)) = batch.roam_pm {
-            update_layered_pixmap(batch.roam_hwnd, &rpm, Some((rx, ry)));
+            update_layered_pixmap(batch.roam_hwnd, &rpm, Some((rx, ry)), batch.alpha);
         }
         if let Some(show) = batch.roam_show {
             if !batch.roam_hwnd.0.is_null() && IsWindow(batch.roam_hwnd).as_bool() {
@@ -350,6 +426,28 @@ mod win_app {
                 CMD_SIZE_100 => app.cfg.scale = 1.00,
                 CMD_SIZE_125 => app.cfg.scale = 1.25,
                 CMD_SIZE_150 => app.cfg.scale = 1.50,
+                CMD_OPACITY_100 => app.cfg.opacity = 1.00,
+                CMD_OPACITY_85 => app.cfg.opacity = 0.85,
+                CMD_OPACITY_70 => app.cfg.opacity = 0.70,
+                CMD_OPACITY_50 => app.cfg.opacity = 0.50,
+                CMD_AUTO_HIDE_FULLSCREEN => {
+                    app.cfg.auto_hide_fullscreen = !app.cfg.auto_hide_fullscreen;
+                    if !app.cfg.auto_hide_fullscreen {
+                        app.last_fs_check = Instant::now();
+                    }
+                }
+                CMD_SHOW_KEY_POPUPS => app.cfg.show_key_popups = !app.cfg.show_key_popups,
+                CMD_SHOW_KPM_BADGE => app.cfg.show_kpm_badge = !app.cfg.show_kpm_badge,
+                CMD_RGB_PULSE => app.cfg.rgb_keyboard_pulse = !app.cfg.rgb_keyboard_pulse,
+                CMD_RESET_POSITION => {
+                    let pscale = desk_pixel_scale(app.desk_hwnd, &app.cfg);
+                    let desk_w = (DESK_CANVAS_W * pscale).round().max(1.0) as i32;
+                    let desk_h = (DESK_CANVAS_H * pscale).round().max(1.0) as i32;
+                    let (dx, dy) = default_desk_pos(desk_w, desk_h);
+                    app.desk_x = dx;
+                    app.desk_y = dy;
+                    app.cfg.desk_pos = None;
+                }
                 CMD_IDLE_1 => app.cfg.idle_minutes = 1,
                 CMD_IDLE_3 => app.cfg.idle_minutes = 3,
                 CMD_IDLE_5 => app.cfg.idle_minutes = 5,
@@ -925,6 +1023,9 @@ mod win_app {
                     last_tick: Instant::now(),
                     timer_ms: 33,
                     roam_visible: false,
+                    rgb_phase: 0.0,
+                    hidden_by_fullscreen: false,
+                    last_fs_check: Instant::now(),
                     dragging_desk: false,
                     drag_offset: (0, 0),
                     dragging_roam: false,

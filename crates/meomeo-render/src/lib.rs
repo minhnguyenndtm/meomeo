@@ -14,6 +14,27 @@ use sprites::{
     ROAM_CELL_H, ROAM_CELL_W,
 };
 
+#[derive(Debug, Clone, Copy)]
+pub struct DeskRenderOpts {
+    pub show_key_popups: bool,
+    pub show_kpm_badge: bool,
+    pub kpm: u32,
+    pub rgb_phase: f32,
+    pub rgb_pulse: bool,
+}
+
+impl Default for DeskRenderOpts {
+    fn default() -> Self {
+        Self {
+            show_key_popups: true,
+            show_kpm_badge: false,
+            kpm: 0,
+            rgb_phase: 0.0,
+            rgb_pulse: true,
+        }
+    }
+}
+
 fn checked_canvas_dims(base_w: f32, base_h: f32, pixel_scale: f32) -> Option<(u32, u32)> {
     if !pixel_scale.is_finite() || pixel_scale <= 0.0 {
         return None;
@@ -28,6 +49,7 @@ fn checked_canvas_dims(base_w: f32, base_h: f32, pixel_scale: f32) -> Option<(u3
 
 /// Renders the DeskWindow using crisp 3x integer-scaled pixel art sprites + keycap pop-ups.
 /// Output `Pixmap` is premultiplied RGBA; call `rgba_to_bgra` before `UpdateLayeredWindow`.
+#[allow(clippy::too_many_arguments)]
 pub fn render_desk(
     pose: &Pose,
     kb: &KeyboardState,
@@ -36,6 +58,7 @@ pub fn render_desk(
     bubble: BubbleKind,
     bubble_phase: f32,
     pixel_scale: f32,
+    opts: &DeskRenderOpts,
 ) -> Option<Pixmap> {
     let (w, h) = checked_canvas_dims(DESK_CANVAS_W, DESK_CANVAS_H, pixel_scale)?;
     let mut pixmap = Pixmap::new(w, h)?;
@@ -117,6 +140,9 @@ pub fn render_desk(
         None,
         SkinId::Black,
     );
+    if opts.rgb_pulse {
+        animate_keyboard_rgb_strip(&mut native, opts.rgb_phase);
+    }
 
     if draw_cat {
         // Layer 4: Viewer-left paw (raised with toe beans or slapping left half of keyboard)
@@ -168,7 +194,9 @@ pub fn render_desk(
     pixmap.draw_pixmap(0, 0, native.as_ref(), &paint, draw_tf, None);
 
     if draw_cat {
-        draw_desk_key_popups(&mut pixmap, kb, tf);
+        if opts.show_key_popups {
+            draw_desk_key_popups(&mut pixmap, kb, tf);
+        }
         let bubble_anchor = if matches!(bubble, BubbleKind::MusicNote) {
             (242.0, 78.0)
         } else {
@@ -176,8 +204,80 @@ pub fn render_desk(
         };
         draw_bubble(&mut pixmap, bubble, bubble_phase, bubble_anchor, tf);
     }
+    if opts.show_kpm_badge {
+        draw_kpm_badge(&mut pixmap, opts.kpm, tf);
+    }
 
     Some(pixmap)
+}
+
+fn animate_keyboard_rgb_strip(native: &mut Pixmap, phase: f32) {
+    const CYCLE: [[u8; 3]; 4] = [
+        [72, 212, 248], // Cyan
+        [92, 224, 136], // Green
+        [244, 212, 84], // Yellow
+        [232, 92, 208], // Magenta
+    ];
+    let w = native.width();
+    let h = native.height();
+    let y = 73u32;
+    if y >= h || w <= 87 {
+        return;
+    }
+    let data = native.data_mut();
+    for x in 14u32..87u32 {
+        let t = ((x - 14) as f32 / 14.0 + phase).rem_euclid(4.0);
+        let idx0 = t.floor() as usize % 4;
+        let idx1 = (idx0 + 1) % 4;
+        let frac = t - t.floor();
+        let c0 = CYCLE[idx0];
+        let c1 = CYCLE[idx1];
+        let r = (c0[0] as f32 + (c1[0] as f32 - c0[0] as f32) * frac).round() as u8;
+        let g = (c0[1] as f32 + (c1[1] as f32 - c0[1] as f32) * frac).round() as u8;
+        let b = (c0[2] as f32 + (c1[2] as f32 - c0[2] as f32) * frac).round() as u8;
+        let off = ((y * w + x) * 4) as usize;
+        data[off] = r;
+        data[off + 1] = g;
+        data[off + 2] = b;
+        data[off + 3] = 255;
+    }
+}
+
+fn draw_kpm_badge(pixmap: &mut Pixmap, kpm: u32, tf: Transform) {
+    let label = format!("{kpm} KPM");
+    let px_size = 1.1;
+    let text_w = font::measure_text_width(&label, px_size);
+    let w = (text_w + 10.0).max(40.0);
+    let h = 13.0;
+    let px = (DESK_CANVAS_W - w * 0.5 - 32.0).clamp(w * 0.5 + 4.0, DESK_CANVAS_W - w * 0.5 - 4.0);
+    let py = 300.0;
+    if let Some(pill) = rounded_rect_path(px - w * 0.5, py - h * 0.5, w, h, 3.0) {
+        let mut p = Paint {
+            anti_alias: false,
+            ..Default::default()
+        };
+        p.set_color(Color::from_rgba8(20, 22, 32, 220));
+        pixmap.fill_path(&pill, &p, tiny_skia::FillRule::Winding, tf, None);
+        let mut sp = Paint {
+            anti_alias: false,
+            ..Default::default()
+        };
+        sp.set_color(Color::from_rgba8(72, 212, 248, 220));
+        let stroke = tiny_skia::Stroke {
+            width: 1.2,
+            ..Default::default()
+        };
+        pixmap.stroke_path(&pill, &sp, &stroke, tf, None);
+    }
+    font::draw_text_centered(
+        pixmap,
+        &label,
+        px,
+        py + 0.5,
+        px_size,
+        Color::from_rgba8(244, 248, 255, 240),
+        tf,
+    );
 }
 
 fn draw_desk_key_popups(pixmap: &mut Pixmap, kb: &KeyboardState, tf: Transform) {

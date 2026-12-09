@@ -5,7 +5,7 @@ use meomeo_core::pose::{
     DeskSubPose, Facing, LeftPawMode, Pose, RightPawMode, RoamSubPose, ViewMode,
 };
 use meomeo_core::{BubbleKind, InputEvent, KeyboardState, SkinId};
-use meomeo_render::{render_desk, render_roam};
+use meomeo_render::{render_desk, render_roam, DeskRenderOpts};
 use tiny_skia::{Pixmap, Transform};
 
 fn unpremultiply(rgba: &[u8]) -> Vec<u8> {
@@ -35,8 +35,17 @@ fn generate_app_icon(out_ico: &Path) {
     // Render desk idle at 2x and crop centered around the pixel cat head
     let pose = Pose::default();
     let kb = KeyboardState::default();
-    let full = render_desk(&pose, &kb, SkinId::Black, true, BubbleKind::None, 0.0, 2.0)
-        .expect("render head for icon");
+    let full = render_desk(
+        &pose,
+        &kb,
+        SkinId::Black,
+        true,
+        BubbleKind::None,
+        0.0,
+        2.0,
+        &DeskRenderOpts::default(),
+    )
+    .expect("render head for icon");
 
     let mut dir = ico::IconDir::new(ico::ResourceType::Icon);
     for size in [16u32, 32, 48, 64, 256] {
@@ -74,6 +83,7 @@ fn main() {
 
     let mut kb = KeyboardState::default();
     let idle_pose = Pose::default();
+    let default_opts = DeskRenderOpts::default();
     if let Some(pm) = render_desk(
         &idle_pose,
         &kb,
@@ -82,6 +92,7 @@ fn main() {
         BubbleKind::None,
         0.0,
         2.0,
+        &default_opts,
     ) {
         save_pixmap(&pm, &out_dir.join("desk_idle.png"));
     }
@@ -108,8 +119,26 @@ fn main() {
         BubbleKind::None,
         0.0,
         2.0,
+        &default_opts,
     ) {
         save_pixmap(&pm, &out_dir.join("desk_typing.png"));
+    }
+    let kpm_opts = DeskRenderOpts {
+        show_kpm_badge: true,
+        kpm: 84,
+        ..DeskRenderOpts::default()
+    };
+    if let Some(pm) = render_desk(
+        &typing_pose,
+        &kb,
+        SkinId::Black,
+        true,
+        BubbleKind::None,
+        0.0,
+        2.0,
+        &kpm_opts,
+    ) {
+        save_pixmap(&pm, &out_dir.join("desk_kpm.png"));
     }
 
     // Hunting poses (Left & Right)
@@ -135,6 +164,7 @@ fn main() {
             BubbleKind::None,
             0.0,
             2.0,
+            &default_opts,
         ) {
             save_pixmap(&pm, &out_dir.join(fname));
         }
@@ -154,6 +184,7 @@ fn main() {
         BubbleKind::Zzz,
         0.3,
         2.0,
+        &default_opts,
     ) {
         save_pixmap(&pm, &out_dir.join("desk_dozing.png"));
     }
@@ -208,6 +239,7 @@ fn main() {
             BubbleKind::None,
             0.0,
             2.0,
+            &default_opts,
         ) {
             save_pixmap(&pm, &out_dir.join(name));
         }
@@ -233,6 +265,7 @@ fn main() {
             BubbleKind::MusicNote,
             0.4,
             2.0,
+            &default_opts,
         ) {
             save_pixmap(&pm, &out_dir.join(name));
         }

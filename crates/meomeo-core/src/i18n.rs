@@ -46,6 +46,16 @@ pub enum Key {
     UpdateHashMismatch,
     SmartScreenTip,
     ClickThroughRestored,
+    AutoHideFullscreen,
+    Opacity,
+    Opacity100,
+    Opacity85,
+    Opacity70,
+    Opacity50,
+    ShowKeyPopups,
+    ShowKpmBadge,
+    RgbKeyboardPulse,
+    ResetPosition,
 }
 
 pub fn t(lang: Lang, key: Key) -> &'static str {
@@ -143,5 +153,31 @@ pub fn t(lang: Lang, key: Key) -> &'static str {
         }
         (Lang::Vi, Key::ClickThroughRestored) => "Đã tắt chế độ click xuyên hoàn toàn.",
         (Lang::En, Key::ClickThroughRestored) => "Full Click-Through disabled.",
+
+        (Lang::Vi, Key::AutoHideFullscreen) => "Tự ẩn khi toàn màn hình",
+        (Lang::En, Key::AutoHideFullscreen) => "Auto-hide in fullscreen",
+
+        (Lang::Vi, Key::Opacity) => "Độ mờ",
+        (Lang::En, Key::Opacity) => "Opacity",
+        (Lang::Vi, Key::Opacity100) => "100%",
+        (Lang::En, Key::Opacity100) => "100%",
+        (Lang::Vi, Key::Opacity85) => "85%",
+        (Lang::En, Key::Opacity85) => "85%",
+        (Lang::Vi, Key::Opacity70) => "70%",
+        (Lang::En, Key::Opacity70) => "70%",
+        (Lang::Vi, Key::Opacity50) => "50%",
+        (Lang::En, Key::Opacity50) => "50%",
+
+        (Lang::Vi, Key::ShowKeyPopups) => "Hiện phím bấm",
+        (Lang::En, Key::ShowKeyPopups) => "Show key popups",
+
+        (Lang::Vi, Key::ShowKpmBadge) => "Hiện tốc độ gõ (KPM)",
+        (Lang::En, Key::ShowKpmBadge) => "Show typing speed (KPM)",
+
+        (Lang::Vi, Key::RgbKeyboardPulse) => "Hiệu ứng đèn phím RGB",
+        (Lang::En, Key::RgbKeyboardPulse) => "RGB keyboard pulse",
+
+        (Lang::Vi, Key::ResetPosition) => "Đưa mèo về góc mặc định",
+        (Lang::En, Key::ResetPosition) => "Reset desk position",
     }
 }

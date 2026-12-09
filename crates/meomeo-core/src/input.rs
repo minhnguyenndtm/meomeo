@@ -544,6 +544,50 @@ pub struct KeyPopup {
     pub is_modifier_only: bool,
 }
 
+#[derive(Debug, Clone)]
+pub struct KpmTracker {
+    buckets: [u16; 60],
+    current_bucket: usize,
+    accum_s: f32,
+}
+
+impl Default for KpmTracker {
+    fn default() -> Self {
+        Self {
+            buckets: [0; 60],
+            current_bucket: 0,
+            accum_s: 0.0,
+        }
+    }
+}
+
+impl KpmTracker {
+    pub fn record_keystroke(&mut self) {
+        self.buckets[self.current_bucket] = self.buckets[self.current_bucket].saturating_add(1);
+    }
+
+    pub fn advance(&mut self, dt: f32) {
+        if !dt.is_finite() || dt <= 0.0 {
+            return;
+        }
+        self.accum_s += dt;
+        if self.accum_s >= 60.0 {
+            self.buckets = [0; 60];
+            self.accum_s %= 1.0;
+            return;
+        }
+        while self.accum_s >= 1.0 {
+            self.accum_s -= 1.0;
+            self.current_bucket = (self.current_bucket + 1) % 60;
+            self.buckets[self.current_bucket] = 0;
+        }
+    }
+
+    pub fn current_kpm(&self) -> u32 {
+        self.buckets.iter().map(|&c| c as u32).sum()
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct KeyboardState {
     pub pressed_physical: HashSet<PhysicalKey>,
@@ -554,6 +598,7 @@ pub struct KeyboardState {
     pub mouse_left_down: bool,
     pub mouse_right_down: bool,
     pub total_keystrokes: u64,
+    pub kpm: KpmTracker,
     /// Accumulated mouse delta since last tick.
     pub pending_mouse_dx: f32,
     pub pending_mouse_dy: f32,
@@ -653,6 +698,7 @@ impl KeyboardState {
                         return;
                     }
                     self.total_keystrokes += 1;
+                    self.kpm.record_keystroke();
                     self.last_pressed = Some(pk);
                     let (kx, ky) = find_keycap(pk)
                         .map(|c| c.desk_center())
@@ -711,6 +757,7 @@ impl KeyboardState {
                     }
                 } else {
                     self.total_keystrokes += 1;
+                    self.kpm.record_keystroke();
                 }
             }
             InputEvent::KeyUp { scan, vk, extended } => {
@@ -739,6 +786,7 @@ impl KeyboardState {
     }
 
     pub fn advance_popups(&mut self, dt: f32) {
+        self.kpm.advance(dt);
         for p in &mut self.popups {
             p.age += dt;
         }
@@ -1025,5 +1073,28 @@ mod tests {
             extended: false,
         });
         assert_eq!(kb.popups.last().map(|p| p.label.as_str()), Some("ALT+TAB"));
+    }
+
+    #[test]
+    fn kpm_tracker_counts_and_decays_over_60_seconds() {
+        let mut kpm = KpmTracker::default();
+        for _ in 0..15 {
+            kpm.record_keystroke();
+        }
+        assert_eq!(kpm.current_kpm(), 15);
+
+        kpm.advance(30.0);
+        for _ in 0..10 {
+            kpm.record_keystroke();
+        }
+        assert_eq!(kpm.current_kpm(), 25);
+
+        // Advance another 30s -> first 15 expire, 10 remain
+        kpm.advance(30.0);
+        assert_eq!(kpm.current_kpm(), 10);
+
+        // Advance >= 60s -> all expire
+        kpm.advance(60.0);
+        assert_eq!(kpm.current_kpm(), 0);
     }
 }

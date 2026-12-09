@@ -38,6 +38,15 @@ pub const CMD_LANG_EN: u16 = 1041;
 pub const CMD_FULL_CLICK_THROUGH: u16 = 1050;
 pub const CMD_LAUNCH_AT_LOGIN: u16 = 1051;
 pub const CMD_CHECK_UPDATES: u16 = 1052;
+pub const CMD_AUTO_HIDE_FULLSCREEN: u16 = 1053;
+pub const CMD_SHOW_KEY_POPUPS: u16 = 1054;
+pub const CMD_SHOW_KPM_BADGE: u16 = 1055;
+pub const CMD_RGB_PULSE: u16 = 1056;
+pub const CMD_RESET_POSITION: u16 = 1057;
+pub const CMD_OPACITY_100: u16 = 1060;
+pub const CMD_OPACITY_85: u16 = 1061;
+pub const CMD_OPACITY_70: u16 = 1062;
+pub const CMD_OPACITY_50: u16 = 1063;
 pub const CMD_QUIT: u16 = 1099;
 
 fn to_wide_null(s: &str) -> Vec<u16> {
@@ -146,6 +155,25 @@ pub unsafe fn show_context_menu(
         add_submenu(menu, sub_size, t(lang, Key::Size));
     }
 
+    // Opacity submenu
+    if let Ok(sub_opacity) = CreatePopupMenu() {
+        let opacities = [
+            (CMD_OPACITY_100, Key::Opacity100, 1.00f32),
+            (CMD_OPACITY_85, Key::Opacity85, 0.85),
+            (CMD_OPACITY_70, Key::Opacity70, 0.70),
+            (CMD_OPACITY_50, Key::Opacity50, 0.50),
+        ];
+        for (id, k, val) in opacities {
+            add_item(
+                sub_opacity,
+                id,
+                t(lang, k),
+                (cfg.opacity - val).abs() < 0.05,
+            );
+        }
+        add_submenu(menu, sub_opacity, t(lang, Key::Opacity));
+    }
+
     // Idle time submenu
     if let Ok(sub_idle) = CreatePopupMenu() {
         let idles = [
@@ -217,6 +245,32 @@ pub unsafe fn show_context_menu(
         add_submenu(menu, sub_lang, t(lang, Key::Language));
     }
 
+    let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
+    add_item(
+        menu,
+        CMD_AUTO_HIDE_FULLSCREEN,
+        t(lang, Key::AutoHideFullscreen),
+        cfg.auto_hide_fullscreen,
+    );
+    add_item(
+        menu,
+        CMD_SHOW_KEY_POPUPS,
+        t(lang, Key::ShowKeyPopups),
+        cfg.show_key_popups,
+    );
+    add_item(
+        menu,
+        CMD_SHOW_KPM_BADGE,
+        t(lang, Key::ShowKpmBadge),
+        cfg.show_kpm_badge,
+    );
+    add_item(
+        menu,
+        CMD_RGB_PULSE,
+        t(lang, Key::RgbKeyboardPulse),
+        cfg.rgb_keyboard_pulse,
+    );
+    add_item(menu, CMD_RESET_POSITION, t(lang, Key::ResetPosition), false);
     let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
     add_item(
         menu,

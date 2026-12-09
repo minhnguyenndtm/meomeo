@@ -8,7 +8,9 @@ pub mod pose;
 pub use brain::{ActiveWindow, BrainState, CatBrain, CatFrame, DeskMode, Env, Rect, RoamAction};
 pub use config::{Config, DeskIdleMode, ScreenPos, SkinId};
 pub use i18n::{t, Key, Lang};
-pub use input::{InputEvent, InputSnapshot, KeyPopup, KeyboardState, MouseButton, PhysicalKey};
+pub use input::{
+    InputEvent, InputSnapshot, KeyPopup, KeyboardState, KpmTracker, MouseButton, PhysicalKey,
+};
 pub use math::{Rng, Spring};
 pub use pose::{
     BubbleKind, DeskSubPose, Facing, LeftPawMode, Pose, RightPawMode, RoamSubPose, ViewMode,
