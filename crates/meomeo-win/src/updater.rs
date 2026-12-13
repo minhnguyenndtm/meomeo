@@ -13,8 +13,10 @@ use windows::core::PCWSTR;
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{
     IsWindow, MessageBoxW, PostMessageW, IDYES, MB_ICONERROR, MB_ICONINFORMATION, MB_ICONQUESTION,
-    MB_ICONWARNING, MB_OK, MB_TOPMOST, MB_YESNO, MESSAGEBOX_STYLE, WM_CLOSE,
+    MB_ICONWARNING, MB_OK, MB_TOPMOST, MB_YESNO, MESSAGEBOX_STYLE, WM_APP, WM_CLOSE,
 };
+
+pub const WM_APP_UPDATE_STATE_CHANGED: u32 = WM_APP + 0x20;
 
 const OWNER: &str = "minhnguyenndtm";
 const REPO: &str = "meomeo";
@@ -63,20 +65,39 @@ fn user_agent() -> String {
 
 static UPDATE_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
 
-struct UpdateGuard;
+pub fn is_update_check_in_progress() -> bool {
+    UPDATE_IN_FLIGHT.load(Ordering::Acquire)
+}
+
+fn post_update_state_changed(hwnd_raw: isize) {
+    if hwnd_raw == 0 {
+        return;
+    }
+    let hwnd = HWND(hwnd_raw as *mut core::ffi::c_void);
+    unsafe {
+        if IsWindow(hwnd).as_bool() {
+            let _ = PostMessageW(hwnd, WM_APP_UPDATE_STATE_CHANGED, WPARAM(0), LPARAM(0));
+        }
+    }
+}
+
+struct UpdateGuard {
+    notify_hwnd: isize,
+}
 
 impl UpdateGuard {
-    fn try_acquire() -> Option<Self> {
+    fn try_acquire(notify_hwnd: isize) -> Option<Self> {
         UPDATE_IN_FLIGHT
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
             .ok()
-            .map(|_| Self)
+            .map(|_| Self { notify_hwnd })
     }
 }
 
 impl Drop for UpdateGuard {
     fn drop(&mut self) {
         UPDATE_IN_FLIGHT.store(false, Ordering::Release);
+        post_update_state_changed(self.notify_hwnd);
     }
 }
 
@@ -324,24 +345,35 @@ fn download_and_install(info: &UpdateInfo) -> Result<(), InstallError> {
 }
 
 pub fn spawn_update_check(hwnd_raw: isize, lang: Lang, manual: bool) {
+    // Acquire synchronously for manual triggers so Settings UI disables Check Updates immediately.
+    let pre_guard = if manual {
+        UpdateGuard::try_acquire(hwnd_raw)
+    } else {
+        None
+    };
     std::thread::spawn(move || {
-        if !manual {
-            std::thread::sleep(std::time::Duration::from_secs(15));
-            let hwnd = HWND(hwnd_raw as *mut core::ffi::c_void);
-            if hwnd.0.is_null() || !unsafe { IsWindow(hwnd).as_bool() } {
-                return;
-            }
-        }
-        let Some(_guard) = UpdateGuard::try_acquire() else {
-            if manual {
+        let _guard = if manual {
+            let Some(guard) = pre_guard else {
                 show_msg(
                     lang,
                     Key::AppTitle,
                     t(lang, Key::UpdateAlreadyChecking),
                     MB_OK | MB_ICONINFORMATION,
                 );
+                return;
+            };
+            guard
+        } else {
+            std::thread::sleep(std::time::Duration::from_secs(15));
+            let hwnd = HWND(hwnd_raw as *mut core::ffi::c_void);
+            if hwnd.0.is_null() || !unsafe { IsWindow(hwnd).as_bool() } {
+                return;
             }
-            return;
+            let Some(guard) = UpdateGuard::try_acquire(hwnd_raw) else {
+                return;
+            };
+            post_update_state_changed(hwnd_raw);
+            guard
         };
         let _ =
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || match check_latest() {
@@ -420,19 +452,38 @@ mod tests {
         assert_eq!(args_default, vec!["--updated"]);
     }
 
+    static GUARD_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[test]
+    fn test_update_guard_in_progress_flag() {
+        let _lock = GUARD_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        assert!(!is_update_check_in_progress());
+        {
+            let guard = UpdateGuard::try_acquire(0).expect("acquire UpdateGuard");
+            assert!(is_update_check_in_progress());
+            assert!(UpdateGuard::try_acquire(0).is_none());
+            drop(guard);
+        }
+        assert!(!is_update_check_in_progress());
+    }
+
     #[test]
     fn update_guard_prevents_concurrent_runs_and_releases_on_panic() {
+        let _lock = GUARD_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         {
-            let g1 = UpdateGuard::try_acquire();
+            let g1 = UpdateGuard::try_acquire(0);
             assert!(g1.is_some());
-            assert!(UpdateGuard::try_acquire().is_none());
+            assert!(UpdateGuard::try_acquire(0).is_none());
             drop(g1);
         }
         let _ = std::panic::catch_unwind(|| {
-            let _g = UpdateGuard::try_acquire().expect("acquire before panic");
+            let _g = UpdateGuard::try_acquire(0).expect("acquire before panic");
+            assert!(is_update_check_in_progress());
             panic!("simulated panic");
         });
-        assert!(UpdateGuard::try_acquire().is_some());
+        assert!(!is_update_check_in_progress());
+        assert!(UpdateGuard::try_acquire(0).is_some());
+        assert!(!is_update_check_in_progress());
     }
 
     #[test]

@@ -880,53 +880,6 @@ pub fn draw_roam_head_accessory(cell: &mut Pixmap, col: u32, row: u32, accessory
     }
 }
 
-/// Nearest-neighbor blits a premultiplied sprite cell using a reusable scratch `Pixmap`.
-#[allow(clippy::too_many_arguments)]
-pub fn blit_premul_cell_nearest(
-    pixmap: &mut Pixmap,
-    scratch_cell: &mut Pixmap,
-    src_premul: &[u8],
-    sheet_w: u32,
-    cell_col: u32,
-    cell_row: u32,
-    cell_w: u32,
-    cell_h: u32,
-    dst_x: f32,
-    dst_y: f32,
-    zoom: f32,
-    flip_x: bool,
-    tf: Transform,
-) {
-    let cell_data = scratch_cell.data_mut();
-    let ox = cell_col * cell_w;
-    let oy = cell_row * cell_h;
-    let sw = sheet_w as usize;
-
-    for y in 0..cell_h {
-        let src_row_start = ((oy + y) as usize * sw + ox as usize) * 4;
-        let dst_row_start = (y * cell_w * 4) as usize;
-        if !flip_x {
-            let row_bytes = (cell_w * 4) as usize;
-            cell_data[dst_row_start..dst_row_start + row_bytes]
-                .copy_from_slice(&src_premul[src_row_start..src_row_start + row_bytes]);
-        } else {
-            for x in 0..cell_w {
-                let sx = cell_w - 1 - x;
-                let sidx = src_row_start + (sx * 4) as usize;
-                let didx = dst_row_start + (x * 4) as usize;
-                cell_data[didx..didx + 4].copy_from_slice(&src_premul[sidx..sidx + 4]);
-            }
-        }
-    }
-
-    let paint = tiny_skia::PixmapPaint {
-        quality: tiny_skia::FilterQuality::Nearest,
-        ..Default::default()
-    };
-    let draw_tf = tf.pre_translate(dst_x, dst_y).pre_scale(zoom, zoom);
-    pixmap.draw_pixmap(0, 0, scratch_cell.as_ref(), &paint, draw_tf, None);
-}
-
 /// Draws crisp pixel-art skin-colored eyes directly onto the `150x120` desk grid before 2x scaling.
 pub fn draw_dynamic_desk_eyes(
     dst: &mut Pixmap,

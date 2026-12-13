@@ -866,7 +866,6 @@ pub struct KeyboardState {
     pub popups: Vec<KeyPopup>,
     pub mouse_left_down: bool,
     pub mouse_right_down: bool,
-    pub total_keystrokes: u64,
     pub kpm: KpmTracker,
     /// Accumulated mouse delta since last tick.
     pub pending_mouse_dx: f32,
@@ -970,7 +969,6 @@ impl KeyboardState {
                     if !is_new_press {
                         return;
                     }
-                    self.total_keystrokes += 1;
                     self.kpm.record_keystroke();
                     self.pending_keystroke = true;
                     self.last_pressed = Some(pk);
@@ -1045,7 +1043,6 @@ impl KeyboardState {
                     if !self.pressed_unmapped.insert((scan, extended)) {
                         return;
                     }
-                    self.total_keystrokes += 1;
                     self.kpm.record_keystroke();
                     self.pending_keystroke = true;
                     self.pending_paw_strokes.push(PawZone::Center);
@@ -1143,10 +1140,6 @@ impl KeyboardState {
     pub fn take_snapshot(&mut self) -> InputSnapshot {
         let snap = InputSnapshot {
             pressed_count: self.pressed_visual.len(),
-            last_key_pos: self
-                .last_pressed
-                .and_then(find_keycap)
-                .map(|c| c.desk_center()),
             paw_strokes: std::mem::take(&mut self.pending_paw_strokes),
             held_left_paw: self.held_left_paw_depth(),
             held_right_paw: self.held_right_paw_depth(),
@@ -1172,7 +1165,6 @@ impl KeyboardState {
 #[derive(Debug, Clone, Default)]
 pub struct InputSnapshot {
     pub pressed_count: usize,
-    pub last_key_pos: Option<(f32, f32)>,
     pub paw_strokes: Vec<PawZone>,
     pub held_left_paw: Option<PawDepth>,
     pub held_right_paw: Option<PawDepth>,
@@ -1323,7 +1315,7 @@ mod tests {
             vk: 0xA4,
             extended: false,
         });
-        assert_eq!(kb.total_keystrokes, 1);
+        assert_eq!(kb.kpm.current_kpm(), 1);
         assert_eq!(kb.popups.len(), 1);
         assert_eq!(kb.popups[0].label, "ALT");
 
@@ -1338,7 +1330,7 @@ mod tests {
             vk: 0x09,
             extended: false,
         });
-        assert_eq!(kb.total_keystrokes, 2);
+        assert_eq!(kb.kpm.current_kpm(), 2);
         assert_eq!(kb.popups.len(), 1);
         assert_eq!(kb.popups[0].label, "ALT+TAB");
 
@@ -1541,7 +1533,6 @@ mod tests {
                 extended: false,
             });
         }
-        assert_eq!(kb.total_keystrokes, 1);
         assert_eq!(kb.kpm.current_kpm(), 1);
     }
 
@@ -1737,7 +1728,6 @@ mod tests {
                 extended: false,
             });
         }
-        assert_eq!(kb.total_keystrokes, 1);
         assert_eq!(kb.kpm.current_kpm(), 1);
 
         kb.push_event(InputEvent::KeyUp {
@@ -1750,7 +1740,6 @@ mod tests {
             vk: 0xFF,
             extended: false,
         });
-        assert_eq!(kb.total_keystrokes, 2);
         assert_eq!(kb.kpm.current_kpm(), 2);
     }
 }

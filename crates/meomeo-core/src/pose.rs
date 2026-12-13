@@ -64,12 +64,8 @@ pub enum RoamSubPose {
 pub struct Pose {
     pub view: ViewMode,
     /// Body offset from neutral anchor (logical canvas units).
-    pub body_dx: f32,
     pub body_dy: f32,
     pub body_squash: f32,
-    pub lie_intensity: f32,
-    pub head_yaw: f32,
-    pub head_pitch: f32,
     pub gaze: (f32, f32),
     pub ear_perk: f32,
     /// 0.0 = closed happy/sleeping eyes, 1.0 = open.
@@ -80,13 +76,11 @@ pub struct Pose {
     pub right_paw_mode: RightPawMode,
     /// Roam walk phase in radians.
     pub walk_phase: f32,
-    /// Tail wag phase in radians and amplitude `[0, 1.5]`.
+    /// Tail wag phase in radians.
     pub tail_phase: f32,
-    pub tail_amp: f32,
     pub groom_phase: f32,
     pub roam_sub: RoamSubPose,
     pub desk_sub: DeskSubPose,
-    pub is_curled: bool,
     pub audio_energy: f32,
     pub audio_beat_pulse: f32,
     pub petted_intensity: f32,
@@ -104,12 +98,8 @@ impl Default for Pose {
     fn default() -> Self {
         Self {
             view: ViewMode::Front3Q,
-            body_dx: 0.0,
             body_dy: 0.0,
             body_squash: 1.0,
-            lie_intensity: 0.0,
-            head_yaw: 0.0,
-            head_pitch: 0.0,
             gaze: (0.0, 0.0),
             ear_perk: 0.0,
             eye_open: 1.0,
@@ -118,11 +108,9 @@ impl Default for Pose {
             right_paw_mode: RightPawMode::Raised,
             walk_phase: 0.0,
             tail_phase: 0.0,
-            tail_amp: 0.35,
             groom_phase: 0.0,
             roam_sub: RoamSubPose::Sit,
             desk_sub: DeskSubPose::Idle,
-            is_curled: false,
             audio_energy: 0.0,
             audio_beat_pulse: 0.0,
             petted_intensity: 0.0,

@@ -2293,4 +2293,87 @@ mod tests {
             "render_roam must not evict desk_premul cache"
         );
     }
+
+    #[test]
+    fn water_drop_bubble_anchor_and_dirty_key_normal_and_flipped() {
+        let normal = desk_bubble_anchor(BubbleKind::WaterDrop, false);
+        let flipped = desk_bubble_anchor(BubbleKind::WaterDrop, true);
+        assert_eq!(normal, (246.0, 94.0));
+        assert_eq!(flipped, (114.0, 94.0));
+        assert!((normal.0 + flipped.0 - DESK_CANVAS_W).abs() < 1e-4);
+        assert!(normal.0 > 0.0 && normal.0 < DESK_CANVAS_W);
+        assert!(flipped.0 > 0.0 && flipped.0 < DESK_CANVAS_W);
+        assert!(normal.1 > 0.0 && normal.1 < DESK_CANVAS_H);
+
+        let mut renderer = Renderer::new();
+        let kb = KeyboardState::default();
+        let pose = Pose {
+            desk_sub: DeskSubPose::ListeningMusic { beat_phase: 0.6 },
+            nudge_pulse: 0.9,
+            ..Pose::default()
+        };
+        for flip in [false, true] {
+            let opts = DeskRenderOpts {
+                desk_flip_horizontal: flip,
+                ..DeskRenderOpts::default()
+            };
+            let plain = renderer
+                .render_desk(
+                    &pose,
+                    &kb,
+                    SkinId::Black,
+                    true,
+                    BubbleKind::None,
+                    0.0,
+                    1.0,
+                    &opts,
+                )
+                .expect("render plain")
+                .data()
+                .to_vec();
+            let with_drop = renderer
+                .render_desk(
+                    &pose,
+                    &kb,
+                    SkinId::Black,
+                    true,
+                    BubbleKind::WaterDrop,
+                    0.35,
+                    1.0,
+                    &opts,
+                )
+                .expect("render waterdrop")
+                .data()
+                .to_vec();
+            assert_eq!(with_drop.len(), 360 * 320 * 4);
+            assert_ne!(plain, with_drop);
+        }
+
+        let opts = DeskRenderOpts::default();
+        let key_music = DeskVisualKey::from_state(
+            (0, 0),
+            255,
+            1.0,
+            true,
+            &pose,
+            SkinId::Black,
+            BubbleKind::MusicNote,
+            0.35,
+            &opts,
+            true,
+        );
+        let key_drop = DeskVisualKey::from_state(
+            (0, 0),
+            255,
+            1.0,
+            true,
+            &pose,
+            SkinId::Black,
+            BubbleKind::WaterDrop,
+            0.35,
+            &opts,
+            true,
+        );
+        assert_ne!(key_music, key_drop);
+    }
 }

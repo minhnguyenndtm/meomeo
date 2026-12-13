@@ -56,23 +56,15 @@ pub enum Key {
     LaunchAtLogin,
     CheckForUpdates,
     Quit,
-    UpdateChecking,
     UpdateUpToDate,
     UpdateAvailableTitle,
     UpdateAvailableBody,
     UpdateFailed,
     UpdateHashMismatch,
-    SmartScreenTip,
-    ClickThroughRestored,
     AutoHideFullscreen,
     Opacity,
-    Opacity100,
-    Opacity85,
-    Opacity70,
-    Opacity50,
     ShowKeyPopups,
     ShowKpmBadge,
-    RgbKeyboardPulse,
     ResetPosition,
     AudioSync,
     AudioSyncOff,
@@ -123,7 +115,6 @@ pub enum Key {
     PomodoroShortBreakMins,
     PomodoroLongBreakMins,
     PomodoroSessionsPerCycle,
-    PomodoroStatsGroup,
     LaserPointer,
     WindowPerching,
     EnablePetting,
@@ -156,9 +147,6 @@ pub enum Key {
     HotkeyErrConflict,
     HotkeyErrDuplicate,
     HotkeyErrNeedModifier,
-    StoragePortable,
-    StorageAppData,
-    StoragePortableFallback,
     DailyRhythm,
     GentleNudge,
     GentleNudgeMinutes,
@@ -208,6 +196,10 @@ pub enum Key {
     HotkeyStartupConflictTitle,
     HotkeyStartupConflictBody,
     UpdateAlreadyChecking,
+    SettingsPomoStart,
+    SettingsPomoSkip,
+    SettingsPomoStop,
+    SettingsCheckingUpdates,
 }
 
 pub fn t(lang: Lang, key: Key) -> &'static str {
@@ -320,8 +312,6 @@ pub fn t(lang: Lang, key: Key) -> &'static str {
         (Lang::Vi, Key::Quit) => "Thoát",
         (Lang::En, Key::Quit) => "Quit",
 
-        (Lang::Vi, Key::UpdateChecking) => "Đang kiểm tra cập nhật...",
-        (Lang::En, Key::UpdateChecking) => "Checking for updates...",
         (Lang::Vi, Key::UpdateUpToDate) => "Bạn đang dùng phiên bản mới nhất.",
         (Lang::En, Key::UpdateUpToDate) => "You are running the latest version.",
         (Lang::Vi, Key::UpdateAvailableTitle) => "Có bản cập nhật mới",
@@ -338,35 +328,18 @@ pub fn t(lang: Lang, key: Key) -> &'static str {
         (Lang::En, Key::UpdateHashMismatch) => {
             "Warning: SHA-256 checksum mismatch. Update aborted."
         }
-        (Lang::Vi, Key::SmartScreenTip) => "Mẹo: Mọi tín hiệu phím chỉ xử lý trong bộ nhớ.",
-        (Lang::En, Key::SmartScreenTip) => {
-            "Tip: All keyboard input is processed strictly in memory."
-        }
-        (Lang::Vi, Key::ClickThroughRestored) => "Đã tắt chế độ click xuyên hoàn toàn.",
-        (Lang::En, Key::ClickThroughRestored) => "Full Click-Through disabled.",
 
         (Lang::Vi, Key::AutoHideFullscreen) => "Tự ẩn khi toàn màn hình",
         (Lang::En, Key::AutoHideFullscreen) => "Auto-hide in fullscreen",
 
         (Lang::Vi, Key::Opacity) => "Độ mờ",
         (Lang::En, Key::Opacity) => "Opacity",
-        (Lang::Vi, Key::Opacity100) => "100%",
-        (Lang::En, Key::Opacity100) => "100%",
-        (Lang::Vi, Key::Opacity85) => "85%",
-        (Lang::En, Key::Opacity85) => "85%",
-        (Lang::Vi, Key::Opacity70) => "70%",
-        (Lang::En, Key::Opacity70) => "70%",
-        (Lang::Vi, Key::Opacity50) => "50%",
-        (Lang::En, Key::Opacity50) => "50%",
 
         (Lang::Vi, Key::ShowKeyPopups) => "Hiện phím bấm",
         (Lang::En, Key::ShowKeyPopups) => "Show key popups",
 
         (Lang::Vi, Key::ShowKpmBadge) => "Hiện tốc độ gõ (KPM)",
         (Lang::En, Key::ShowKpmBadge) => "Show typing speed (KPM)",
-
-        (Lang::Vi, Key::RgbKeyboardPulse) => "Hiệu ứng đèn phím RGB",
-        (Lang::En, Key::RgbKeyboardPulse) => "RGB keyboard pulse",
 
         (Lang::Vi, Key::ResetPosition) => "Đưa mèo về góc mặc định",
         (Lang::En, Key::ResetPosition) => "Reset desk position",
@@ -478,8 +451,6 @@ pub fn t(lang: Lang, key: Key) -> &'static str {
         (Lang::En, Key::PomodoroLongBreakMins) => "Long break (min)",
         (Lang::Vi, Key::PomodoroSessionsPerCycle) => "Số phiên / chu kỳ",
         (Lang::En, Key::PomodoroSessionsPerCycle) => "Sessions / cycle",
-        (Lang::Vi, Key::PomodoroStatsGroup) => "Thống kê & Chuỗi ngày",
-        (Lang::En, Key::PomodoroStatsGroup) => "Stats & Streak",
         (Lang::Vi, Key::LaserPointer) => "Chế độ Laser",
         (Lang::En, Key::LaserPointer) => "Laser Pointer",
         (Lang::Vi, Key::WindowPerching) => "Đậu trên mép cửa sổ (Window Perching)",
@@ -549,16 +520,6 @@ pub fn t(lang: Lang, key: Key) -> &'static str {
         (Lang::Vi, Key::HotkeyErrNeedModifier) => "Cần ít nhất 1 phím Ctrl, Alt, Shift hoặc Win.",
         (Lang::En, Key::HotkeyErrNeedModifier) => "Must include Ctrl, Alt, Shift, or Win.",
 
-        (Lang::Vi, Key::StoragePortable) => "Lưu trữ: Portable (cạnh file .exe)",
-        (Lang::En, Key::StoragePortable) => "Storage: Portable (next to .exe)",
-        (Lang::Vi, Key::StorageAppData) => "Lưu trữ: %APPDATA%\\MeoMeo",
-        (Lang::En, Key::StorageAppData) => "Storage: %APPDATA%\\MeoMeo",
-        (Lang::Vi, Key::StoragePortableFallback) => {
-            "Lưu trữ: %APPDATA% (Portable không ghi được, đã dự phòng)"
-        }
-        (Lang::En, Key::StoragePortableFallback) => {
-            "Storage: %APPDATA% (Portable folder not writable, fallback)"
-        }
         (Lang::Vi, Key::DailyRhythm) => "Nhịp sinh học theo giờ (Sáng / Khuya)",
         (Lang::En, Key::DailyRhythm) => "Daily rhythm (Morning / Late night)",
         (Lang::Vi, Key::GentleNudge) => "Nhắc nghỉ mắt / uống nước nhẹ nhàng",
@@ -671,6 +632,14 @@ pub fn t(lang: Lang, key: Key) -> &'static str {
         (Lang::En, Key::UpdateAlreadyChecking) => {
             "An update check or download is already in progress."
         }
+        (Lang::Vi, Key::SettingsPomoStart) => "Bắt đầu",
+        (Lang::En, Key::SettingsPomoStart) => "Start",
+        (Lang::Vi, Key::SettingsPomoSkip) => "Bỏ qua",
+        (Lang::En, Key::SettingsPomoSkip) => "Skip",
+        (Lang::Vi, Key::SettingsPomoStop) => "Dừng",
+        (Lang::En, Key::SettingsPomoStop) => "Stop",
+        (Lang::Vi, Key::SettingsCheckingUpdates) => "Đang kiểm tra...",
+        (Lang::En, Key::SettingsCheckingUpdates) => "Checking...",
     }
 }
 
@@ -723,10 +692,30 @@ mod tests {
             Key::HotkeyStartupConflictTitle,
             Key::HotkeyStartupConflictBody,
             Key::UpdateAlreadyChecking,
+            Key::SettingsPomoStart,
+            Key::SettingsPomoSkip,
+            Key::SettingsPomoStop,
+            Key::SettingsCheckingUpdates,
         ];
         for key in keys {
             assert!(!t(Lang::Vi, key).is_empty(), "empty Vi for {key:?}");
             assert!(!t(Lang::En, key).is_empty(), "empty En for {key:?}");
+        }
+
+        for key in [
+            Key::SettingsPomoStart,
+            Key::PomodoroPause,
+            Key::PomodoroResume,
+            Key::SettingsPomoSkip,
+            Key::SettingsPomoStop,
+            Key::CheckForUpdates,
+            Key::SettingsCheckingUpdates,
+        ] {
+            let vi = t(Lang::Vi, key);
+            let en = t(Lang::En, key);
+            assert!(!vi.is_empty(), "empty Vi for {key:?}");
+            assert!(!en.is_empty(), "empty En for {key:?}");
+            assert_ne!(vi, en, "Vi and En must differ for {key:?}");
         }
     }
 }

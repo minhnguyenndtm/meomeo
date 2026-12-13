@@ -24,8 +24,6 @@ const RUN_VALUE: PCWSTR = w!("MeoMeo");
 
 #[derive(Debug, Clone)]
 pub struct DataPaths {
-    #[allow(dead_code)]
-    pub data_dir: PathBuf,
     pub config_path: PathBuf,
     pub skins_dir: PathBuf,
     pub crash_log_path: PathBuf,
@@ -77,7 +75,6 @@ pub(crate) fn resolve_data_paths_with(
         config_path: data_dir.join("config.toml"),
         skins_dir: data_dir.join("skins"),
         crash_log_path: data_dir.join("crash.log"),
-        data_dir,
         is_portable,
         launched_with_portable_flag: has_cli_flag,
         portable_fallback_used,
@@ -465,7 +462,7 @@ mod tests {
         assert!(!p_default.is_portable);
         assert!(!p_default.launched_with_portable_flag);
         assert!(!p_default.portable_fallback_used);
-        assert_eq!(p_default.data_dir, appdata);
+        assert_eq!(p_default.config_path, appdata.join("config.toml"));
 
         // 2. Marker file -> Portable
         let p_marker =
@@ -473,7 +470,7 @@ mod tests {
         assert!(p_marker.is_portable);
         assert!(!p_marker.launched_with_portable_flag);
         assert!(!p_marker.portable_fallback_used);
-        assert_eq!(p_marker.data_dir, exe_dir);
+        assert_eq!(p_marker.config_path, exe_dir.join("config.toml"));
 
         // 3. CLI flag -> Portable with flag
         let p_cli =
@@ -481,13 +478,13 @@ mod tests {
         assert!(p_cli.is_portable);
         assert!(p_cli.launched_with_portable_flag);
         assert!(!p_cli.portable_fallback_used);
-        assert_eq!(p_cli.data_dir, exe_dir);
+        assert_eq!(p_cli.config_path, exe_dir.join("config.toml"));
 
         // 4. Unwritable exe_dir -> fallback to AppData with flag
         let p_ro = resolve_data_paths_with(false, true, false, Some(exe_dir), appdata.clone());
         assert!(!p_ro.is_portable);
         assert!(p_ro.portable_fallback_used);
-        assert_eq!(p_ro.data_dir, appdata);
+        assert_eq!(p_ro.config_path, appdata.join("config.toml"));
     }
 
     #[test]

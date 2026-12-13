@@ -371,6 +371,9 @@ mod win_app {
             is_portable: dp.is_portable,
             portable_fallback_used: dp.portable_fallback_used,
             today_ymd: local_date_yyyy_mm_dd(),
+            pomodoro_phase: app.pomodoro.phase,
+            pomodoro_paused: app.pomodoro.is_paused(),
+            update_check_in_progress: updater::is_update_check_in_progress(),
         }
     }
 
@@ -448,7 +451,7 @@ mod win_app {
                 }
                 PomodoroEvent::None => {}
             }
-            let sync_settings = if matches!(pomo_ev, PomodoroEvent::FocusComplete { .. }) {
+            let sync_settings = if crate::should_sync_settings_on_pomo_event(pomo_ev) {
                 Some(build_settings_snapshot(app))
             } else {
                 None
@@ -605,7 +608,7 @@ mod win_app {
         {
             chime = Some(ChimeKind::SoftPurr);
         }
-        let sync_settings = if matches!(pomo_ev, PomodoroEvent::FocusComplete { .. }) {
+        let sync_settings = if crate::should_sync_settings_on_pomo_event(pomo_ev) {
             Some(build_settings_snapshot(app))
         } else {
             None
@@ -1362,13 +1365,19 @@ mod win_app {
                 settings_ui::set_hotkey_status(Some(key));
             }
         }
-        if let Some((hinst, owner, snap)) = effects.open_settings {
-            settings_ui::open_or_focus(hinst, owner, &snap, dispatch_command);
-        } else if let Some(snap) = effects.sync_settings {
-            settings_ui::sync_from_snapshot(&snap);
-        }
         if let Some((hwnd_raw, lang)) = effects.spawn_update {
             updater::spawn_update_check(hwnd_raw, lang, true);
+        }
+        if let Some((hinst, owner, snap)) = effects.open_settings {
+            settings_ui::open_or_focus(hinst, owner, &snap, dispatch_command);
+        } else if effects.spawn_update.is_some() {
+            if settings_ui::active_hwnd().is_some() {
+                if let Some(snap) = try_with_app(|app| build_settings_snapshot(app)) {
+                    settings_ui::sync_from_snapshot(&snap);
+                }
+            }
+        } else if let Some(snap) = effects.sync_settings {
+            settings_ui::sync_from_snapshot(&snap);
         }
         if effects.need_render {
             tick_and_render_with_force(true);
@@ -1518,6 +1527,14 @@ mod win_app {
             }
             WM_TIMER => {
                 tick_and_render();
+                LRESULT(0)
+            }
+            updater::WM_APP_UPDATE_STATE_CHANGED => {
+                if settings_ui::active_hwnd().is_some() {
+                    if let Some(snap) = try_with_app(|app| build_settings_snapshot(app)) {
+                        settings_ui::sync_from_snapshot(&snap);
+                    }
+                }
                 LRESULT(0)
             }
             WM_HOTKEY => {
@@ -2305,6 +2322,14 @@ pub(crate) fn make_session_seed(time_nanos: u128, pid: u32) -> u64 {
     }
 }
 
+pub(crate) fn should_sync_settings_on_pomo_event(ev: meomeo_core::PomodoroEvent) -> bool {
+    matches!(
+        ev,
+        meomeo_core::PomodoroEvent::FocusComplete { .. }
+            | meomeo_core::PomodoroEvent::BreakComplete { .. }
+    )
+}
+
 pub(crate) fn compute_desired_timer_ms(
     high_activity: bool,
     has_popups: bool,
@@ -2368,5 +2393,27 @@ mod tests {
         assert_ne!(s1, 0);
         assert_ne!(s1, s2);
         assert_ne!(s1, s3);
+    }
+
+    #[test]
+    fn test_sync_settings_on_pomodoro_phase_complete_events() {
+        use meomeo_core::{PomodoroEvent, PomodoroPhase};
+
+        assert!(!crate::should_sync_settings_on_pomo_event(
+            PomodoroEvent::None
+        ));
+        assert!(crate::should_sync_settings_on_pomo_event(
+            PomodoroEvent::FocusComplete {
+                completed_in_cycle: 1,
+                next_phase: PomodoroPhase::ShortBreak,
+                focus_mins: 25,
+            }
+        ));
+        assert!(crate::should_sync_settings_on_pomo_event(
+            PomodoroEvent::BreakComplete {
+                was_long_break: false,
+                auto_started_focus: false,
+            }
+        ));
     }
 }

@@ -276,12 +276,9 @@ pub struct CatBrain {
     hunting: bool,
 
     // Smooth springs
-    head_yaw: Spring,
-    head_pitch: Spring,
     gaze_x: Spring,
     gaze_y: Spring,
     body_squash: Spring,
-    lie_intensity: Spring,
     pupil_scale: Spring,
     eye_open: Spring,
 
@@ -356,12 +353,9 @@ impl CatBrain {
             hunt_above_s: 0.0,
             hunt_below_s: 0.0,
             hunting: false,
-            head_yaw: Spring::new(0.0),
-            head_pitch: Spring::new(0.0),
             gaze_x: Spring::new(0.0),
             gaze_y: Spring::new(0.0),
             body_squash: Spring::new(1.0),
-            lie_intensity: Spring::new(0.0),
             pupil_scale: Spring::new(1.0),
             eye_open: Spring::new(1.0),
             time_s: 0.0,
@@ -1581,21 +1575,6 @@ impl CatBrain {
     ) -> CatFrame {
         match self.state {
             BrainState::Desk(mode) => {
-                // Head tracks cursor relative to DeskWindow head anchor
-                let head_screen_x = env.desk_rect.x + 184.0 * env.scale;
-                let head_screen_y = env.desk_rect.y + 136.0 * env.scale;
-                let norm_dx = ((env.cursor_pos.0 - head_screen_x) / 360.0).clamp(-1.0, 1.0);
-                let norm_dy = ((env.cursor_pos.1 - head_screen_y) / 280.0).clamp(-1.0, 1.0);
-
-                let (target_yaw, target_pitch) =
-                    if matches!(mode, DeskMode::Dozing | DeskMode::ListeningMusic) {
-                        (0.0, 0.38)
-                    } else {
-                        (norm_dx, norm_dy)
-                    };
-                self.head_yaw.step(target_yaw, 12.0, dt);
-                self.head_pitch.step(target_pitch, 12.0, dt);
-
                 let (target_gx, target_gy) =
                     if matches!(mode, DeskMode::Dozing | DeskMode::ListeningMusic) {
                         (0.0, 0.3)
@@ -1632,7 +1611,6 @@ impl CatBrain {
                 self.tail_phase += dt * tail_speed;
 
                 let squash = self.body_squash.step(target_squash, 14.0, dt);
-                let lie = self.lie_intensity.step(0.0, 10.0, dt);
                 let pupil = self.pupil_scale.step(target_pupil, 14.0, dt);
                 let eye = self.eye_open.step(blink, 24.0, dt);
 
@@ -1703,12 +1681,8 @@ impl CatBrain {
 
                 let pose = Pose {
                     view: ViewMode::Front3Q,
-                    body_dx: 0.0,
                     body_dy: (1.0 - squash) * 18.0 + (self.time_s * 2.2).sin() * 0.8,
                     body_squash: squash,
-                    lie_intensity: lie,
-                    head_yaw: self.head_yaw.value,
-                    head_pitch: self.head_pitch.value,
                     gaze: (self.gaze_x.value, self.gaze_y.value),
                     ear_perk: if mode == DeskMode::Hunting { 1.0 } else { 0.0 },
                     eye_open: eye,
@@ -1717,15 +1691,9 @@ impl CatBrain {
                     right_paw_mode,
                     walk_phase: 0.0,
                     tail_phase: self.tail_phase,
-                    tail_amp: if mode == DeskMode::Hunting {
-                        1.35
-                    } else {
-                        0.45
-                    },
                     groom_phase: 0.0,
                     roam_sub: RoamSubPose::Sit,
                     desk_sub,
-                    is_curled: false,
                     audio_energy,
                     audio_beat_pulse,
                     petted_intensity: pet_out.intensity,
@@ -1744,31 +1712,25 @@ impl CatBrain {
 
                 let (bubble, bubble_phase) = if self.heart_remaining_s > 0.0 {
                     (BubbleKind::Heart, self.bubble_phase)
-                } else {
-                    let music_bubble = if mode == DeskMode::ListeningMusic {
-                        if reactive_active {
-                            if self.music_note_timer_s > 0.0 {
-                                Some((BubbleKind::MusicNote, self.music_note_phase))
-                            } else if self.since_music_onset_s > 3.5 {
-                                Some((BubbleKind::MusicNote, self.bubble_phase))
-                            } else {
-                                None
-                            }
+                } else if self.nudge_active_s > 0.0 {
+                    // Gentle Nudge WaterDrop takes precedence over ambient MusicNote without interrupting listening
+                    (BubbleKind::WaterDrop, self.nudge_phase_s * 2.2)
+                } else if mode == DeskMode::ListeningMusic {
+                    if reactive_active {
+                        if self.music_note_timer_s > 0.0 {
+                            (BubbleKind::MusicNote, self.music_note_phase)
+                        } else if self.since_music_onset_s > 3.5 {
+                            (BubbleKind::MusicNote, self.bubble_phase)
                         } else {
-                            Some((BubbleKind::MusicNote, self.bubble_phase))
+                            (BubbleKind::None, self.bubble_phase)
                         }
                     } else {
-                        None
-                    };
-                    if let Some(mb) = music_bubble {
-                        mb
-                    } else if self.nudge_active_s > 0.0 {
-                        (BubbleKind::WaterDrop, self.nudge_phase_s * 2.2)
-                    } else if mode == DeskMode::Dozing {
-                        (BubbleKind::Zzz, self.bubble_phase)
-                    } else {
-                        (BubbleKind::None, self.bubble_phase)
+                        (BubbleKind::MusicNote, self.bubble_phase)
                     }
+                } else if mode == DeskMode::Dozing {
+                    (BubbleKind::Zzz, self.bubble_phase)
+                } else {
+                    (BubbleKind::None, self.bubble_phase)
                 };
 
                 CatFrame {
@@ -1812,7 +1774,6 @@ impl CatBrain {
                     pupil_scale: 1.2,
                     walk_phase: self.walk_phase,
                     tail_phase: self.tail_phase,
-                    tail_amp: 0.8,
                     roam_sub,
                     petted_intensity: pet_out.intensity,
                     petting_chime_trigger: pet_out.chime_trigger,
@@ -1829,36 +1790,28 @@ impl CatBrain {
                 }
             }
             BrainState::Roam { action, .. } => {
-                let (roam_sub, sleeping, curled, tail_speed, pounce_arc, action_progress) =
-                    match action {
-                        RoamAction::Walk { .. }
-                        | RoamAction::MovingToPerch { .. }
-                        | RoamAction::ChaseLaser => {
-                            (RoamSubPose::Walk, false, false, 3.2, 0.0, 0.0)
-                        }
-                        RoamAction::Sit => (RoamSubPose::Sit, false, false, 1.6, 0.0, 0.0),
-                        RoamAction::Loaf => (RoamSubPose::Loaf, false, false, 1.1, 0.0, 0.0),
-                        RoamAction::Groom => (RoamSubPose::Groom, false, false, 1.4, 0.0, 0.0),
-                        RoamAction::Sleep => (RoamSubPose::Sleep, true, true, 0.5, 0.0, 0.0),
-                        RoamAction::Dragged => (RoamSubPose::Dragged, false, false, 5.5, 0.0, 0.0),
-                        RoamAction::Pounce { t, .. } => (
-                            RoamSubPose::Pounce,
-                            false,
-                            false,
-                            6.0,
-                            self.last_pounce_arc,
-                            t.clamp(0.0, 1.0),
-                        ),
-                        RoamAction::Perched { sub_action, .. } => match sub_action {
-                            PerchSubAction::Sit => (RoamSubPose::Sit, false, false, 1.6, 0.0, 0.0),
-                            PerchSubAction::Loaf => {
-                                (RoamSubPose::Loaf, false, false, 1.1, 0.0, 0.0)
-                            }
-                            PerchSubAction::Sleep => {
-                                (RoamSubPose::Sleep, true, true, 0.5, 0.0, 0.0)
-                            }
-                        },
-                    };
+                let (roam_sub, sleeping, tail_speed, pounce_arc, action_progress) = match action {
+                    RoamAction::Walk { .. }
+                    | RoamAction::MovingToPerch { .. }
+                    | RoamAction::ChaseLaser => (RoamSubPose::Walk, false, 3.2, 0.0, 0.0),
+                    RoamAction::Sit => (RoamSubPose::Sit, false, 1.6, 0.0, 0.0),
+                    RoamAction::Loaf => (RoamSubPose::Loaf, false, 1.1, 0.0, 0.0),
+                    RoamAction::Groom => (RoamSubPose::Groom, false, 1.4, 0.0, 0.0),
+                    RoamAction::Sleep => (RoamSubPose::Sleep, true, 0.5, 0.0, 0.0),
+                    RoamAction::Dragged => (RoamSubPose::Dragged, false, 5.5, 0.0, 0.0),
+                    RoamAction::Pounce { t, .. } => (
+                        RoamSubPose::Pounce,
+                        false,
+                        6.0,
+                        self.last_pounce_arc,
+                        t.clamp(0.0, 1.0),
+                    ),
+                    RoamAction::Perched { sub_action, .. } => match sub_action {
+                        PerchSubAction::Sit => (RoamSubPose::Sit, false, 1.6, 0.0, 0.0),
+                        PerchSubAction::Loaf => (RoamSubPose::Loaf, false, 1.1, 0.0, 0.0),
+                        PerchSubAction::Sleep => (RoamSubPose::Sleep, true, 0.5, 0.0, 0.0),
+                    },
+                };
                 self.tail_phase += dt * tail_speed;
                 let blink = self.update_blink(dt, env, sleeping);
                 let eye = self.eye_open.step(blink, 18.0, dt);
@@ -1890,14 +1843,8 @@ impl CatBrain {
                     pupil_scale: 1.0,
                     walk_phase: self.walk_phase,
                     tail_phase: self.tail_phase,
-                    tail_amp: if matches!(action, RoamAction::Dragged) {
-                        1.1
-                    } else {
-                        0.45
-                    },
                     groom_phase: self.groom_phase,
                     roam_sub,
-                    is_curled: curled,
                     petted_intensity: pet_out.intensity,
                     petting_chime_trigger: pet_out.chime_trigger,
                     pounce_arc,
@@ -3358,5 +3305,147 @@ mod tests {
             brain.state,
             BrainState::Desk(DeskMode::ListeningMusic)
         ));
+    }
+
+    #[test]
+    fn gentle_nudge_waterdrop_overrides_music_note_and_keeps_listening() {
+        let mut rng = Rng::new(953);
+        let mut brain = CatBrain::new();
+        let snap_work = InputSnapshot {
+            had_keystroke: true,
+            pressed_count: 1,
+            any_activity: true,
+            wake_action: true,
+            ..Default::default()
+        };
+        let snap_idle = InputSnapshot::default();
+
+        // Work 14m55s (895s < 900s), then toggle ListeningMusic before nudge fires
+        for _ in 0..8950 {
+            let mut env = test_env(&mut rng);
+            env.idle_minutes = 5;
+            env.gentle_nudge_minutes = 15;
+            env.pomodoro_off = true;
+            brain.tick(0.1, &snap_work, &mut env);
+        }
+        brain.toggle_manual_music();
+        let mut env = test_env(&mut rng);
+        env.idle_minutes = 5;
+        env.gentle_nudge_minutes = 15;
+        env.pomodoro_off = true;
+        let f_music = brain.tick(0.1, &snap_idle, &mut env);
+        assert!(matches!(
+            f_music.pose.desk_sub,
+            DeskSubPose::ListeningMusic { .. }
+        ));
+        assert_eq!(f_music.bubble, BubbleKind::MusicNote);
+
+        // Advance until Gentle Nudge triggers while still ListeningMusic
+        let mut triggered = false;
+        for _ in 0..100 {
+            let mut env = test_env(&mut rng);
+            env.idle_minutes = 5;
+            env.gentle_nudge_minutes = 15;
+            env.pomodoro_off = true;
+            let f = brain.tick(0.1, &snap_idle, &mut env);
+            if f.pose.nudge_pulse > 0.0 {
+                assert!(matches!(
+                    f.pose.desk_sub,
+                    DeskSubPose::ListeningMusic { .. }
+                ));
+                assert_eq!(f.bubble, BubbleKind::WaterDrop);
+                triggered = true;
+                break;
+            }
+        }
+        assert!(triggered, "expected Gentle Nudge during ListeningMusic");
+
+        // WaterDrop stays active over the 12s nudge window and does not interrupt ListeningMusic
+        for _ in 0..110 {
+            let mut env = test_env(&mut rng);
+            env.idle_minutes = 5;
+            env.gentle_nudge_minutes = 15;
+            env.pomodoro_off = true;
+            let f = brain.tick(0.1, &snap_idle, &mut env);
+            assert!(matches!(
+                f.pose.desk_sub,
+                DeskSubPose::ListeningMusic { .. }
+            ));
+            assert_eq!(f.bubble, BubbleKind::WaterDrop);
+        }
+
+        // Heart petting bubble still takes highest priority over WaterDrop
+        brain.on_desk_petted();
+        let mut env = test_env(&mut rng);
+        env.idle_minutes = 5;
+        env.gentle_nudge_minutes = 15;
+        env.pomodoro_off = true;
+        let f_pet = brain.tick(0.1, &snap_idle, &mut env);
+        assert!(matches!(
+            f_pet.pose.desk_sub,
+            DeskSubPose::ListeningMusic { .. }
+        ));
+        assert_eq!(f_pet.bubble, BubbleKind::Heart);
+    }
+
+    #[test]
+    fn gentle_nudge_returns_to_music_note_after_expiry() {
+        let mut rng = Rng::new(954);
+        let mut brain = CatBrain::new();
+        let snap_work = InputSnapshot {
+            had_keystroke: true,
+            pressed_count: 1,
+            any_activity: true,
+            wake_action: true,
+            ..Default::default()
+        };
+        let snap_idle = InputSnapshot::default();
+
+        for _ in 0..8980 {
+            let mut env = test_env(&mut rng);
+            env.idle_minutes = 5;
+            env.gentle_nudge_minutes = 15;
+            env.pomodoro_off = true;
+            brain.tick(0.1, &snap_work, &mut env);
+        }
+        brain.toggle_manual_music();
+
+        let mut entered_nudge = false;
+        for _ in 0..60 {
+            let mut env = test_env(&mut rng);
+            env.idle_minutes = 5;
+            env.gentle_nudge_minutes = 15;
+            env.pomodoro_off = true;
+            let f = brain.tick(0.1, &snap_idle, &mut env);
+            if f.bubble == BubbleKind::WaterDrop {
+                entered_nudge = true;
+                break;
+            }
+        }
+        assert!(entered_nudge, "expected WaterDrop during ListeningMusic");
+
+        // Tick across the 12s nudge window and confirm immediate return to MusicNote on expiry
+        let mut returned_to_music = false;
+        for step in 0..130 {
+            let mut env = test_env(&mut rng);
+            env.idle_minutes = 5;
+            env.gentle_nudge_minutes = 15;
+            env.pomodoro_off = true;
+            let f = brain.tick(0.1, &snap_idle, &mut env);
+            assert!(matches!(
+                f.pose.desk_sub,
+                DeskSubPose::ListeningMusic { .. }
+            ));
+            if step >= 118 && f.bubble != BubbleKind::WaterDrop {
+                assert_eq!(f.bubble, BubbleKind::MusicNote);
+                assert!((f.pose.nudge_pulse - 0.0).abs() < 1e-6);
+                returned_to_music = true;
+                break;
+            }
+        }
+        assert!(
+            returned_to_music,
+            "expected bubble to return to MusicNote immediately after 12s nudge"
+        );
     }
 }
