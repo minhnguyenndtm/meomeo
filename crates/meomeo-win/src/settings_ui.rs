@@ -13,36 +13,37 @@ use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWINDOWATTRIBUTE};
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreateFontW, CreatePen,
     CreateSolidBrush, DeleteDC, DeleteObject, DrawTextW, EndPaint, FillRect, FrameRect,
-    GetMonitorInfoW, InvalidateRect, LineTo, MapWindowPoints, MonitorFromWindow, MoveToEx,
-    SelectObject, SetBkColor, SetBkMode, SetTextColor, StretchDIBits, BITMAPINFO, BITMAPINFOHEADER,
-    BI_RGB, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, DEFAULT_PITCH, DIB_RGB_COLORS,
-    DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX, DT_RIGHT, DT_SINGLELINE, DT_VCENTER,
-    FF_MODERN, FF_SWISS, FW_BOLD, FW_EXTRABOLD, FW_NORMAL, FW_SEMIBOLD, HBRUSH, HDC, HFONT, HPEN,
-    MONITORINFO, MONITOR_DEFAULTTONEAREST, OPAQUE, OUT_DEFAULT_PRECIS, PAINTSTRUCT, PS_SOLID,
-    SRCCOPY, TRANSPARENT,
+    GetMonitorInfoW, InvalidateRect, LineTo, MapWindowPoints, MonitorFromRect, MonitorFromWindow,
+    MoveToEx, SelectObject, SetBkColor, SetBkMode, SetTextColor, StretchDIBits, BITMAPINFO,
+    BITMAPINFOHEADER, BI_RGB, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET,
+    DEFAULT_PITCH, DIB_RGB_COLORS, DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX, DT_RIGHT,
+    DT_SINGLELINE, DT_VCENTER, FF_MODERN, FF_SWISS, FW_BOLD, FW_EXTRABOLD, FW_NORMAL, FW_SEMIBOLD,
+    HBRUSH, HDC, HFONT, HPEN, MONITORINFO, MONITOR_DEFAULTTONEAREST, OPAQUE, OUT_DEFAULT_PRECIS,
+    PAINTSTRUCT, PS_SOLID, SRCCOPY, TRANSPARENT,
 };
 use windows::Win32::UI::Controls::{
     InitCommonControlsEx, DRAWITEMSTRUCT, ICC_BAR_CLASSES, ICC_STANDARD_CLASSES, ICC_UPDOWN_CLASS,
-    INITCOMMONCONTROLSEX, ODS_FOCUS, ODS_SELECTED, UDM_GETPOS32, UDM_SETPOS32, UDM_SETRANGE32,
-    UDS_ALIGNRIGHT, UDS_ARROWKEYS, UDS_SETBUDDYINT, UPDOWN_CLASSW,
+    INITCOMMONCONTROLSEX, ODS_DISABLED, ODS_FOCUS, ODS_SELECTED, UDM_GETPOS32, UDM_SETPOS32,
+    UDM_SETRANGE32, UDS_ALIGNRIGHT, UDS_ARROWKEYS, UDS_SETBUDDYINT, UPDOWN_CLASSW,
 };
 use windows::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForWindow};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetFocus, GetKeyState, ReleaseCapture, SetCapture, SetFocus, VK_DOWN, VK_END, VK_HOME, VK_LEFT,
-    VK_RIGHT, VK_UP,
+    EnableWindow, GetFocus, GetKeyState, IsWindowEnabled, ReleaseCapture, SetCapture, SetFocus,
+    VK_DOWN, VK_END, VK_HOME, VK_LEFT, VK_RIGHT, VK_UP,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect, GetDlgCtrlID, GetParent,
-    GetWindowRect, IsChild, IsWindow, LoadCursorW, RegisterClassExW, SendMessageW,
-    SetForegroundWindow, SetWindowTextW, ShowWindow, BN_CLICKED, BS_OWNERDRAW, CBN_SELCHANGE,
-    CBS_DROPDOWNLIST, CB_ADDSTRING, CB_GETCURSEL, CB_RESETCONTENT, CB_SETCURSEL, EN_CHANGE,
-    ES_NUMBER, ES_READONLY, HMENU, IDCANCEL, IDC_ARROW, MSG, SW_HIDE, SW_RESTORE, SW_SHOW,
-    WINDOW_EX_STYLE, WINDOW_STYLE, WM_CLOSE, WM_COMMAND, WM_CTLCOLOREDIT, WM_CTLCOLORLISTBOX,
-    WM_CTLCOLORSTATIC, WM_DRAWITEM, WM_ERASEBKGND, WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDOWN,
-    WM_LBUTTONUP, WM_MOUSEMOVE, WM_NCDESTROY, WM_PAINT, WM_SETFOCUS, WM_SETFONT, WM_SYSKEYDOWN,
-    WNDCLASSEXW, WS_BORDER, WS_CAPTION, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS,
-    WS_EX_CONTROLPARENT, WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE,
-    WS_VSCROLL,
+    GetWindowRect, GetWindowTextW, IsChild, IsWindow, LoadCursorW, MoveWindow, RegisterClassExW,
+    SendMessageW, SetForegroundWindow, SetWindowPos, SetWindowTextW, ShowWindow, BN_CLICKED,
+    BS_OWNERDRAW, CBN_SELCHANGE, CBS_DROPDOWNLIST, CB_ADDSTRING, CB_GETCURSEL, CB_RESETCONTENT,
+    CB_SETCURSEL, EN_CHANGE, EN_KILLFOCUS, ES_NUMBER, ES_READONLY, HMENU, IDCANCEL, IDC_ARROW, MSG,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SW_HIDE, SW_RESTORE, SW_SHOW, WINDOW_EX_STYLE,
+    WINDOW_STYLE, WM_CAPTURECHANGED, WM_CLOSE, WM_COMMAND, WM_CTLCOLOREDIT, WM_CTLCOLORLISTBOX,
+    WM_CTLCOLORSTATIC, WM_DPICHANGED, WM_DRAWITEM, WM_ERASEBKGND, WM_GETFONT, WM_KEYDOWN,
+    WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_NCDESTROY, WM_PAINT, WM_SETFOCUS,
+    WM_SETFONT, WM_SYSKEYDOWN, WNDCLASSEXW, WS_BORDER, WS_CAPTION, WS_CHILD, WS_CLIPCHILDREN,
+    WS_CLIPSIBLINGS, WS_EX_CONTROLPARENT, WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU, WS_TABSTOP,
+    WS_VISIBLE, WS_VSCROLL,
 };
 
 use crate::tray::AppCommand;
@@ -164,6 +165,30 @@ pub struct SettingsSnapshot {
 pub type CommandCallback = unsafe fn(AppCommand);
 
 #[derive(Clone, Copy)]
+enum FontSlot {
+    Brand,
+    Title,
+    Nav,
+    Ui,
+    UiBold,
+    Mono,
+    MonoBold,
+    Tag,
+}
+
+#[derive(Clone, Copy)]
+struct LayoutItem {
+    hwnd: HWND,
+    x_dip: f32,
+    y_dip: f32,
+    w_dip: f32,
+    h_dip: f32,
+    font: Option<FontSlot>,
+    is_combo: bool,
+    buddy_ed: Option<HWND>,
+}
+
+#[derive(Clone, Copy)]
 struct ThemeGdi {
     font_brand: HFONT,
     font_title: HFONT,
@@ -179,6 +204,7 @@ struct ThemeGdi {
     br_green: HBRUSH,
     br_amber: HBRUSH,
     br_red: HBRUSH,
+    br_muted: HBRUSH,
     br_tag_mint: HBRUSH,
     br_preview_bg: HBRUSH,
     br_hover: HBRUSH,
@@ -226,6 +252,7 @@ impl ThemeGdi {
             br_green: CreateSolidBrush(COL_GREEN),
             br_amber: CreateSolidBrush(COL_AMBER),
             br_red: CreateSolidBrush(COL_RED),
+            br_muted: CreateSolidBrush(COL_MUTED),
             br_tag_mint: CreateSolidBrush(COL_TAG_MINT),
             br_preview_bg: CreateSolidBrush(COL_PREVIEW_BG),
             br_hover: CreateSolidBrush(COL_HOVER),
@@ -234,6 +261,38 @@ impl ThemeGdi {
             pen_grid: CreatePen(PS_SOLID, 1, COL_GRID_LINE),
             pen_divider: CreatePen(PS_SOLID, 1, COL_DIVIDER),
         }
+    }
+
+    fn font(&self, slot: FontSlot) -> HFONT {
+        match slot {
+            FontSlot::Brand => self.font_brand,
+            FontSlot::Title => self.font_title,
+            FontSlot::Nav => self.font_nav,
+            FontSlot::Ui => self.font_ui,
+            FontSlot::UiBold => self.font_ui_bold,
+            FontSlot::Mono => self.font_mono,
+            FontSlot::MonoBold => self.font_mono_bold,
+            FontSlot::Tag => self.font_tag,
+        }
+    }
+
+    fn slot_for(&self, f: HFONT) -> Option<FontSlot> {
+        if f.0.is_null() {
+            return None;
+        }
+        [
+            (self.font_brand, FontSlot::Brand),
+            (self.font_title, FontSlot::Title),
+            (self.font_nav, FontSlot::Nav),
+            (self.font_ui, FontSlot::Ui),
+            (self.font_ui_bold, FontSlot::UiBold),
+            (self.font_mono, FontSlot::Mono),
+            (self.font_mono_bold, FontSlot::MonoBold),
+            (self.font_tag, FontSlot::Tag),
+        ]
+        .into_iter()
+        .find(|(h, _)| *h == f)
+        .map(|(_, slot)| slot)
     }
 
     unsafe fn destroy(self) {
@@ -258,6 +317,7 @@ impl ThemeGdi {
             self.br_green,
             self.br_amber,
             self.br_red,
+            self.br_muted,
             self.br_tag_mint,
             self.br_preview_bg,
             self.br_hover,
@@ -412,6 +472,7 @@ struct SettingsControls {
 
 struct SettingsWindowState {
     controls: SettingsControls,
+    layout_items: Vec<LayoutItem>,
     theme: ThemeGdi,
     active_page: usize,
     cfg: Config,
@@ -495,6 +556,24 @@ fn to_wide_null(s: &str) -> Vec<u16> {
 #[inline]
 fn scale_px(dip: i32, dpi: u32) -> i32 {
     (dip as f32 * (dpi as f32 / 96.0)).round() as i32
+}
+
+pub(crate) fn compute_effective_dpi(
+    raw_dpi: u32,
+    work_w: i32,
+    work_h: i32,
+    nc_w: i32,
+    nc_h: i32,
+) -> u32 {
+    let raw = raw_dpi.max(96);
+    let avail_w = (work_w - 16 - nc_w).max(320);
+    let avail_h = (work_h - 16 - nc_h).max(240);
+    if scale_px(CLIENT_W_DIP, raw) <= avail_w && scale_px(CLIENT_H_DIP, raw) <= avail_h {
+        return raw;
+    }
+    let dpi_w = ((avail_w as f32 * 96.0) / CLIENT_W_DIP as f32).floor() as u32;
+    let dpi_h = ((avail_h as f32 * 96.0) / CLIENT_H_DIP as f32).floor() as u32;
+    dpi_w.min(dpi_h).clamp(72, raw)
 }
 
 fn slider_val_from_x(x: i32, track_left: i32, track_w: i32, min: i32, max: i32) -> i32 {
@@ -599,6 +678,23 @@ unsafe fn set_updown_if_unfocused(ed: HWND, ud: HWND, val: u32) {
     if GetFocus() != ed {
         SendMessageW(ud, UDM_SETPOS32, WPARAM(0), LPARAM(val as isize));
     }
+}
+
+unsafe fn read_edit_clamped(ed: HWND, min: u32, max: u32, fallback: u32) -> u32 {
+    let mut buf = [0u16; 32];
+    let len = GetWindowTextW(ed, &mut buf).max(0) as usize;
+    let text = String::from_utf16_lossy(&buf[..len]);
+    text.trim()
+        .parse::<u32>()
+        .unwrap_or(fallback)
+        .clamp(min, max)
+}
+
+unsafe fn sync_edit_and_updown(ed: HWND, ud: HWND, val: u32) {
+    IS_SYNCING_UI.with(|flag| flag.set(true));
+    set_text(ed, &val.to_string());
+    SendMessageW(ud, UDM_SETPOS32, WPARAM(0), LPARAM(val as isize));
+    IS_SYNCING_UI.with(|flag| flag.set(false));
 }
 
 unsafe fn draw_text_str(hdc: HDC, text: &str, rc: &mut RECT, flags: u32) {
@@ -900,23 +996,43 @@ pub unsafe fn open_or_focus(
     init_common_controls();
     ensure_classes(hinst);
 
-    let dpi = if !owner_hint.0.is_null() && IsWindow(owner_hint).as_bool() {
+    let raw_dpi = if !owner_hint.0.is_null() && IsWindow(owner_hint).as_bool() {
         GetDpiForWindow(owner_hint).max(96)
     } else {
         96
     };
-    let client_w = scale_px(CLIENT_W_DIP, dpi);
-    let client_h = scale_px(CLIENT_H_DIP, dpi);
     let style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
-    let mut win_rect = RECT {
+    let mut nc_rect = RECT::default();
+    let _ = AdjustWindowRectExForDpi(&mut nc_rect, style, false, Default::default(), raw_dpi);
+    let nc_w = nc_rect.right - nc_rect.left;
+    let nc_h = nc_rect.bottom - nc_rect.top;
+
+    let mon = MonitorFromWindow(owner_hint, MONITOR_DEFAULTTONEAREST);
+    let mut mi = MONITORINFO {
+        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    let mut work_area = RECT {
         left: 0,
         top: 0,
-        right: client_w,
-        bottom: client_h,
+        right: 1920,
+        bottom: 1080,
     };
-    let _ = AdjustWindowRectExForDpi(&mut win_rect, style, false, Default::default(), dpi);
-    let win_w = win_rect.right - win_rect.left;
-    let win_h = win_rect.bottom - win_rect.top;
+    if GetMonitorInfoW(mon, &mut mi).as_bool() {
+        work_area = mi.rcWork;
+    }
+
+    let dpi = compute_effective_dpi(
+        raw_dpi,
+        work_area.right - work_area.left,
+        work_area.bottom - work_area.top,
+        nc_w,
+        nc_h,
+    );
+    let client_w = scale_px(CLIENT_W_DIP, dpi);
+    let client_h = scale_px(CLIENT_H_DIP, dpi);
+    let win_w = client_w + nc_w;
+    let win_h = client_h + nc_h;
 
     let (mut pos_x, mut pos_y) = {
         let mut r = RECT::default();
@@ -929,21 +1045,16 @@ pub unsafe fn open_or_focus(
             (100, 80)
         }
     };
-    let mon = MonitorFromWindow(owner_hint, MONITOR_DEFAULTTONEAREST);
-    let mut mi = MONITORINFO {
-        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
-        ..Default::default()
-    };
-    if GetMonitorInfoW(mon, &mut mi).as_bool() {
-        let wa = mi.rcWork;
-        if pos_x < wa.left {
-            pos_x = wa.left + scale_px(24, dpi);
-        }
-        if pos_x + win_w > wa.right {
-            pos_x = (wa.right - win_w - scale_px(16, dpi)).max(wa.left);
-        }
-        pos_y = pos_y.clamp(wa.top + scale_px(16, dpi), (wa.bottom - win_h).max(wa.top));
+    if pos_x < work_area.left {
+        pos_x = work_area.left + scale_px(24, dpi);
     }
+    if pos_x + win_w > work_area.right {
+        pos_x = (work_area.right - win_w - scale_px(16, dpi)).max(work_area.left);
+    }
+    pos_y = pos_y.clamp(
+        work_area.top + scale_px(16, dpi),
+        (work_area.bottom - win_h).max(work_area.top),
+    );
 
     let title_w = to_wide_null(t(snap.cfg.lang, Key::SettingsWindowTitle));
     let Ok(hwnd) = CreateWindowExW(
@@ -965,7 +1076,39 @@ pub unsafe fn open_or_focus(
 
     tint_titlebar(hwnd);
 
-    let real_dpi = GetDpiForWindow(hwnd).max(96);
+    let real_raw_dpi = GetDpiForWindow(hwnd).max(96);
+    let mut real_nc = RECT::default();
+    let _ = AdjustWindowRectExForDpi(&mut real_nc, style, false, Default::default(), real_raw_dpi);
+    let hwnd_mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+    let mut hwnd_mi = MONITORINFO {
+        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    if GetMonitorInfoW(hwnd_mon, &mut hwnd_mi).as_bool() {
+        work_area = hwnd_mi.rcWork;
+    }
+    let real_dpi = compute_effective_dpi(
+        real_raw_dpi,
+        work_area.right - work_area.left,
+        work_area.bottom - work_area.top,
+        real_nc.right - real_nc.left,
+        real_nc.bottom - real_nc.top,
+    );
+    let client_w = scale_px(CLIENT_W_DIP, real_dpi);
+    let client_h = scale_px(CLIENT_H_DIP, real_dpi);
+    if real_dpi != dpi || real_raw_dpi != raw_dpi {
+        let rw = client_w + (real_nc.right - real_nc.left);
+        let rh = client_h + (real_nc.bottom - real_nc.top);
+        let _ = SetWindowPos(
+            hwnd,
+            HWND::default(),
+            0,
+            0,
+            rw,
+            rh,
+            SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
+        );
+    }
     let theme = ThemeGdi::create(real_dpi);
     let s = |d: i32| scale_px(d, real_dpi);
     let font_ui = theme.font_ui;
@@ -2264,9 +2407,155 @@ pub unsafe fn open_or_focus(
     let scale_pct = (snap.cfg.scale * 100.0).round().clamp(60.0, 150.0) as i32;
     let op_pct = (snap.cfg.opacity * 100.0).round().clamp(40.0, 100.0) as i32;
 
+    let mut layout_items = Vec::with_capacity(96);
+    let mut capture = |ctrl: HWND, parent: HWND, is_combo: bool, buddy_ed: Option<HWND>| {
+        if ctrl.0.is_null() {
+            return;
+        }
+        let mut rc = RECT::default();
+        if GetWindowRect(ctrl, &mut rc).is_ok() {
+            let mut pts = [
+                POINT {
+                    x: rc.left,
+                    y: rc.top,
+                },
+                POINT {
+                    x: rc.right,
+                    y: rc.bottom,
+                },
+            ];
+            let _ = MapWindowPoints(HWND::default(), parent, &mut pts);
+            let f = HFONT(SendMessageW(ctrl, WM_GETFONT, WPARAM(0), LPARAM(0)).0 as *mut _);
+            let inv = 96.0 / real_dpi as f32;
+            layout_items.push(LayoutItem {
+                hwnd: ctrl,
+                x_dip: pts[0].x as f32 * inv,
+                y_dip: pts[0].y as f32 * inv,
+                w_dip: (pts[1].x - pts[0].x) as f32 * inv,
+                h_dip: (pts[1].y - pts[0].y) as f32 * inv,
+                font: theme.slot_for(f),
+                is_combo,
+                buddy_ed,
+            });
+        }
+    };
+    for btn in controls.nav_btns {
+        capture(btn, hwnd, false, None);
+    }
+    capture(controls.btn_close, hwnd, false, None);
+    for page in controls.pages {
+        capture(page, hwnd, false, None);
+    }
+    for (ctrl, is_combo, buddy_ed) in [
+        (controls.lbl_lang, false, None),
+        (controls.cb_lang, true, None),
+        (controls.lbl_scale, false, None),
+        (controls.tb_scale, false, None),
+        (controls.lbl_scale_val, false, None),
+        (controls.lbl_opacity, false, None),
+        (controls.tb_opacity, false, None),
+        (controls.lbl_opacity_val, false, None),
+        (controls.lbl_idle, false, None),
+        (controls.cb_idle, true, None),
+        (controls.lbl_idle_mode, false, None),
+        (controls.cb_idle_mode, true, None),
+        (controls.lbl_roam_zone, false, None),
+        (controls.cb_roam_zone, true, None),
+        (controls.chk_autohide, false, None),
+        (controls.chk_clickthrough, false, None),
+        (controls.chk_launch_login, false, None),
+        (controls.chk_auto_update, false, None),
+        (controls.chk_window_perch, false, None),
+        (controls.chk_petting, false, None),
+        (controls.chk_petting_sound, false, None),
+        (controls.chk_daily_rhythm, false, None),
+        (controls.chk_gentle_nudge, false, None),
+        (controls.lbl_gentle_nudge_mins, false, None),
+        (controls.ed_gentle_nudge_mins, false, None),
+        (
+            controls.ud_gentle_nudge_mins,
+            false,
+            Some(controls.ed_gentle_nudge_mins),
+        ),
+    ] {
+        capture(ctrl, pages[0], is_combo, buddy_ed);
+    }
+    for (ctrl, is_combo, buddy_ed) in [
+        (controls.lbl_skin, false, None),
+        (controls.cb_skin, true, None),
+        (controls.lbl_acc, false, None),
+        (controls.cb_acc, true, None),
+        (controls.lbl_prop, false, None),
+        (controls.cb_prop, true, None),
+        (controls.lbl_kb_theme, false, None),
+        (controls.cb_kb_theme, true, None),
+        (controls.lbl_rgb_led, false, None),
+        (controls.cb_rgb_led, true, None),
+        (controls.chk_key_popups, false, None),
+        (controls.chk_kpm_badge, false, None),
+        (controls.chk_desk_flip, false, None),
+        (controls.chk_turbo_typing, false, None),
+        (controls.lbl_turbo_kpm, false, None),
+        (controls.ed_turbo_kpm, false, None),
+        (controls.ud_turbo_kpm, false, Some(controls.ed_turbo_kpm)),
+        (controls.btn_open_skins, false, None),
+        (controls.btn_create_template, false, None),
+        (controls.btn_reload_skins, false, None),
+    ] {
+        capture(ctrl, pages[1], is_combo, buddy_ed);
+    }
+    for (ctrl, is_combo) in [
+        (controls.rad_audio_off, false),
+        (controls.rad_audio_media, false),
+        (controls.rad_audio_any, false),
+        (controls.chk_beat_visuals, false),
+        (controls.lbl_beat_sens, false),
+        (controls.cb_beat_sens, true),
+        (controls.chk_mute_all_sounds, false),
+    ] {
+        capture(ctrl, pages[2], is_combo, None);
+    }
+    for (ctrl, is_combo, buddy_ed) in [
+        (controls.lbl_pomo_preset, false, None),
+        (controls.cb_pomo_preset, true, None),
+        (controls.lbl_pomo_focus, false, None),
+        (controls.ed_pomo_focus, false, None),
+        (controls.ud_pomo_focus, false, Some(controls.ed_pomo_focus)),
+        (controls.lbl_pomo_short, false, None),
+        (controls.ed_pomo_short, false, None),
+        (controls.ud_pomo_short, false, Some(controls.ed_pomo_short)),
+        (controls.lbl_pomo_long, false, None),
+        (controls.ed_pomo_long, false, None),
+        (controls.ud_pomo_long, false, Some(controls.ed_pomo_long)),
+        (controls.lbl_pomo_sessions, false, None),
+        (controls.ed_pomo_sessions, false, None),
+        (
+            controls.ud_pomo_sessions,
+            false,
+            Some(controls.ed_pomo_sessions),
+        ),
+        (controls.chk_pomo_autorepeat, false, None),
+        (controls.chk_pomo_sound, false, None),
+        (controls.lbl_pomo_stats, false, None),
+        (controls.lbl_pomo_streak, false, None),
+        (controls.lbl_pomo_chart, false, None),
+        (controls.ctrl_pomo_chart, false, None),
+    ] {
+        capture(ctrl, pages[3], is_combo, buddy_ed);
+    }
+    for i in 0..4 {
+        capture(controls.lbl_hk[i], pages[4], false, None);
+        capture(controls.ed_hk[i], pages[4], false, None);
+        capture(controls.btn_hk_rec[i], pages[4], false, None);
+        capture(controls.btn_hk_clr[i], pages[4], false, None);
+    }
+    capture(controls.btn_hk_reset, pages[4], false, None);
+    capture(controls.lbl_hk_status, pages[4], false, None);
+
     SETTINGS.with(|cell| {
         *cell.borrow_mut() = Some(SettingsWindowState {
             controls,
+            layout_items,
             theme,
             active_page: 0,
             cfg: snap.cfg.clone(),
@@ -2791,6 +3080,22 @@ pub unsafe fn sync_from_snapshot(snap: &SettingsSnapshot) {
     };
     set_text(c.lbl_hk_status, status_txt);
 
+    // Enable/disable dependent controls according to parent toggles
+    let _ = EnableWindow(c.chk_petting_sound, cfg.petting_enabled);
+    let _ = EnableWindow(c.lbl_gentle_nudge_mins, cfg.gentle_nudge_enabled);
+    let _ = EnableWindow(c.ed_gentle_nudge_mins, cfg.gentle_nudge_enabled);
+    let _ = EnableWindow(c.ud_gentle_nudge_mins, cfg.gentle_nudge_enabled);
+    let _ = EnableWindow(c.lbl_turbo_kpm, cfg.turbo_typing_enabled);
+    let _ = EnableWindow(c.ed_turbo_kpm, cfg.turbo_typing_enabled);
+    let _ = EnableWindow(c.ud_turbo_kpm, cfg.turbo_typing_enabled);
+    let audio_on = cfg.audio_sync_mode != AudioSyncMode::Off;
+    let _ = EnableWindow(c.chk_beat_visuals, audio_on);
+    let _ = EnableWindow(c.lbl_beat_sens, audio_on);
+    let _ = EnableWindow(c.cb_beat_sens, audio_on);
+    for lbl in [c.lbl_gentle_nudge_mins, c.lbl_turbo_kpm, c.lbl_beat_sens] {
+        let _ = InvalidateRect(lbl, None, false);
+    }
+
     // Repaint owner-draw controls and main spec sheet
     for owner_btn in [
         c.btn_close,
@@ -3173,6 +3478,7 @@ unsafe fn draw_owner_item(dis: &DRAWITEMSTRUCT) {
         } else {
             // Checkbox owner-draw
             let checked = is_checkbox_checked(&s.cfg, id);
+            let disabled = (dis.itemState.0 & ODS_DISABLED.0) != 0;
             let is_mute = id == ID_CHK_MUTE_ALL_SOUNDS;
             let _ = FillRect(mem_dc, &local_rc, theme.br_white);
             if is_mute && checked {
@@ -3192,7 +3498,13 @@ unsafe fn draw_owner_item(dis: &DRAWITEMSTRUCT) {
                 right: sd(4) + sq,
                 bottom: (h + sq) / 2,
             };
-            let sq_fill = if checked {
+            let sq_fill = if disabled {
+                if checked {
+                    theme.br_tag_mint
+                } else {
+                    theme.br_white
+                }
+            } else if checked {
                 if is_mute {
                     theme.br_white
                 } else {
@@ -3202,10 +3514,25 @@ unsafe fn draw_owner_item(dis: &DRAWITEMSTRUCT) {
                 theme.br_white
             };
             let _ = FillRect(mem_dc, &sq_rc, sq_fill);
-            draw_thick_border(mem_dc, sq_rc, theme.br_ink, sd(2).max(2));
+            draw_thick_border(
+                mem_dc,
+                sq_rc,
+                if disabled {
+                    theme.br_muted
+                } else {
+                    theme.br_ink
+                },
+                sd(2).max(2),
+            );
 
             if checked {
-                let check_col = if is_mute { COL_RED } else { COL_WHITE };
+                let check_col = if disabled {
+                    COL_MUTED
+                } else if is_mute {
+                    COL_RED
+                } else {
+                    COL_WHITE
+                };
                 let pen = CreatePen(PS_SOLID, sd(2).max(2), check_col);
                 let prev_p = SelectObject(mem_dc, pen);
                 let x0 = sq_rc.left + sd(3);
@@ -3253,7 +3580,9 @@ unsafe fn draw_owner_item(dis: &DRAWITEMSTRUCT) {
                 SetBkMode(mem_dc, TRANSPARENT);
                 SetTextColor(
                     mem_dc,
-                    if is_mute && checked {
+                    if disabled {
+                        COL_MUTED
+                    } else if is_mute && checked {
                         COL_WHITE
                     } else {
                         COL_INK
@@ -3445,6 +3774,35 @@ unsafe extern "system" fn slider_wnd_proc(
             }
             LRESULT(0)
         }
+        WM_CAPTURECHANGED => {
+            let action = SETTINGS.with(|cell| {
+                let Ok(mut guard) = cell.try_borrow_mut() else {
+                    return None;
+                };
+                let s = guard.as_mut()?;
+                let data = if id == ID_TB_SCALE {
+                    &mut s.slider_scale
+                } else {
+                    &mut s.slider_opacity
+                };
+                if !data.dragging {
+                    return None;
+                }
+                data.dragging = false;
+                let cmd = if id == ID_TB_SCALE {
+                    AppCommand::SetScale(data.val as f32 / 100.0)
+                } else {
+                    AppCommand::SetOpacity(data.val as f32 / 100.0)
+                };
+                Some((s.controls.hwnd, cmd, s.on_command))
+            });
+            if let Some((main_hwnd, cmd, on_command)) = action {
+                let _ = InvalidateRect(hwnd, None, false);
+                let _ = InvalidateRect(main_hwnd, None, false);
+                on_command(cmd);
+            }
+            LRESULT(0)
+        }
         WM_KEYDOWN => {
             let vk = wparam.0 as u16;
             let delta = match vk {
@@ -3521,7 +3879,7 @@ unsafe fn paint_page(hwnd: HWND, hdc: HDC) {
         let sd = |d: i32| scale_px(d, dpi);
         let c = s.controls;
         let page_idx = c.pages.iter().position(|&p| p == hwnd).unwrap_or(0);
-        let vi = s.cfg.lang == Lang::Vi;
+        let lang = s.cfg.lang;
 
         let _ = FillRect(mem_dc, &rc, theme.br_mint);
 
@@ -3541,7 +3899,7 @@ unsafe fn paint_page(hwnd: HWND, hdc: HDC) {
                     dpi,
                     theme,
                     mk_rc(14, 118),
-                    if vi { "HIỂN THỊ" } else { "DISPLAY" },
+                    t(lang, Key::SettingsCardDisplay),
                     theme.br_amber,
                     COL_INK,
                 );
@@ -3550,11 +3908,7 @@ unsafe fn paint_page(hwnd: HWND, hdc: HDC) {
                     dpi,
                     theme,
                     mk_rc(146, 172),
-                    if vi {
-                        "RẢNH & HỆ THỐNG"
-                    } else {
-                        "IDLE & SYSTEM"
-                    },
+                    t(lang, Key::SettingsCardIdleSystem),
                     theme.br_tag_mint,
                     COL_INK,
                 );
@@ -3563,11 +3917,7 @@ unsafe fn paint_page(hwnd: HWND, hdc: HDC) {
                     dpi,
                     theme,
                     mk_rc(332, 198),
-                    if vi {
-                        "THÚ CƯNG SỐNG ĐỘNG"
-                    } else {
-                        "LIVING PET"
-                    },
+                    t(lang, Key::SettingsCardLivingPet),
                     theme.br_green,
                     COL_WHITE,
                 );
@@ -3582,11 +3932,7 @@ unsafe fn paint_page(hwnd: HWND, hdc: HDC) {
                     dpi,
                     theme,
                     mk_rc(14, 174),
-                    if vi {
-                        "MÈO & BÀN LÀM VIỆC"
-                    } else {
-                        "CAT & DESK"
-                    },
+                    t(lang, Key::SettingsCardCatDesk),
                     theme.br_amber,
                     COL_INK,
                 );
@@ -3595,11 +3941,7 @@ unsafe fn paint_page(hwnd: HWND, hdc: HDC) {
                     dpi,
                     theme,
                     mk_rc(202, 174),
-                    if vi {
-                        "HIỆU ỨNG & TURBO"
-                    } else {
-                        "EFFECTS & TURBO"
-                    },
+                    t(lang, Key::SettingsCardEffectsTurbo),
                     theme.br_tag_mint,
                     COL_INK,
                 );
@@ -3608,11 +3950,7 @@ unsafe fn paint_page(hwnd: HWND, hdc: HDC) {
                     dpi,
                     theme,
                     mk_rc(390, 78),
-                    if vi {
-                        "SKIN TÙY CHỈNH"
-                    } else {
-                        "CUSTOM SKINS"
-                    },
+                    t(lang, Key::SettingsCardCustomSkins),
                     theme.br_green,
                     COL_WHITE,
                 );
@@ -3627,11 +3965,7 @@ unsafe fn paint_page(hwnd: HWND, hdc: HDC) {
                     dpi,
                     theme,
                     mk_rc(14, 136),
-                    if vi {
-                        "CHẾ ĐỘ ĐỒNG BỘ"
-                    } else {
-                        "SYNC MODE"
-                    },
+                    t(lang, Key::SettingsCardSyncMode),
                     theme.br_amber,
                     COL_INK,
                 );
@@ -3640,11 +3974,7 @@ unsafe fn paint_page(hwnd: HWND, hdc: HDC) {
                     dpi,
                     theme,
                     mk_rc(164, 150),
-                    if vi {
-                        "NHỊP & ÂM THANH"
-                    } else {
-                        "BEAT & SOUND"
-                    },
+                    t(lang, Key::SettingsCardBeatSound),
                     theme.br_tag_mint,
                     COL_INK,
                 );
@@ -3656,11 +3986,7 @@ unsafe fn paint_page(hwnd: HWND, hdc: HDC) {
                     dpi,
                     theme,
                     mk_rc(14, 222),
-                    if vi {
-                        "CẤU HÌNH HẸN GIỜ"
-                    } else {
-                        "TIMER CONFIG"
-                    },
+                    t(lang, Key::SettingsCardTimerConfig),
                     theme.br_amber,
                     COL_INK,
                 );
@@ -3669,11 +3995,7 @@ unsafe fn paint_page(hwnd: HWND, hdc: HDC) {
                     dpi,
                     theme,
                     mk_rc(250, 278),
-                    if vi {
-                        "SỔ CÁI 7 NGÀY"
-                    } else {
-                        "7-DAY LEDGER"
-                    },
+                    t(lang, Key::SettingsCardLedger7Day),
                     theme.br_green,
                     COL_WHITE,
                 );
@@ -3693,11 +4015,7 @@ unsafe fn paint_page(hwnd: HWND, hdc: HDC) {
                     dpi,
                     theme,
                     mk_rc(14, 312),
-                    if vi {
-                        "PHÍM TẮT TOÀN CỤC"
-                    } else {
-                        "GLOBAL SHORTCUTS"
-                    },
+                    t(lang, Key::SettingsCardGlobalShortcuts),
                     theme.br_amber,
                     COL_INK,
                 );
@@ -3734,7 +4052,7 @@ unsafe fn paint_main_window(hwnd: HWND, hdc: HDC) {
         let theme = s.theme;
         let dpi = s.controls.dpi;
         let sd = |d: i32| scale_px(d, dpi);
-        let vi = s.cfg.lang == Lang::Vi;
+        let lang = s.cfg.lang;
         let bw = sd(2).max(2);
 
         // Base Mint background
@@ -3796,12 +4114,12 @@ unsafe fn paint_main_window(hwnd: HWND, hdc: HDC) {
             right: sb_w - sd(8),
             bottom: sd(45),
         };
-        draw_text_str(
-            mem_dc,
-            "v1.0 · LEDGER",
-            &mut vrc,
-            DT_LEFT.0 | DT_SINGLELINE.0,
+        let ver_tag = format!(
+            "v{} · {}",
+            env!("CARGO_PKG_VERSION"),
+            t(lang, Key::SettingsVersionLedger)
         );
+        draw_text_str(mem_dc, &ver_tag, &mut vrc, DT_LEFT.0 | DT_SINGLELINE.0);
 
         // WORKSPACE label
         let mut wrc = RECT {
@@ -3810,7 +4128,12 @@ unsafe fn paint_main_window(hwnd: HWND, hdc: HDC) {
             right: sb_w - sd(14),
             bottom: sd(92),
         };
-        draw_text_str(mem_dc, "WORKSPACE", &mut wrc, DT_LEFT.0 | DT_SINGLELINE.0);
+        draw_text_str(
+            mem_dc,
+            t(lang, Key::SettingsWorkspace),
+            &mut wrc,
+            DT_LEFT.0 | DT_SINGLELINE.0,
+        );
 
         // Storage mode card at bottom of sidebar
         let st_rc = RECT {
@@ -3828,11 +4151,14 @@ unsafe fn paint_main_window(hwnd: HWND, hdc: HDC) {
             sd(2).max(2),
         );
         let (st_tag, st_detail) = if s.portable_fallback_used {
-            ("FALLBACK", "%APPDATA%\\MeoMeo")
+            (
+                t(lang, Key::SettingsStorageTagFallback),
+                "%APPDATA%\\MeoMeo",
+            )
         } else if s.is_portable {
-            ("PORTABLE", "meomeo.portable")
+            (t(lang, Key::SettingsStorageTagPortable), "meomeo.portable")
         } else {
-            ("APPDATA", "%APPDATA%\\MeoMeo")
+            (t(lang, Key::SettingsStorageTagAppData), "%APPDATA%\\MeoMeo")
         };
         let _ = SelectObject(mem_dc, theme.font_tag);
         SetTextColor(
@@ -3893,7 +4219,11 @@ unsafe fn paint_main_window(hwnd: HWND, hdc: HDC) {
         draw_text_str(mem_dc, sec_title, &mut trc, DT_LEFT.0 | DT_SINGLELINE.0);
 
         let mut pill_x = sb_w + sd(200);
-        let scale_pill = format!("SCALE {}%", (s.cfg.scale * 100.0).round() as i32);
+        let scale_pill = format!(
+            "{} {}%",
+            t(lang, Key::SettingsPillScale),
+            (s.cfg.scale * 100.0).round() as i32
+        );
         let pw1 = draw_pill(
             mem_dc,
             dpi,
@@ -3910,7 +4240,7 @@ unsafe fn paint_main_window(hwnd: HWND, hdc: HDC) {
                 dpi,
                 theme,
                 (pill_x, sd(13)),
-                "MUTED",
+                t(lang, Key::SettingsPillMuted),
                 theme.br_red,
                 COL_WHITE,
             );
@@ -3920,12 +4250,16 @@ unsafe fn paint_main_window(hwnd: HWND, hdc: HDC) {
                 dpi,
                 theme,
                 (pill_x, sd(13)),
-                "AUDIO SYNC",
+                t(lang, Key::SettingsPillAudioSync),
                 theme.br_green,
                 COL_WHITE,
             );
         } else {
-            let streak_txt = format!("STREAK {}D", s.cfg.pomodoro_current_streak);
+            let streak_txt = format!(
+                "{} {}D",
+                t(lang, Key::SettingsPillStreak),
+                s.cfg.pomodoro_current_streak
+            );
             draw_pill(
                 mem_dc,
                 dpi,
@@ -4002,23 +4336,24 @@ unsafe fn paint_main_window(hwnd: HWND, hdc: HDC) {
         };
         draw_text_str(
             mem_dc,
-            if vi {
-                "HỒ SƠ MÈO"
-            } else {
-                "CAT SPEC SHEET"
-            },
+            t(lang, Key::SettingsSpecSheetTitle),
             &mut sh_t,
             DT_LEFT.0 | DT_SINGLELINE.0,
         );
         let _ = SelectObject(mem_dc, theme.font_tag);
         SetTextColor(mem_dc, COL_GREEN);
         let mut sh_live = RECT {
-            left: sheet.right - sd(68),
+            left: sheet.right - sd(84),
             top: sheet.top + sd(14),
             right: sheet.right - sd(14),
             bottom: sheet.top + sd(30),
         };
-        draw_text_str(mem_dc, "● LIVE", &mut sh_live, DT_RIGHT.0 | DT_SINGLELINE.0);
+        draw_text_str(
+            mem_dc,
+            t(lang, Key::SettingsSpecLive),
+            &mut sh_live,
+            DT_RIGHT.0 | DT_SINGLELINE.0,
+        );
 
         let hr1 = RECT {
             left: sheet.left + sd(14),
@@ -4135,12 +4470,12 @@ unsafe fn paint_main_window(hwnd: HWND, hdc: HDC) {
             (s.cfg.opacity * 100.0).round() as i32
         );
         let audio_val = if s.cfg.mute_all_sounds {
-            "MUTED"
+            t(lang, Key::SettingsSpecAudioMuted)
         } else {
             match s.cfg.audio_sync_mode {
-                AudioSyncMode::Off => "OFF",
-                AudioSyncMode::MediaOnly => "MEDIA ONLY",
-                AudioSyncMode::AnyAudio => "ANY AUDIO",
+                AudioSyncMode::Off => t(lang, Key::SettingsSpecAudioOff),
+                AudioSyncMode::MediaOnly => t(lang, Key::SettingsSpecAudioMedia),
+                AudioSyncMode::AnyAudio => t(lang, Key::SettingsSpecAudioAny),
             }
         };
         let pomo_val = format!(
@@ -4152,14 +4487,14 @@ unsafe fn paint_main_window(hwnd: HWND, hdc: HDC) {
         );
 
         let rows: [(&str, &str); 8] = [
-            ("SKIN", &skin_val),
-            ("ACCESSORY", acc_val),
-            ("DESK PROP", prop_val),
-            ("KEYBOARD", kb_val),
-            ("LED MODE", led_val),
-            ("SCALE / OPAC", &scale_op_val),
-            ("AUDIO SYNC", audio_val),
-            ("POMODORO", &pomo_val),
+            (t(lang, Key::SettingsSpecSkin), &skin_val),
+            (t(lang, Key::SettingsSpecAccessory), acc_val),
+            (t(lang, Key::SettingsSpecDeskProp), prop_val),
+            (t(lang, Key::SettingsSpecKeyboard), kb_val),
+            (t(lang, Key::SettingsSpecLedMode), led_val),
+            (t(lang, Key::SettingsSpecScaleOpac), &scale_op_val),
+            (t(lang, Key::SettingsSpecAudioSync), audio_val),
+            (t(lang, Key::SettingsSpecPomodoro), &pomo_val),
         ];
 
         let mut ry = pv_rc.bottom + sd(12);
@@ -4219,9 +4554,12 @@ unsafe fn paint_main_window(hwnd: HWND, hdc: HDC) {
         let stamp_h = sd(28);
         let stamp_w = ((row_r - row_l) - sd(12)) / 3;
         let stamps = [
-            ("PET", s.cfg.petting_enabled),
-            ("TURBO", s.cfg.turbo_typing_enabled),
-            ("RHYTHM", s.cfg.daily_rhythm_enabled),
+            (t(lang, Key::SettingsStampPet), s.cfg.petting_enabled),
+            (t(lang, Key::SettingsStampTurbo), s.cfg.turbo_typing_enabled),
+            (
+                t(lang, Key::SettingsStampRhythm),
+                s.cfg.daily_rhythm_enabled,
+            ),
         ];
         for (i, (label, on)) in stamps.iter().enumerate() {
             let sx = row_l + (i as i32) * (stamp_w + sd(6));
@@ -4301,6 +4639,8 @@ unsafe extern "system" fn page_wnd_proc(
                 let is_status = ctrl == s.controls.lbl_hk_status;
                 if is_status {
                     SetTextColor(hdc, COL_RED);
+                } else if !IsWindowEnabled(ctrl).as_bool() {
+                    SetTextColor(hdc, COL_MUTED);
                 } else {
                     SetTextColor(hdc, COL_INK);
                 }
@@ -4390,6 +4730,143 @@ unsafe extern "system" fn settings_wnd_proc(
             }
             LRESULT(0)
         }
+        WM_DPICHANGED => {
+            let new_raw_dpi = ((wparam.0 >> 16) & 0xFFFF) as u32;
+            if new_raw_dpi == 0 {
+                return LRESULT(0);
+            }
+            let suggested = if lparam.0 != 0 {
+                Some(*(lparam.0 as *const RECT))
+            } else {
+                None
+            };
+            let mon = if let Some(ref sr) = suggested {
+                MonitorFromRect(sr, MONITOR_DEFAULTTONEAREST)
+            } else {
+                MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST)
+            };
+            let mut mi = MONITORINFO {
+                cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                ..Default::default()
+            };
+            let wa = if GetMonitorInfoW(mon, &mut mi).as_bool() {
+                mi.rcWork
+            } else {
+                RECT {
+                    left: 0,
+                    top: 0,
+                    right: 1920,
+                    bottom: 1080,
+                }
+            };
+            let style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
+            let mut nc_rect = RECT::default();
+            let _ = AdjustWindowRectExForDpi(
+                &mut nc_rect,
+                style,
+                false,
+                Default::default(),
+                new_raw_dpi,
+            );
+            let nc_w = nc_rect.right - nc_rect.left;
+            let nc_h = nc_rect.bottom - nc_rect.top;
+            let eff_dpi = compute_effective_dpi(
+                new_raw_dpi,
+                wa.right - wa.left,
+                wa.bottom - wa.top,
+                nc_w,
+                nc_h,
+            );
+            let client_w = scale_px(CLIENT_W_DIP, eff_dpi);
+            let client_h = scale_px(CLIENT_H_DIP, eff_dpi);
+            let win_w = client_w + nc_w;
+            let win_h = client_h + nc_h;
+            let mut cur_rc = RECT::default();
+            let _ = GetWindowRect(hwnd, &mut cur_rc);
+            let raw_x = suggested.map(|r| r.left).unwrap_or(cur_rc.left);
+            let raw_y = suggested.map(|r| r.top).unwrap_or(cur_rc.top);
+            let pos_x = raw_x.clamp(wa.left, (wa.right - win_w).max(wa.left));
+            let pos_y = raw_y.clamp(wa.top, (wa.bottom - win_h).max(wa.top));
+
+            let new_theme = ThemeGdi::create(eff_dpi);
+            let swapped = SETTINGS.with(|cell| {
+                let Ok(mut guard) = cell.try_borrow_mut() else {
+                    return None;
+                };
+                let s = guard.as_mut()?;
+                let old_theme = std::mem::replace(&mut s.theme, new_theme);
+                s.controls.dpi = eff_dpi;
+                Some((
+                    old_theme,
+                    s.layout_items.clone(),
+                    s.controls.pages[s.active_page.min(4)],
+                    s.controls.ctrl_pomo_chart,
+                    s.cfg.clone(),
+                    s.today_ymd.clone(),
+                ))
+            });
+            let Some((old_theme, layout_items, active_page, ctrl_pomo_chart, cfg, today_ymd)) =
+                swapped
+            else {
+                new_theme.destroy();
+                return LRESULT(0);
+            };
+
+            let _ = SetWindowPos(
+                hwnd,
+                HWND::default(),
+                pos_x,
+                pos_y,
+                win_w,
+                win_h,
+                SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+            let factor = eff_dpi as f32 / 96.0;
+            for item in &layout_items {
+                if let Some(ed) = item.buddy_ed {
+                    SendMessageW(item.hwnd, 0x0469, WPARAM(ed.0 as usize), LPARAM(0));
+                    continue;
+                }
+                let x = (item.x_dip * factor).round() as i32;
+                let y = (item.y_dip * factor).round() as i32;
+                let w = (item.w_dip * factor).round().max(1.0) as i32;
+                let h = if item.is_combo {
+                    scale_px(180, eff_dpi)
+                } else {
+                    (item.h_dip * factor).round().max(1.0) as i32
+                };
+                let _ = MoveWindow(item.hwnd, x, y, w, h, false);
+                if let Some(slot) = item.font {
+                    set_font(item.hwnd, new_theme.font(slot));
+                }
+            }
+            old_theme.destroy();
+
+            if !ctrl_pomo_chart.0.is_null() && IsWindow(ctrl_pomo_chart).as_bool() {
+                let mut rc = RECT::default();
+                if GetClientRect(ctrl_pomo_chart, &mut rc).is_ok() {
+                    let cw = (rc.right - rc.left).max(1) as u32;
+                    let ch = (rc.bottom - rc.top).max(1) as u32;
+                    let bars = build_pomodoro_7day_bars(&cfg.pomodoro_history, &today_ymd);
+                    let bgra = meomeo_render::render_pomodoro_chart_bgra(&bars, cw, ch, cfg.lang);
+                    SETTINGS.with(|cell| {
+                        if let Ok(mut guard) = cell.try_borrow_mut() {
+                            if let Some(s) = guard.as_mut() {
+                                s.pomo_chart_bgra = bgra;
+                                s.pomo_chart_w = cw;
+                                s.pomo_chart_h = ch;
+                            }
+                        }
+                    });
+                }
+            }
+
+            let _ = InvalidateRect(hwnd, None, true);
+            if !active_page.0.is_null() {
+                let _ = InvalidateRect(active_page, None, true);
+            }
+            LRESULT(0)
+        }
         WM_COMMAND => {
             if IS_SYNCING_UI.with(Cell::get) {
                 return LRESULT(0);
@@ -4458,6 +4935,11 @@ unsafe extern "system" fn settings_wnd_proc(
                     read_updown(c.ud_gentle_nudge_mins, 15, 180)
                         .map(|v| AppCommand::SetGentleNudgeMinutes(v as u16))
                 }
+                (ID_ED_GENTLE_NUDGE_MINS, EN_KILLFOCUS) => {
+                    let v = read_edit_clamped(c.ed_gentle_nudge_mins, 15, 180, 50);
+                    sync_edit_and_updown(c.ed_gentle_nudge_mins, c.ud_gentle_nudge_mins, v);
+                    Some(AppCommand::SetGentleNudgeMinutes(v as u16))
+                }
                 (ID_CB_SKIN, CBN_SELCHANGE) => {
                     let idx = combo_sel(c.cb_skin);
                     if idx < BUILTIN_SKINS.len() {
@@ -4517,6 +4999,11 @@ unsafe extern "system" fn settings_wnd_proc(
                 (ID_ED_TURBO_KPM, EN_CHANGE) => {
                     read_updown(c.ud_turbo_kpm, 100, 500).map(AppCommand::SetTurboKpmThreshold)
                 }
+                (ID_ED_TURBO_KPM, EN_KILLFOCUS) => {
+                    let v = read_edit_clamped(c.ed_turbo_kpm, 100, 500, 200);
+                    sync_edit_and_updown(c.ed_turbo_kpm, c.ud_turbo_kpm, v);
+                    Some(AppCommand::SetTurboKpmThreshold(v))
+                }
                 (ID_BTN_OPEN_SKINS, BN_CLICKED) => Some(AppCommand::OpenSkinsFolder),
                 (ID_BTN_CREATE_TEMPLATE, BN_CLICKED) => Some(AppCommand::CreateSkinTemplate),
                 (ID_BTN_RELOAD_SKINS, BN_CLICKED) => Some(AppCommand::ReloadCustomSkins),
@@ -4564,6 +5051,35 @@ unsafe extern "system" fn settings_wnd_proc(
                     } else {
                         None
                     }
+                }
+                (
+                    ID_ED_POMO_FOCUS | ID_ED_POMO_SHORT | ID_ED_POMO_LONG | ID_ED_POMO_SESSIONS,
+                    EN_KILLFOCUS,
+                ) => {
+                    let focus = read_edit_clamped(c.ed_pomo_focus, 1, 120, 25);
+                    let short_break = read_edit_clamped(c.ed_pomo_short, 1, 60, 5);
+                    let long_break = read_edit_clamped(c.ed_pomo_long, 1, 90, 15);
+                    let sessions = read_edit_clamped(c.ed_pomo_sessions, 1, 12, 4);
+                    match id {
+                        ID_ED_POMO_FOCUS => {
+                            sync_edit_and_updown(c.ed_pomo_focus, c.ud_pomo_focus, focus);
+                        }
+                        ID_ED_POMO_SHORT => {
+                            sync_edit_and_updown(c.ed_pomo_short, c.ud_pomo_short, short_break);
+                        }
+                        ID_ED_POMO_LONG => {
+                            sync_edit_and_updown(c.ed_pomo_long, c.ud_pomo_long, long_break);
+                        }
+                        _ => {
+                            sync_edit_and_updown(c.ed_pomo_sessions, c.ud_pomo_sessions, sessions);
+                        }
+                    }
+                    Some(AppCommand::SetPomodoroCustom {
+                        focus,
+                        short_break,
+                        long_break,
+                        sessions,
+                    })
                 }
                 (ID_CHK_POMO_AUTOREPEAT, BN_CLICKED) => Some(AppCommand::TogglePomodoroAutoRepeat),
                 (ID_CHK_POMO_SOUND, BN_CLICKED) => Some(AppCommand::TogglePomodoroSound),
@@ -4717,13 +5233,27 @@ mod tests {
     unsafe fn dummy_cmd(_cmd: AppCommand) {}
 
     #[test]
+    fn test_compute_effective_dpi_clamps_small_work_area() {
+        assert_eq!(compute_effective_dpi(96, 1920, 1040, 16, 39), 96);
+        assert_eq!(compute_effective_dpi(120, 1920, 1040, 20, 48), 120);
+        // 1366x768 @ 125% (work_h ~ 720): 610*1.25=763 overflows 720, so effective DPI scales down to fit
+        let eff = compute_effective_dpi(120, 1366, 720, 20, 48);
+        assert!((72..120).contains(&eff));
+        assert!(scale_px(CLIENT_H_DIP, eff) + 48 <= 720 - 16);
+    }
+
+    #[test]
     fn test_settings_window_lifecycle_and_pages() {
-        use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+        use windows::Win32::System::Threading::{
+            GetCurrentProcess, GetGuiResources, GR_GDIOBJECTS,
+        };
         use windows::Win32::UI::WindowsAndMessaging::{DispatchMessageW, PeekMessageW, PM_REMOVE};
 
         unsafe {
-            let hinst: HINSTANCE = GetModuleHandleW(None).unwrap_or_default().into();
-            let snap = SettingsSnapshot {
+            let hinst: HINSTANCE = windows::Win32::System::LibraryLoader::GetModuleHandleW(None)
+                .unwrap_or_default()
+                .into();
+            let mut snap = SettingsSnapshot {
                 cfg: Config::default(),
                 custom_skin_names: vec![],
                 active_custom_palette: None,
@@ -4738,22 +5268,78 @@ mod tests {
                 }
             };
 
-            for cycle in 0..3 {
+            // Warm up once so OS one-time GDI caches stabilize
+            open_or_focus(hinst, HWND::default(), &snap, dummy_cmd);
+            pump();
+            close_if_open();
+            pump();
+
+            let proc_handle = GetCurrentProcess();
+            let gdi_baseline = GetGuiResources(proc_handle, GR_GDIOBJECTS);
+
+            for cycle in 0..10 {
                 open_or_focus(hinst, HWND::default(), &snap, dummy_cmd);
-                assert!(active_hwnd().is_some());
+                let shwnd = active_hwnd().expect("settings hwnd");
                 if cycle == 0 {
                     for p in 0..5 {
                         switch_page(p);
                         sync_from_snapshot(&snap);
                         pump();
                     }
-                } else {
-                    pump();
+                    // Verify dependent controls disable/enable cleanly (F04.2)
+                    snap.cfg.petting_enabled = false;
+                    snap.cfg.audio_sync_mode = AudioSyncMode::Off;
+                    sync_from_snapshot(&snap);
+                    SETTINGS.with(|cell| {
+                        let guard = cell.borrow();
+                        let s = guard.as_ref().unwrap();
+                        assert!(!IsWindowEnabled(s.controls.chk_petting_sound).as_bool());
+                        assert!(!IsWindowEnabled(s.controls.chk_beat_visuals).as_bool());
+                        assert!(!IsWindowEnabled(s.controls.cb_beat_sens).as_bool());
+                    });
+                    // Verify EN_KILLFOCUS clamps out-of-range numeric text (F04.2)
+                    let (p0, ed_nudge) = SETTINGS.with(|cell| {
+                        let guard = cell.borrow();
+                        let s = guard.as_ref().unwrap();
+                        (s.controls.pages[0], s.controls.ed_gentle_nudge_mins)
+                    });
+                    set_text(ed_nudge, "999");
+                    let _ = SendMessageW(
+                        p0,
+                        WM_COMMAND,
+                        WPARAM(
+                            ((EN_KILLFOCUS as usize) << 16) | (ID_ED_GENTLE_NUDGE_MINS as usize),
+                        ),
+                        LPARAM(ed_nudge.0 as isize),
+                    );
+                    assert_eq!(read_edit_clamped(ed_nudge, 15, 180, 0), 180);
                 }
+                // Exercise dynamic WM_DPICHANGED across 144 -> 96 -> 120 DPI (F04.1)
+                for dpi_val in [144usize, 96, 120] {
+                    let r = RECT {
+                        left: 40,
+                        top: 40,
+                        right: 960,
+                        bottom: 700,
+                    };
+                    let _ = SendMessageW(
+                        shwnd,
+                        WM_DPICHANGED,
+                        WPARAM((dpi_val << 16) | dpi_val),
+                        LPARAM(&r as *const RECT as isize),
+                    );
+                }
+                pump();
                 close_if_open();
                 pump();
                 assert!(active_hwnd().is_none());
             }
+
+            let gdi_after = GetGuiResources(proc_handle, GR_GDIOBJECTS);
+            assert_eq!(
+                gdi_after, gdi_baseline,
+                "GDI object leak detected across 10 DPI+page cycles: before={gdi_baseline}, after={gdi_after}"
+            );
         }
     }
 }

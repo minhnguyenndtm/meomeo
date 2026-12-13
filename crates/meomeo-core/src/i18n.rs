@@ -166,6 +166,48 @@ pub enum Key {
     MuteAllSounds,
     FirstRunTitle,
     FirstRunBody,
+    SettingsVersionLedger,
+    SettingsWorkspace,
+    SettingsStorageTagPortable,
+    SettingsStorageTagAppData,
+    SettingsStorageTagFallback,
+    SettingsPillScale,
+    SettingsPillMuted,
+    SettingsPillAudioSync,
+    SettingsPillStreak,
+    SettingsCardDisplay,
+    SettingsCardIdleSystem,
+    SettingsCardLivingPet,
+    SettingsCardCatDesk,
+    SettingsCardEffectsTurbo,
+    SettingsCardCustomSkins,
+    SettingsCardSyncMode,
+    SettingsCardBeatSound,
+    SettingsCardTimerConfig,
+    SettingsCardLedger7Day,
+    SettingsCardGlobalShortcuts,
+    SettingsSpecSheetTitle,
+    SettingsSpecLive,
+    SettingsSpecSkin,
+    SettingsSpecAccessory,
+    SettingsSpecDeskProp,
+    SettingsSpecKeyboard,
+    SettingsSpecLedMode,
+    SettingsSpecScaleOpac,
+    SettingsSpecAudioSync,
+    SettingsSpecPomodoro,
+    SettingsSpecAudioMuted,
+    SettingsSpecAudioOff,
+    SettingsSpecAudioMedia,
+    SettingsSpecAudioAny,
+    SettingsStampPet,
+    SettingsStampTurbo,
+    SettingsStampRhythm,
+    ConfigRecoveredTitle,
+    ConfigRecoveredBody,
+    HotkeyStartupConflictTitle,
+    HotkeyStartupConflictBody,
+    UpdateAlreadyChecking,
 }
 
 pub fn t(lang: Lang, key: Key) -> &'static str {
@@ -534,6 +576,157 @@ pub fn t(lang: Lang, key: Key) -> &'static str {
         }
         (Lang::En, Key::FirstRunBody) => {
             "Right-click the cat or tray icon for Settings. Press Ctrl+Alt+Shift+M to toggle Click-Through."
+        }
+        (Lang::Vi, Key::SettingsVersionLedger) => "SỔ TAY",
+        (Lang::En, Key::SettingsVersionLedger) => "LEDGER",
+        (Lang::Vi, Key::SettingsWorkspace) => "KHÔNG GIAN",
+        (Lang::En, Key::SettingsWorkspace) => "WORKSPACE",
+        (Lang::Vi, Key::SettingsStorageTagPortable) => "DI ĐỘNG",
+        (Lang::En, Key::SettingsStorageTagPortable) => "PORTABLE",
+        (Lang::Vi, Key::SettingsStorageTagAppData) => "APPDATA",
+        (Lang::En, Key::SettingsStorageTagAppData) => "APPDATA",
+        (Lang::Vi, Key::SettingsStorageTagFallback) => "DỰ PHÒNG",
+        (Lang::En, Key::SettingsStorageTagFallback) => "FALLBACK",
+        (Lang::Vi, Key::SettingsPillScale) => "TỶ LỆ",
+        (Lang::En, Key::SettingsPillScale) => "SCALE",
+        (Lang::Vi, Key::SettingsPillMuted) => "TẮT TIẾNG",
+        (Lang::En, Key::SettingsPillMuted) => "MUTED",
+        (Lang::Vi, Key::SettingsPillAudioSync) => "ĐỒNG BỘ NHẠC",
+        (Lang::En, Key::SettingsPillAudioSync) => "AUDIO SYNC",
+        (Lang::Vi, Key::SettingsPillStreak) => "CHUỖI",
+        (Lang::En, Key::SettingsPillStreak) => "STREAK",
+        (Lang::Vi, Key::SettingsCardDisplay) => "HIỂN THỊ",
+        (Lang::En, Key::SettingsCardDisplay) => "DISPLAY",
+        (Lang::Vi, Key::SettingsCardIdleSystem) => "RẢNH & HỆ THỐNG",
+        (Lang::En, Key::SettingsCardIdleSystem) => "IDLE & SYSTEM",
+        (Lang::Vi, Key::SettingsCardLivingPet) => "THÚ CƯNG SỐNG ĐỘNG",
+        (Lang::En, Key::SettingsCardLivingPet) => "LIVING PET",
+        (Lang::Vi, Key::SettingsCardCatDesk) => "MÈO & BÀN LÀM VIỆC",
+        (Lang::En, Key::SettingsCardCatDesk) => "CAT & DESK",
+        (Lang::Vi, Key::SettingsCardEffectsTurbo) => "HIỆU ỨNG & TURBO",
+        (Lang::En, Key::SettingsCardEffectsTurbo) => "EFFECTS & TURBO",
+        (Lang::Vi, Key::SettingsCardCustomSkins) => "SKIN TÙY CHỈNH",
+        (Lang::En, Key::SettingsCardCustomSkins) => "CUSTOM SKINS",
+        (Lang::Vi, Key::SettingsCardSyncMode) => "CHẾ ĐỘ ĐỒNG BỘ",
+        (Lang::En, Key::SettingsCardSyncMode) => "SYNC MODE",
+        (Lang::Vi, Key::SettingsCardBeatSound) => "NHỊP & ÂM THANH",
+        (Lang::En, Key::SettingsCardBeatSound) => "BEAT & SOUND",
+        (Lang::Vi, Key::SettingsCardTimerConfig) => "CẤU HÌNH HẸN GIỜ",
+        (Lang::En, Key::SettingsCardTimerConfig) => "TIMER CONFIG",
+        (Lang::Vi, Key::SettingsCardLedger7Day) => "SỔ CÁI 7 NGÀY",
+        (Lang::En, Key::SettingsCardLedger7Day) => "7-DAY LEDGER",
+        (Lang::Vi, Key::SettingsCardGlobalShortcuts) => "PHÍM TẮT TOÀN CỤC",
+        (Lang::En, Key::SettingsCardGlobalShortcuts) => "GLOBAL SHORTCUTS",
+        (Lang::Vi, Key::SettingsSpecSheetTitle) => "HỒ SƠ MÈO",
+        (Lang::En, Key::SettingsSpecSheetTitle) => "CAT SPEC SHEET",
+        (Lang::Vi, Key::SettingsSpecLive) => "● TRỰC TIẾP",
+        (Lang::En, Key::SettingsSpecLive) => "● LIVE",
+        (Lang::Vi, Key::SettingsSpecSkin) => "SKIN",
+        (Lang::En, Key::SettingsSpecSkin) => "SKIN",
+        (Lang::Vi, Key::SettingsSpecAccessory) => "PHỤ KIỆN",
+        (Lang::En, Key::SettingsSpecAccessory) => "ACCESSORY",
+        (Lang::Vi, Key::SettingsSpecDeskProp) => "VẬT DỤNG",
+        (Lang::En, Key::SettingsSpecDeskProp) => "DESK PROP",
+        (Lang::Vi, Key::SettingsSpecKeyboard) => "BÀN PHÍM",
+        (Lang::En, Key::SettingsSpecKeyboard) => "KEYBOARD",
+        (Lang::Vi, Key::SettingsSpecLedMode) => "ĐÈN LED",
+        (Lang::En, Key::SettingsSpecLedMode) => "LED MODE",
+        (Lang::Vi, Key::SettingsSpecScaleOpac) => "CỠ / MỜ",
+        (Lang::En, Key::SettingsSpecScaleOpac) => "SCALE / OPAC",
+        (Lang::Vi, Key::SettingsSpecAudioSync) => "ÂM THANH",
+        (Lang::En, Key::SettingsSpecAudioSync) => "AUDIO SYNC",
+        (Lang::Vi, Key::SettingsSpecPomodoro) => "POMODORO",
+        (Lang::En, Key::SettingsSpecPomodoro) => "POMODORO",
+        (Lang::Vi, Key::SettingsSpecAudioMuted) => "TẮT TIẾNG",
+        (Lang::En, Key::SettingsSpecAudioMuted) => "MUTED",
+        (Lang::Vi, Key::SettingsSpecAudioOff) => "TẮT",
+        (Lang::En, Key::SettingsSpecAudioOff) => "OFF",
+        (Lang::Vi, Key::SettingsSpecAudioMedia) => "CHỈ MEDIA",
+        (Lang::En, Key::SettingsSpecAudioMedia) => "MEDIA ONLY",
+        (Lang::Vi, Key::SettingsSpecAudioAny) => "MỌI ÂM THANH",
+        (Lang::En, Key::SettingsSpecAudioAny) => "ANY AUDIO",
+        (Lang::Vi, Key::SettingsStampPet) => "VUỐT",
+        (Lang::En, Key::SettingsStampPet) => "PET",
+        (Lang::Vi, Key::SettingsStampTurbo) => "TURBO",
+        (Lang::En, Key::SettingsStampTurbo) => "TURBO",
+        (Lang::Vi, Key::SettingsStampRhythm) => "NHỊP NGÀY",
+        (Lang::En, Key::SettingsStampRhythm) => "RHYTHM",
+        (Lang::Vi, Key::ConfigRecoveredTitle) => "Đã khôi phục cấu hình",
+        (Lang::En, Key::ConfigRecoveredTitle) => "Config recovered",
+        (Lang::Vi, Key::ConfigRecoveredBody) => {
+            "Tệp config.toml gặp lỗi và đã được khôi phục từ bản dự phòng (.bak)."
+        }
+        (Lang::En, Key::ConfigRecoveredBody) => {
+            "config.toml was corrupted and restored from backup (.bak)."
+        }
+        (Lang::Vi, Key::HotkeyStartupConflictTitle) => "Xung đột phím tắt",
+        (Lang::En, Key::HotkeyStartupConflictTitle) => "Shortcut conflict",
+        (Lang::Vi, Key::HotkeyStartupConflictBody) => {
+            "Một số phím tắt toàn cục đang bị ứng dụng khác chiếm. Mở Cài đặt -> Phím tắt để đổi."
+        }
+        (Lang::En, Key::HotkeyStartupConflictBody) => {
+            "Some global shortcuts are in use by another app. Open Settings -> Hotkeys to change them."
+        }
+        (Lang::Vi, Key::UpdateAlreadyChecking) => "Đang kiểm tra hoặc tải bản cập nhật...",
+        (Lang::En, Key::UpdateAlreadyChecking) => {
+            "An update check or download is already in progress."
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_and_notification_i18n_keys_are_non_empty() {
+        let keys = [
+            Key::SettingsVersionLedger,
+            Key::SettingsWorkspace,
+            Key::SettingsStorageTagPortable,
+            Key::SettingsStorageTagAppData,
+            Key::SettingsStorageTagFallback,
+            Key::SettingsPillScale,
+            Key::SettingsPillMuted,
+            Key::SettingsPillAudioSync,
+            Key::SettingsPillStreak,
+            Key::SettingsCardDisplay,
+            Key::SettingsCardIdleSystem,
+            Key::SettingsCardLivingPet,
+            Key::SettingsCardCatDesk,
+            Key::SettingsCardEffectsTurbo,
+            Key::SettingsCardCustomSkins,
+            Key::SettingsCardSyncMode,
+            Key::SettingsCardBeatSound,
+            Key::SettingsCardTimerConfig,
+            Key::SettingsCardLedger7Day,
+            Key::SettingsCardGlobalShortcuts,
+            Key::SettingsSpecSheetTitle,
+            Key::SettingsSpecLive,
+            Key::SettingsSpecSkin,
+            Key::SettingsSpecAccessory,
+            Key::SettingsSpecDeskProp,
+            Key::SettingsSpecKeyboard,
+            Key::SettingsSpecLedMode,
+            Key::SettingsSpecScaleOpac,
+            Key::SettingsSpecAudioSync,
+            Key::SettingsSpecPomodoro,
+            Key::SettingsSpecAudioMuted,
+            Key::SettingsSpecAudioOff,
+            Key::SettingsSpecAudioMedia,
+            Key::SettingsSpecAudioAny,
+            Key::SettingsStampPet,
+            Key::SettingsStampTurbo,
+            Key::SettingsStampRhythm,
+            Key::ConfigRecoveredTitle,
+            Key::ConfigRecoveredBody,
+            Key::HotkeyStartupConflictTitle,
+            Key::HotkeyStartupConflictBody,
+            Key::UpdateAlreadyChecking,
+        ];
+        for key in keys {
+            assert!(!t(Lang::Vi, key).is_empty(), "empty Vi for {key:?}");
+            assert!(!t(Lang::En, key).is_empty(), "empty En for {key:?}");
         }
     }
 }

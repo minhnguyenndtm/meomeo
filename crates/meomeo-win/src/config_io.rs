@@ -8,9 +8,12 @@ use meomeo_core::{load_custom_skins_from_dir, Config, CustomPalette, Lang};
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Globalization::GetUserDefaultUILanguage;
+use windows::Win32::Storage::FileSystem::{
+    MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
+};
 use windows::Win32::System::Registry::{
     RegCloseKey, RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW, HKEY,
-    HKEY_CURRENT_USER, KEY_READ, KEY_WRITE, REG_SZ,
+    HKEY_CURRENT_USER, KEY_READ, KEY_WRITE, REG_EXPAND_SZ, REG_SZ, REG_VALUE_TYPE,
 };
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::UI::Shell::ShellExecuteW;
@@ -33,11 +36,12 @@ pub struct DataPaths {
 
 static DATA_PATHS: OnceLock<DataPaths> = OnceLock::new();
 
+fn default_appdata_dir_with(appdata: Option<PathBuf>, temp: PathBuf) -> PathBuf {
+    appdata.unwrap_or(temp).join("MeoMeo")
+}
+
 fn default_appdata_dir() -> PathBuf {
-    let base = env::var_os("APPDATA")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| env::temp_dir().join("MeoMeo"));
-    base.join("MeoMeo")
+    default_appdata_dir_with(env::var_os("APPDATA").map(PathBuf::from), env::temp_dir())
 }
 
 fn is_dir_writable(dir: &Path) -> bool {
@@ -194,7 +198,6 @@ pub fn default_system_lang() -> Lang {
 pub struct LoadedConfig {
     pub cfg: Config,
     pub is_first_run: bool,
-    #[allow(dead_code)]
     pub recovered_from_backup: bool,
 }
 
@@ -248,8 +251,13 @@ pub fn load_config_with_status() -> LoadedConfig {
     loaded
 }
 
-pub fn save_config(cfg: &Config) {
-    let _ = save_config_to_path(cfg, &config_path());
+pub fn save_config(cfg: &Config) -> bool {
+    let path = config_path();
+    let ok = save_config_to_path(cfg, &path);
+    if !ok {
+        eprintln!("meomeo: failed to save config at {}", path.display());
+    }
+    ok
 }
 
 fn write_verified_temp(path: &Path, contents: &str) -> std::io::Result<()> {
@@ -259,7 +267,31 @@ fn write_verified_temp(path: &Path, contents: &str) -> std::io::Result<()> {
     file.sync_all()
 }
 
+fn to_wide_path(p: &Path) -> Vec<u16> {
+    use std::os::windows::ffi::OsStrExt;
+    let mut w: Vec<u16> = p.as_os_str().encode_wide().collect();
+    w.push(0);
+    w
+}
+
 fn replace_file_atomic(src: &Path, dst: &Path) -> bool {
+    let src_w = to_wide_path(src);
+    let dst_w = to_wide_path(dst);
+    for attempt in 0..3 {
+        let moved = unsafe {
+            MoveFileExW(
+                PCWSTR(src_w.as_ptr()),
+                PCWSTR(dst_w.as_ptr()),
+                MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+            )
+        };
+        if moved.is_ok() {
+            return true;
+        }
+        if attempt < 2 {
+            std::thread::sleep(std::time::Duration::from_millis(15));
+        }
+    }
     if fs::rename(src, dst).is_ok() {
         return true;
     }
@@ -311,15 +343,81 @@ pub fn cleanup_old_exe() {
     }
 }
 
+pub(crate) fn extract_exe_from_run_cmd(raw: &str) -> &str {
+    let s = raw.trim();
+    if let Some(rest) = s.strip_prefix('"') {
+        return rest.split('"').next().unwrap_or("").trim();
+    }
+    if let Some(idx) = s.to_ascii_lowercase().find(".exe") {
+        let end = idx + 4;
+        if s.len() == end || s[end..].starts_with(char::is_whitespace) {
+            return &s[..end];
+        }
+    }
+    s
+}
+
+pub(crate) fn run_value_matches_exe(reg_value: &str, current_exe: &Path) -> bool {
+    let reg_exe = extract_exe_from_run_cmd(reg_value);
+    if reg_exe.is_empty() {
+        return false;
+    }
+    let cur = current_exe.to_string_lossy();
+    reg_exe.eq_ignore_ascii_case(&cur)
+}
+
 pub fn is_launch_at_login_enabled() -> bool {
+    let Ok(cur_exe) = env::current_exe() else {
+        return false;
+    };
     unsafe {
         let mut hkey = HKEY::default();
         if RegOpenKeyExW(HKEY_CURRENT_USER, RUN_SUBKEY, 0, KEY_READ, &mut hkey).is_err() {
             return false;
         }
-        let exists = RegQueryValueExW(hkey, RUN_VALUE, None, None, None, None).is_ok();
+        let mut byte_len = 0u32;
+        let mut val_type = REG_VALUE_TYPE::default();
+        let query_ok = RegQueryValueExW(
+            hkey,
+            RUN_VALUE,
+            None,
+            Some(&mut val_type),
+            None,
+            Some(&mut byte_len),
+        )
+        .is_ok();
+        let matched = if query_ok
+            && (val_type == REG_SZ || val_type == REG_EXPAND_SZ)
+            && (2..=8192).contains(&byte_len)
+        {
+            let mut buf = vec![0u8; byte_len as usize];
+            if RegQueryValueExW(
+                hkey,
+                RUN_VALUE,
+                None,
+                Some(&mut val_type),
+                Some(buf.as_mut_ptr()),
+                Some(&mut byte_len),
+            )
+            .is_ok()
+            {
+                let wide: Vec<u16> = buf[..byte_len as usize]
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|&c| u16::from_le_bytes(c))
+                    .take_while(|&u| u != 0)
+                    .collect();
+                let val_str = String::from_utf16_lossy(&wide);
+                run_value_matches_exe(&val_str, &cur_exe)
+            } else {
+                false
+            }
+        } else {
+            false
+        };
         let _ = RegCloseKey(hkey);
-        exists
+        matched
     }
 }
 
@@ -545,5 +643,36 @@ mod tests {
         assert_eq!(upgraded.cfg.lang, Lang::Vi);
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn default_appdata_fallback_does_not_double_meomeo_dir() {
+        let temp = PathBuf::from(r"C:\Temp");
+        assert_eq!(
+            default_appdata_dir_with(None, temp),
+            PathBuf::from(r"C:\Temp\MeoMeo")
+        );
+        assert_eq!(
+            default_appdata_dir_with(
+                Some(PathBuf::from(r"C:\Users\Test\AppData\Roaming")),
+                PathBuf::from(r"C:\Temp"),
+            ),
+            PathBuf::from(r"C:\Users\Test\AppData\Roaming\MeoMeo")
+        );
+    }
+
+    #[test]
+    fn launch_at_login_matches_only_current_exe_path() {
+        let cur = Path::new(r"C:\Tools\MeoMeo\meomeo.exe");
+        assert!(run_value_matches_exe(
+            r#""C:\Tools\MeoMeo\meomeo.exe" --portable"#,
+            cur
+        ));
+        assert!(run_value_matches_exe(r#"c:\tools\meomeo\meomeo.exe"#, cur));
+        assert!(!run_value_matches_exe(
+            r#""D:\Other\meomeo.exe" --portable"#,
+            cur
+        ));
+        assert!(!run_value_matches_exe("", cur));
     }
 }

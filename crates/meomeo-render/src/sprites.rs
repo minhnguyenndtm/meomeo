@@ -282,6 +282,8 @@ pub struct SkinnedAtlasCache {
     roam_key: Option<SkinKey>,
     desk_premul: Vec<u8>,
     roam_premul: Vec<u8>,
+    #[cfg(test)]
+    desk_bake_count: usize,
 }
 
 impl Default for SkinnedAtlasCache {
@@ -297,6 +299,8 @@ impl SkinnedAtlasCache {
             roam_key: None,
             desk_premul: Vec::new(),
             roam_premul: Vec::new(),
+            #[cfg(test)]
+            desk_bake_count: 0,
         }
     }
 
@@ -338,7 +342,12 @@ impl SkinnedAtlasCache {
         }
     }
 
-    pub fn ensure(&mut self, skin: SkinId, custom: Option<&CustomPalette>, theme: KeyboardTheme) {
+    pub fn ensure_desk(
+        &mut self,
+        skin: SkinId,
+        custom: Option<&CustomPalette>,
+        theme: KeyboardTheme,
+    ) {
         let skin_key = SkinKey {
             skin,
             custom: custom.copied(),
@@ -346,11 +355,32 @@ impl SkinnedAtlasCache {
         if self.desk_key != Some((skin_key, theme)) {
             Self::bake_desk_sheet(desk_sheet(), &mut self.desk_premul, skin, custom, theme);
             self.desk_key = Some((skin_key, theme));
+            #[cfg(test)]
+            {
+                self.desk_bake_count += 1;
+            }
         }
+    }
+
+    pub fn ensure_roam(&mut self, skin: SkinId, custom: Option<&CustomPalette>) {
+        let skin_key = SkinKey {
+            skin,
+            custom: custom.copied(),
+        };
         if self.roam_key != Some(skin_key) {
             Self::bake_roam_sheet(roam_sheet(), &mut self.roam_premul, skin, custom);
             self.roam_key = Some(skin_key);
         }
+    }
+
+    pub fn ensure(&mut self, skin: SkinId, custom: Option<&CustomPalette>, theme: KeyboardTheme) {
+        self.ensure_desk(skin, custom, theme);
+        self.ensure_roam(skin, custom);
+    }
+
+    #[cfg(test)]
+    pub fn desk_bake_count(&self) -> usize {
+        self.desk_bake_count
     }
 
     #[inline]

@@ -70,6 +70,38 @@ fn query_smtc_playing(
     Ok(false)
 }
 
+#[derive(Debug, Default)]
+pub(crate) struct SmtcBackoff {
+    retry_after: Option<Instant>,
+    fail_count: u32,
+}
+
+impl SmtcBackoff {
+    pub(crate) fn can_poll(&self, now: Instant) -> bool {
+        self.retry_after.is_none_or(|t| now >= t)
+    }
+
+    pub(crate) fn record_success(&mut self) {
+        self.fail_count = 0;
+        self.retry_after = None;
+    }
+
+    pub(crate) fn record_failure(&mut self, now: Instant) {
+        self.fail_count = self.fail_count.saturating_add(1);
+        let delay_secs = match self.fail_count {
+            1 => 5,
+            2 => 15,
+            _ => 60,
+        };
+        self.retry_after = Some(now + Duration::from_secs(delay_secs));
+    }
+
+    pub(crate) fn reset(&mut self) {
+        self.fail_count = 0;
+        self.retry_after = None;
+    }
+}
+
 #[derive(Clone)]
 pub struct AudioMonitorHandle {
     is_active: Arc<AtomicBool>,
@@ -121,7 +153,8 @@ pub fn spawn_audio_monitor(initial_mode: AudioSyncMode) -> AudioMonitorHandle {
             let _com_guard = ComGuard(CoInitializeEx(None, COINIT_MULTITHREADED).is_ok());
             let mut meter: Option<IAudioMeterInformation> = None;
             let mut smtc_mgr: Option<GlobalSystemMediaTransportControlsSessionManager> = None;
-            let mut smtc_available = true;
+            let mut smtc_backoff = SmtcBackoff::default();
+            let mut prev_mode = AudioSyncMode::Off;
             let mut last_meter_refresh = Instant::now() - Duration::from_secs(15);
             let mut last_smtc_poll = Instant::now() - Duration::from_secs(2);
             let mut cached_smtc_playing = false;
@@ -133,6 +166,13 @@ pub fn spawn_audio_monitor(initial_mode: AudioSyncMode) -> AudioMonitorHandle {
 
             loop {
                 let mode = AudioSyncMode::from_u8(mode_bg.load(Ordering::Relaxed));
+                if mode != prev_mode {
+                    if mode == AudioSyncMode::MediaOnly {
+                        smtc_backoff.reset();
+                        last_smtc_poll = Instant::now() - Duration::from_secs(2);
+                    }
+                    prev_mode = mode;
+                }
                 if mode == AudioSyncMode::Off {
                     is_active_state = false;
                     above_since = None;
@@ -141,6 +181,7 @@ pub fn spawn_audio_monitor(initial_mode: AudioSyncMode) -> AudioMonitorHandle {
                     cached_smtc_playing = false;
                     meter = None;
                     smtc_mgr = None;
+                    smtc_backoff.reset();
 
                     active_bg.store(false, Ordering::Relaxed);
                     smtc_bg.store(false, Ordering::Relaxed);
@@ -170,24 +211,29 @@ pub fn spawn_audio_monitor(initial_mode: AudioSyncMode) -> AudioMonitorHandle {
                     }
                 };
 
-                if mode == AudioSyncMode::MediaOnly && smtc_available {
-                    if now.duration_since(last_smtc_poll) >= Duration::from_millis(500) {
+                if mode == AudioSyncMode::MediaOnly {
+                    if smtc_backoff.can_poll(now)
+                        && now.duration_since(last_smtc_poll) >= Duration::from_millis(500)
+                    {
                         last_smtc_poll = now;
                         let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                             query_smtc_playing(&mut smtc_mgr)
                         }));
                         match res {
-                            Ok(Ok(playing)) => cached_smtc_playing = playing,
+                            Ok(Ok(playing)) => {
+                                cached_smtc_playing = playing;
+                                smtc_backoff.record_success();
+                            }
                             Ok(Err(())) => {
                                 cached_smtc_playing = false;
                                 if smtc_mgr.is_none() {
-                                    smtc_available = false;
+                                    smtc_backoff.record_failure(now);
                                 }
                             }
                             Err(_) => {
                                 cached_smtc_playing = false;
-                                smtc_available = false;
                                 smtc_mgr = None;
+                                smtc_backoff.record_failure(now);
                             }
                         }
                     }
@@ -280,5 +326,36 @@ pub fn spawn_audio_monitor(initial_mode: AudioSyncMode) -> AudioMonitorHandle {
         seq,
         mode: mode_atom,
         notifier,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn smtc_backoff_schedules_and_recovers() {
+        let t0 = Instant::now();
+        let mut b = SmtcBackoff::default();
+        assert!(b.can_poll(t0));
+
+        b.record_failure(t0);
+        assert!(!b.can_poll(t0 + Duration::from_secs(4)));
+        assert!(b.can_poll(t0 + Duration::from_secs(5)));
+
+        let t1 = t0 + Duration::from_secs(5);
+        b.record_failure(t1);
+        assert!(!b.can_poll(t1 + Duration::from_secs(14)));
+        assert!(b.can_poll(t1 + Duration::from_secs(15)));
+
+        let t2 = t1 + Duration::from_secs(15);
+        b.record_failure(t2);
+        assert!(!b.can_poll(t2 + Duration::from_secs(59)));
+        assert!(b.can_poll(t2 + Duration::from_secs(60)));
+
+        // Reset restores immediate polling (e.g. mode toggled back to MediaOnly)
+        b.record_failure(t2 + Duration::from_secs(60));
+        b.reset();
+        assert!(b.can_poll(t2 + Duration::from_secs(60)));
     }
 }

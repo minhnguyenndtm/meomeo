@@ -677,13 +677,9 @@ impl Renderer {
 
         if draw_cat {
             if opts.show_key_popups {
-                draw_desk_key_popups(pixmap, popups, tf);
+                draw_desk_key_popups(pixmap, popups, opts.desk_flip_horizontal, tf);
             }
-            let bubble_anchor = if matches!(bubble, BubbleKind::MusicNote) {
-                (242.0, 78.0)
-            } else {
-                (246.0, 94.0)
-            };
+            let bubble_anchor = desk_bubble_anchor(bubble, opts.desk_flip_horizontal);
             draw_bubble(pixmap, bubble, bubble_phase, bubble_anchor, tf);
         }
         if opts.show_kpm_badge {
@@ -709,8 +705,7 @@ impl Renderer {
         pixel_scale: f32,
     ) -> Option<&Pixmap> {
         let (w, h) = checked_canvas_dims(ROAM_CANVAS_W, ROAM_CANVAS_H, pixel_scale)?;
-        self.atlas_cache
-            .ensure(skin, custom_palette, KeyboardTheme::Dark);
+        self.atlas_cache.ensure_roam(skin, custom_palette);
 
         let roam_sheet_w = roam_sheet().width;
         let roam_premul = self.atlas_cache.roam_premul();
@@ -1040,7 +1035,38 @@ fn draw_kpm_badge(pixmap: &mut Pixmap, kpm: u32, tf: Transform) {
     );
 }
 
-fn draw_desk_key_popups(pixmap: &mut Pixmap, popups: &[KeyPopup], tf: Transform) {
+#[inline]
+fn desk_bubble_anchor(bubble: BubbleKind, flip_horizontal: bool) -> (f32, f32) {
+    let (x, y) = if matches!(bubble, BubbleKind::MusicNote) {
+        (242.0, 78.0)
+    } else {
+        (246.0, 94.0)
+    };
+    if flip_horizontal {
+        (DESK_CANVAS_W - x, y)
+    } else {
+        (x, y)
+    }
+}
+
+#[inline]
+fn desk_key_popup_x(pop_x: f32, flip_horizontal: bool) -> f32 {
+    // `KeycapSpec::canvas_point_on_desk` rotates 180 deg (`su = 1 - u`), so invert back to viewer-aligned [74, 286] over v2 keyboard.
+    let u_viewer = 1.0 - ((pop_x - 103.0) / 184.0).clamp(0.0, 1.0);
+    let raw_px = 74.0 + u_viewer * 212.0;
+    if flip_horizontal {
+        DESK_CANVAS_W - raw_px
+    } else {
+        raw_px
+    }
+}
+
+fn draw_desk_key_popups(
+    pixmap: &mut Pixmap,
+    popups: &[KeyPopup],
+    flip_horizontal: bool,
+    tf: Transform,
+) {
     for pop in popups {
         let t = (pop.age / 0.65).clamp(0.0, 1.0);
         let alpha = if t < 0.08 {
@@ -1052,7 +1078,7 @@ fn draw_desk_key_popups(pixmap: &mut Pixmap, popups: &[KeyPopup], tf: Transform)
         if a < 8 {
             continue;
         }
-        let raw_px = 172.0 + ((pop.x - 103.0) / 184.0).clamp(0.0, 1.0) * 144.0;
+        let raw_px = desk_key_popup_x(pop.x, flip_horizontal);
         let py = 240.0 - t * 26.0;
         let text_w = font::measure_text_width(&pop.label, 1.4);
         let w = (text_w + 14.0).max(24.0);
@@ -2170,5 +2196,101 @@ mod tests {
 
         assert!(render_pomodoro_chart_bgra(&empty_bars, 0, 92, Lang::Vi).is_empty());
         assert!(render_pomodoro_chart_bgra(&empty_bars, 280, 0, Lang::En).is_empty());
+    }
+
+    #[test]
+    fn test_desk_key_popup_and_bubble_coords_v2_and_flipped() {
+        use meomeo_core::input::find_keycap;
+        use meomeo_core::PhysicalKey;
+
+        let qx = find_keycap(PhysicalKey::Q).expect("Q").desk_center().0;
+        let sx = find_keycap(PhysicalKey::Space)
+            .expect("Space")
+            .desk_center()
+            .0;
+        let px = find_keycap(PhysicalKey::P).expect("P").desk_center().0;
+
+        // Viewer-aligned normal mode: Q on left (< 180), Space near center, P on right (> 180)
+        let q_norm = desk_key_popup_x(qx, false);
+        let s_norm = desk_key_popup_x(sx, false);
+        let p_norm = desk_key_popup_x(px, false);
+        assert!(q_norm < 140.0, "Q should sit on left side: {q_norm}");
+        assert!((s_norm - 180.0).abs() < 40.0, "Space near center: {s_norm}");
+        assert!(p_norm > 220.0, "P should sit on right side: {p_norm}");
+
+        // Flipped mirrors cleanly around canvas center 180
+        assert!((desk_key_popup_x(qx, true) - (DESK_CANVAS_W - q_norm)).abs() < 1e-4);
+        assert!((desk_key_popup_x(px, true) - (DESK_CANVAS_W - p_norm)).abs() < 1e-4);
+
+        // Bubble anchors mirror around X=180
+        assert_eq!(
+            desk_bubble_anchor(BubbleKind::MusicNote, false),
+            (242.0, 78.0)
+        );
+        assert_eq!(
+            desk_bubble_anchor(BubbleKind::MusicNote, true),
+            (118.0, 78.0)
+        );
+        assert_eq!(desk_bubble_anchor(BubbleKind::Heart, false), (246.0, 94.0));
+        assert_eq!(desk_bubble_anchor(BubbleKind::Heart, true), (114.0, 94.0));
+    }
+
+    #[test]
+    fn test_roam_render_does_not_invalidate_desk_pastel_cache() {
+        let mut renderer = Renderer::new();
+        let kb = KeyboardState::default();
+        let desk_pose = Pose::default();
+        let roam_pose = Pose {
+            view: ViewMode::Side(Facing::Right),
+            roam_sub: RoamSubPose::Walk,
+            ..Pose::default()
+        };
+        let opts = DeskRenderOpts {
+            keyboard_theme: KeyboardTheme::Pastel,
+            ..DeskRenderOpts::default()
+        };
+
+        assert!(renderer
+            .render_desk(
+                &desk_pose,
+                &kb,
+                SkinId::Orange,
+                true,
+                BubbleKind::None,
+                0.0,
+                1.0,
+                &opts,
+            )
+            .is_some());
+        assert_eq!(renderer.atlas_cache.desk_bake_count(), 1);
+
+        assert!(renderer
+            .render_roam(
+                &roam_pose,
+                SkinId::Orange,
+                None,
+                HeadAccessory::None,
+                BubbleKind::None,
+                0.0,
+                1.0,
+            )
+            .is_some());
+        assert!(renderer
+            .render_desk(
+                &desk_pose,
+                &kb,
+                SkinId::Orange,
+                true,
+                BubbleKind::None,
+                0.0,
+                1.0,
+                &opts,
+            )
+            .is_some());
+        assert_eq!(
+            renderer.atlas_cache.desk_bake_count(),
+            1,
+            "render_roam must not evict desk_premul cache"
+        );
     }
 }

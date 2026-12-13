@@ -56,14 +56,14 @@ mod win_app {
         GetAsyncKeyState, ReleaseCapture, SetCapture,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DefWindowProcW, DispatchMessageW, FindWindowW, GetCursorPos, GetMessageW,
-        IsChild, IsDialogMessageW, IsWindow, KillTimer, PostMessageW, PostQuitMessage,
-        RegisterClassExW, RegisterWindowMessageW, SetTimer, SetWindowPos, ShowWindow,
-        TranslateMessage, WindowFromPoint, CS_HREDRAW, CS_VREDRAW, HWND_TOPMOST, MSG,
-        SWP_NOACTIVATE, SWP_NOSIZE, SW_HIDE, SW_SHOWNOACTIVATE, WM_COMMAND, WM_DESTROY,
-        WM_DISPLAYCHANGE, WM_DPICHANGED, WM_HOTKEY, WM_INPUT, WM_LBUTTONDOWN, WM_LBUTTONUP,
-        WM_MOUSEMOVE, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_TIMER, WNDCLASSEXW, WS_EX_LAYERED,
-        WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+        CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, FindWindowW,
+        GetCursorPos, GetMessageW, IsChild, IsDialogMessageW, IsWindow, KillTimer, PostMessageW,
+        PostQuitMessage, RegisterClassExW, RegisterWindowMessageW, SetTimer, SetWindowPos,
+        ShowWindow, TranslateMessage, WindowFromPoint, CS_HREDRAW, CS_VREDRAW, HWND_TOPMOST, MSG,
+        SWP_NOACTIVATE, SWP_NOSIZE, SW_HIDE, SW_SHOWNOACTIVATE, WM_CAPTURECHANGED, WM_COMMAND,
+        WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_HOTKEY, WM_INPUT, WM_LBUTTONDOWN,
+        WM_LBUTTONUP, WM_MOUSEMOVE, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_TIMER, WNDCLASSEXW,
+        WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
     };
 
     use crate::audio_sync::{spawn_audio_monitor, AudioMonitorHandle};
@@ -95,6 +95,7 @@ mod win_app {
     const FULLSCREEN_CHECK_INTERVAL_MS: u128 = 400;
 
     static WAKE_MSG: AtomicU32 = AtomicU32::new(0);
+    static TASKBAR_CREATED_MSG: AtomicU32 = AtomicU32::new(0);
 
     fn install_panic_hook() {
         std::panic::set_hook(Box::new(|info| {
@@ -159,6 +160,7 @@ mod win_app {
         dragging_roam: bool,
         roam_drag_moved: bool,
         roam_drag_start_cursor: (i32, i32),
+        config_saved_on_exit: bool,
     }
 
     #[derive(Debug, Clone, PartialEq, Eq)]
@@ -271,6 +273,7 @@ mod win_app {
         chime: Option<ChimeKind>,
         sync_settings: Option<SettingsSnapshot>,
         laser_action: Option<LaserAction>,
+        laser_temp_hide: Option<bool>,
     }
 
     struct RenderContext {
@@ -307,7 +310,7 @@ mod win_app {
         suspend_hotkeys: Option<HWND>,
         resume_hotkeys: Option<HWND>,
         hotkey_status: Option<Key>,
-        quit: bool,
+        quit: Option<HWND>,
         need_render: bool,
     }
 
@@ -359,8 +362,10 @@ mod win_app {
 
     fn build_settings_snapshot(app: &AppState) -> SettingsSnapshot {
         let dp = data_paths();
+        let mut cfg = app.cfg.clone();
+        cfg.hotkeys = hotkeys::current_effective();
         SettingsSnapshot {
-            cfg: app.cfg.clone(),
+            cfg,
             custom_skin_names: app.custom_skins.iter().map(|(n, _)| n.clone()).collect(),
             active_custom_palette: active_custom_palette(app),
             is_portable: dp.is_portable,
@@ -377,6 +382,7 @@ mod win_app {
         let pomo_ev = app.pomodoro.tick(dt);
 
         let mut desk_show = None;
+        let mut laser_temp_hide = None;
         if app.cfg.auto_hide_fullscreen {
             if now.duration_since(app.last_fs_check).as_millis() >= FULLSCREEN_CHECK_INTERVAL_MS {
                 app.last_fs_check = now;
@@ -384,6 +390,7 @@ mod win_app {
                 if fs != app.hidden_by_fullscreen {
                     app.hidden_by_fullscreen = fs;
                     desk_show = Some(!fs);
+                    laser_temp_hide = Some(fs);
                     if !fs {
                         force_render = true;
                     }
@@ -392,6 +399,7 @@ mod win_app {
         } else if app.hidden_by_fullscreen {
             app.hidden_by_fullscreen = false;
             desk_show = Some(true);
+            laser_temp_hide = Some(false);
             force_render = true;
         }
 
@@ -471,6 +479,7 @@ mod win_app {
                 chime,
                 sync_settings,
                 laser_action: None,
+                laser_temp_hide,
             };
         }
 
@@ -745,6 +754,7 @@ mod win_app {
             chime,
             sync_settings,
             laser_action,
+            laser_temp_hide,
         }
     }
 
@@ -826,6 +836,9 @@ mod win_app {
             if settings_ui::active_hwnd().is_some() {
                 settings_ui::sync_from_snapshot(&snap);
             }
+        }
+        if let Some(hidden) = batch.laser_temp_hide {
+            laser::set_temp_hidden(hidden);
         }
         match batch.laser_action {
             Some(LaserAction::Hide) => laser::hide(),
@@ -921,7 +934,7 @@ mod win_app {
             suspend_hotkeys: None,
             resume_hotkeys: None,
             hotkey_status: None,
-            quit: false,
+            quit: None,
             need_render: true,
         };
         let mut scale_changed = false;
@@ -1248,8 +1261,7 @@ mod win_app {
                 eff.spawn_update = Some((app.desk_hwnd.0 as isize, app.cfg.lang));
             }
             AppCommand::Quit => {
-                save_config(&app.cfg);
-                eff.quit = true;
+                eff.quit = Some(app.desk_hwnd);
                 eff.need_render = false;
                 return eff;
             }
@@ -1275,10 +1287,12 @@ mod win_app {
         let Some(effects) = try_with_app(|app| apply_command(app, cmd)) else {
             return;
         };
-        if effects.quit {
-            laser::hide();
-            settings_ui::close_if_open();
-            PostQuitMessage(0);
+        if let Some(desk_hwnd) = effects.quit {
+            if !desk_hwnd.0.is_null() && IsWindow(desk_hwnd).as_bool() {
+                let _ = DestroyWindow(desk_hwnd);
+            } else {
+                PostQuitMessage(0);
+            }
             return;
         }
         if let Some((active, hinst, owner, cx, cy)) = effects.laser_toggle {
@@ -1314,7 +1328,16 @@ mod win_app {
             hotkeys::suspend_all(hwnd);
         }
         if let Some(hwnd) = effects.resume_hotkeys {
-            hotkeys::resume_all(hwnd);
+            let report = hotkeys::resume_all(hwnd);
+            if !report.failed_actions.is_empty() {
+                let snap = try_with_app(|app| build_settings_snapshot(app));
+                if let Some(snap) = snap {
+                    if settings_ui::active_hwnd().is_some() {
+                        settings_ui::sync_from_snapshot(&snap);
+                        settings_ui::set_hotkey_status(Some(Key::HotkeyErrConflict));
+                    }
+                }
+            }
         }
         if let Some((hwnd, desired)) = effects.apply_hotkeys {
             let report = hotkeys::apply_hotkeys(hwnd, &desired);
@@ -1431,14 +1454,36 @@ mod win_app {
                     app.brain.is_laser_active(),
                     pomo,
                     app.custom_skins.clone(),
+                    build_settings_snapshot(app),
                 )
             });
-            if let Some((desk_hwnd, roam_hwnd, cfg, roaming, music, laser_active, pomo, cskins)) =
-                menu_info
+            if let Some((
+                desk_hwnd,
+                roam_hwnd,
+                cfg,
+                roaming,
+                music,
+                laser_active,
+                pomo,
+                cskins,
+                snap,
+            )) = menu_info
             {
                 set_click_through(desk_hwnd, false);
                 set_click_through(roam_hwnd, false);
+                if settings_ui::active_hwnd().is_some() {
+                    settings_ui::sync_from_snapshot(&snap);
+                }
                 open_context_menu(hwnd, &cfg, roaming, music, laser_active, &pomo, &cskins);
+            }
+            return LRESULT(0);
+        }
+
+        let taskbar_msg = TASKBAR_CREATED_MSG.load(Ordering::Relaxed);
+        if taskbar_msg != 0 && msg == taskbar_msg {
+            let icon_info = try_with_app(|app| (app.hinst, t(app.cfg.lang, Key::AppTitle)));
+            if let Some((hinst, tip)) = icon_info {
+                add_tray_icon(hwnd, hinst, tip);
             }
             return LRESULT(0);
         }
@@ -1514,15 +1559,17 @@ mod win_app {
                             if settings_ui::active_hwnd().is_some() {
                                 settings_ui::sync_from_snapshot(&snap);
                             }
-                            open_context_menu(
-                                hwnd,
-                                &cfg,
-                                roaming,
-                                music,
-                                laser_active,
-                                &pomo,
-                                &cskins,
-                            );
+                            if !ct {
+                                open_context_menu(
+                                    hwnd,
+                                    &cfg,
+                                    roaming,
+                                    music,
+                                    laser_active,
+                                    &pomo,
+                                    &cskins,
+                                );
+                            }
                         }
                     }
                     Some(HotkeyAction::PomodoroStartPause) => {
@@ -1610,7 +1657,7 @@ mod win_app {
                             app.cfg.desk_pos_by_display.insert(topo_hash, pos);
                             app.cfg.sanitize();
                             save_config(&app.cfg);
-                        } else {
+                        } else if app.cfg.petting_enabled {
                             app.brain.on_desk_petted();
                             should_render = true;
                         }
@@ -1624,6 +1671,13 @@ mod win_app {
                         tick_and_render();
                     }
                 }
+                LRESULT(0)
+            }
+            WM_CAPTURECHANGED => {
+                try_with_app(|app| {
+                    app.dragging_desk = false;
+                    app.desk_drag_moved = false;
+                });
                 LRESULT(0)
             }
             WM_DISPLAYCHANGE => {
@@ -1747,6 +1801,12 @@ mod win_app {
                 LRESULT(0)
             }
             WM_DESTROY => {
+                try_with_app(|app| {
+                    if !app.config_saved_on_exit {
+                        app.config_saved_on_exit = true;
+                        save_config(&app.cfg);
+                    }
+                });
                 laser::hide();
                 settings_ui::close_if_open();
                 let _ = KillTimer(hwnd, TIMER_ID);
@@ -1757,6 +1817,53 @@ mod win_app {
                 LRESULT(0)
             }
             _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+        }
+    }
+
+    unsafe fn build_roam_env<'a>(
+        desk_hwnd: HWND,
+        desk_x: i32,
+        desk_y: i32,
+        cfg: &Config,
+        pomodoro: &PomodoroTimer,
+        rng: &'a mut Rng,
+        pt: POINT,
+    ) -> Env<'a> {
+        let pscale = desk_pixel_scale(desk_hwnd, cfg);
+        let desk_w = DESK_CANVAS_W * pscale;
+        let desk_h = DESK_CANVAS_H * pscale;
+        let wa = work_area_at_point(pt.x, pt.y);
+        let cursor_rel = (
+            pt.x as f32 - (desk_x as f32 + desk_w * 0.5),
+            pt.y as f32 - (desk_y as f32 + desk_h * 0.5),
+        );
+        Env {
+            desk_rect: Rect {
+                x: desk_x as f32,
+                y: desk_y as f32,
+                w: desk_w,
+                h: desk_h,
+            },
+            work_area: wa,
+            cursor_pos: (pt.x as f32, pt.y as f32),
+            cursor_rel,
+            idle_minutes: cfg.idle_minutes,
+            desk_idle_mode: cfg.desk_idle_mode,
+            roam_zone: cfg.roam_zone,
+            roam_window_perching: cfg.roam_window_perching,
+            petting_enabled: cfg.petting_enabled && !cfg.full_click_through,
+            turbo_typing_enabled: cfg.turbo_typing_enabled,
+            turbo_typing_kpm_threshold: cfg.turbo_typing_kpm_threshold,
+            audio: AudioTelemetry::default(),
+            audio_reactive_visuals: cfg.audio_reactive_visuals,
+            audio_beat_sensitivity: cfg.audio_beat_sensitivity,
+            suppress_auto_roam: pomodoro.is_focusing_active(),
+            daily_rhythm_enabled: cfg.daily_rhythm_enabled,
+            gentle_nudge_enabled: cfg.gentle_nudge_enabled,
+            gentle_nudge_minutes: cfg.gentle_nudge_minutes,
+            pomodoro_off: pomodoro.phase == PomodoroPhase::Off,
+            scale: pscale,
+            rng,
         }
     }
 
@@ -1794,43 +1901,15 @@ mod win_app {
                                 app.roam_drag_moved = true;
                                 app.brain.start_drag_roam();
                             }
-                            let pscale = desk_pixel_scale(app.desk_hwnd, &app.cfg);
-                            let desk_w = DESK_CANVAS_W * pscale;
-                            let desk_h = DESK_CANVAS_H * pscale;
-                            let wa = work_area_at_point(pt.x, pt.y);
-                            let cursor_rel = (
-                                pt.x as f32 - (app.desk_x as f32 + desk_w * 0.5),
-                                pt.y as f32 - (app.desk_y as f32 + desk_h * 0.5),
+                            let env = build_roam_env(
+                                app.desk_hwnd,
+                                app.desk_x,
+                                app.desk_y,
+                                &app.cfg,
+                                &app.pomodoro,
+                                &mut app.rng,
+                                pt,
                             );
-                            let env = Env {
-                                desk_rect: Rect {
-                                    x: app.desk_x as f32,
-                                    y: app.desk_y as f32,
-                                    w: desk_w,
-                                    h: desk_h,
-                                },
-                                work_area: wa,
-                                cursor_pos: (pt.x as f32, pt.y as f32),
-                                cursor_rel,
-                                idle_minutes: app.cfg.idle_minutes,
-                                desk_idle_mode: app.cfg.desk_idle_mode,
-                                roam_zone: app.cfg.roam_zone,
-                                roam_window_perching: app.cfg.roam_window_perching,
-                                petting_enabled: app.cfg.petting_enabled
-                                    && !app.cfg.full_click_through,
-                                turbo_typing_enabled: app.cfg.turbo_typing_enabled,
-                                turbo_typing_kpm_threshold: app.cfg.turbo_typing_kpm_threshold,
-                                audio: AudioTelemetry::default(),
-                                audio_reactive_visuals: app.cfg.audio_reactive_visuals,
-                                audio_beat_sensitivity: app.cfg.audio_beat_sensitivity,
-                                suppress_auto_roam: app.pomodoro.is_focusing_active(),
-                                daily_rhythm_enabled: app.cfg.daily_rhythm_enabled,
-                                gentle_nudge_enabled: app.cfg.gentle_nudge_enabled,
-                                gentle_nudge_minutes: app.cfg.gentle_nudge_minutes,
-                                pomodoro_off: app.pomodoro.phase == PomodoroPhase::Off,
-                                scale: pscale,
-                                rng: &mut app.rng,
-                            };
                             app.brain.move_drag_roam(
                                 (pt.x - app.drag_offset.0) as f32,
                                 (pt.y - app.drag_offset.1) as f32,
@@ -1855,45 +1934,18 @@ mod win_app {
                         app.kb.wake_action = false;
                         app.brain.suppress_roam_wake(0.15);
                         if app.roam_drag_moved {
+                            app.roam_drag_moved = false;
                             let mut pt = POINT::default();
                             let _ = GetCursorPos(&mut pt);
-                            let pscale = desk_pixel_scale(app.desk_hwnd, &app.cfg);
-                            let desk_w = DESK_CANVAS_W * pscale;
-                            let desk_h = DESK_CANVAS_H * pscale;
-                            let wa = work_area_at_point(pt.x, pt.y);
-                            let cursor_rel = (
-                                pt.x as f32 - (app.desk_x as f32 + desk_w * 0.5),
-                                pt.y as f32 - (app.desk_y as f32 + desk_h * 0.5),
+                            let mut env = build_roam_env(
+                                app.desk_hwnd,
+                                app.desk_x,
+                                app.desk_y,
+                                &app.cfg,
+                                &app.pomodoro,
+                                &mut app.rng,
+                                pt,
                             );
-                            let mut env = Env {
-                                desk_rect: Rect {
-                                    x: app.desk_x as f32,
-                                    y: app.desk_y as f32,
-                                    w: desk_w,
-                                    h: desk_h,
-                                },
-                                work_area: wa,
-                                cursor_pos: (pt.x as f32, pt.y as f32),
-                                cursor_rel,
-                                idle_minutes: app.cfg.idle_minutes,
-                                desk_idle_mode: app.cfg.desk_idle_mode,
-                                roam_zone: app.cfg.roam_zone,
-                                roam_window_perching: app.cfg.roam_window_perching,
-                                petting_enabled: app.cfg.petting_enabled
-                                    && !app.cfg.full_click_through,
-                                turbo_typing_enabled: app.cfg.turbo_typing_enabled,
-                                turbo_typing_kpm_threshold: app.cfg.turbo_typing_kpm_threshold,
-                                audio: AudioTelemetry::default(),
-                                audio_reactive_visuals: app.cfg.audio_reactive_visuals,
-                                audio_beat_sensitivity: app.cfg.audio_beat_sensitivity,
-                                suppress_auto_roam: app.pomodoro.is_focusing_active(),
-                                daily_rhythm_enabled: app.cfg.daily_rhythm_enabled,
-                                gentle_nudge_enabled: app.cfg.gentle_nudge_enabled,
-                                gentle_nudge_minutes: app.cfg.gentle_nudge_minutes,
-                                pomodoro_off: app.pomodoro.phase == PomodoroPhase::Off,
-                                scale: pscale,
-                                rng: &mut app.rng,
-                            };
                             app.brain.end_drag_roam(&mut env);
                         } else {
                             app.brain.on_roam_clicked();
@@ -1904,6 +1956,37 @@ mod win_app {
                 .unwrap_or(false);
                 if was_dragging {
                     let _ = ReleaseCapture();
+                    tick_and_render();
+                }
+                LRESULT(0)
+            }
+            WM_CAPTURECHANGED => {
+                let need_render = try_with_app(|app| {
+                    if !app.dragging_roam {
+                        return false;
+                    }
+                    app.dragging_roam = false;
+                    let moved = std::mem::take(&mut app.roam_drag_moved);
+                    if moved {
+                        let mut pt = POINT::default();
+                        let _ = GetCursorPos(&mut pt);
+                        let mut env = build_roam_env(
+                            app.desk_hwnd,
+                            app.desk_x,
+                            app.desk_y,
+                            &app.cfg,
+                            &app.pomodoro,
+                            &mut app.rng,
+                            pt,
+                        );
+                        app.brain.end_drag_roam(&mut env);
+                        true
+                    } else {
+                        false
+                    }
+                })
+                .unwrap_or(false);
+                if need_render {
                     tick_and_render();
                 }
                 LRESULT(0)
@@ -1962,6 +2045,10 @@ mod win_app {
 
             let wake_msg = RegisterWindowMessageW(w!("MeoMeo.WakeMenu"));
             WAKE_MSG.store(wake_msg, Ordering::Relaxed);
+            TASKBAR_CREATED_MSG.store(
+                RegisterWindowMessageW(w!("TaskbarCreated")),
+                Ordering::Relaxed,
+            );
             let is_updated = std::env::args().any(|a| a == "--updated");
             let max_tries = if is_updated { 50 } else { 1 };
             let mut mutex_handle = None;
@@ -1990,6 +2077,7 @@ mod win_app {
             let loaded = load_config_with_status();
             let mut cfg = loaded.cfg;
             let show_first_run = loaded.is_first_run;
+            let recovered_from_backup = loaded.recovered_from_backup;
             let Ok(hinst) = GetModuleHandleW(None) else {
                 return;
             };
@@ -2079,7 +2167,9 @@ mod win_app {
             }
 
             let _ = register_raw_input(desk_hwnd);
-            let _ = hotkeys::apply_hotkeys(desk_hwnd, &cfg.hotkeys);
+            let hk_report = hotkeys::apply_hotkeys(desk_hwnd, &cfg.hotkeys);
+            let had_hk_startup_conflict = !hk_report.failed_actions.is_empty();
+            // Keep cfg.hotkeys intact so disk config.toml is never overwritten on exit; Settings UI reads live hotkeys::current_effective().
             add_tray_icon(desk_hwnd, hinst.into(), t(cfg.lang, Key::AppTitle));
 
             let today = updater::today_epoch_days();
@@ -2105,12 +2195,18 @@ mod win_app {
             brain.set_local_date_and_hour(&local_today, local_hour);
             let initial_battery_saver = is_battery_saver_active();
 
+            let session_nanos = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0);
+            let session_seed = crate::make_session_seed(session_nanos, std::process::id());
+
             APP.with(|cell| {
                 *cell.borrow_mut() = Some(AppState {
                     cfg,
                     brain,
                     kb: KeyboardState::default(),
-                    rng: Rng::new(0x5EED_CAFE_BABE_1234),
+                    rng: Rng::new(session_seed),
                     hinst: hinst.into(),
                     desk_hwnd,
                     roam_hwnd,
@@ -2136,6 +2232,7 @@ mod win_app {
                     dragging_roam: false,
                     roam_drag_moved: false,
                     roam_drag_start_cursor: (0, 0),
+                    config_saved_on_exit: false,
                 });
             });
 
@@ -2153,6 +2250,22 @@ mod win_app {
                         desk_hwnd,
                         t(lang, Key::FirstRunTitle),
                         t(lang, Key::FirstRunBody),
+                    );
+                }
+            } else if recovered_from_backup {
+                if let Some(lang) = try_with_app(|app| app.cfg.lang) {
+                    show_tray_balloon(
+                        desk_hwnd,
+                        t(lang, Key::ConfigRecoveredTitle),
+                        t(lang, Key::ConfigRecoveredBody),
+                    );
+                }
+            } else if had_hk_startup_conflict {
+                if let Some(lang) = try_with_app(|app| app.cfg.lang) {
+                    show_tray_balloon(
+                        desk_hwnd,
+                        t(lang, Key::HotkeyStartupConflictTitle),
+                        t(lang, Key::HotkeyStartupConflictBody),
                     );
                 }
             }
@@ -2177,6 +2290,18 @@ mod win_app {
             }
             release_render_context();
         }
+    }
+}
+
+pub(crate) fn make_session_seed(time_nanos: u128, pid: u32) -> u64 {
+    let lo = time_nanos as u64;
+    let hi = ((time_nanos >> 64) as u64).rotate_left(17);
+    let pid_mix = (pid as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    let seed = lo ^ hi ^ pid_mix;
+    if seed == 0 {
+        0x5EED_CAFE_BABE_1234
+    } else {
+        seed
     }
 }
 
@@ -2232,5 +2357,16 @@ mod tests {
             AppCommand::from_menu_id(CMD_MUTE_ALL_SOUNDS),
             Some(AppCommand::ToggleMuteAllSounds)
         );
+    }
+
+    #[test]
+    fn test_make_session_seed_varies_and_never_zero() {
+        assert_ne!(crate::make_session_seed(0, 0), 0);
+        let s1 = crate::make_session_seed(1_700_000_000_000_123, 4242);
+        let s2 = crate::make_session_seed(1_700_000_000_000_999, 4242);
+        let s3 = crate::make_session_seed(1_700_000_000_000_123, 8888);
+        assert_ne!(s1, 0);
+        assert_ne!(s1, s2);
+        assert_ne!(s1, s3);
     }
 }

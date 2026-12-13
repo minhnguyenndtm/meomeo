@@ -6,8 +6,9 @@ use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, IsWindow, RegisterClassExW, SetWindowPos,
-    ShowWindow, HMENU, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOSIZE, SW_SHOWNOACTIVATE, WNDCLASSEXW,
-    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+    ShowWindow, HMENU, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOSIZE, SW_HIDE, SW_SHOWNOACTIVATE,
+    WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    WS_EX_TRANSPARENT, WS_POPUP,
 };
 
 use crate::layered::{window_dpi_scale, LayeredSurface};
@@ -19,6 +20,7 @@ static LASER_CLASS_REGISTERED: OnceLock<()> = OnceLock::new();
 thread_local! {
     static LASER_HWND: Cell<isize> = const { Cell::new(0) };
     static LASER_HALF_SIZE: Cell<i32> = const { Cell::new(12) };
+    static LASER_TEMP_HIDDEN: Cell<bool> = const { Cell::new(false) };
 }
 
 unsafe extern "system" fn laser_wnd_proc(
@@ -117,7 +119,18 @@ pub unsafe fn show(hinst: HINSTANCE, dpi_ref_hwnd: HWND, cursor_x: i32, cursor_y
 
     LASER_HWND.with(|c| c.set(hwnd.0 as isize));
     LASER_HALF_SIZE.with(|c| c.set(half));
-    let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+    if !LASER_TEMP_HIDDEN.with(Cell::get) {
+        let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+    }
+}
+
+pub unsafe fn set_temp_hidden(hidden: bool) {
+    LASER_TEMP_HIDDEN.with(|c| c.set(hidden));
+    let Some(hwnd) = active_hwnd() else {
+        return;
+    };
+    let cmd = if hidden { SW_HIDE } else { SW_SHOWNOACTIVATE };
+    let _ = ShowWindow(hwnd, cmd);
 }
 
 pub unsafe fn move_to(cursor_x: i32, cursor_y: i32) {
@@ -137,6 +150,7 @@ pub unsafe fn move_to(cursor_x: i32, cursor_y: i32) {
 }
 
 pub unsafe fn hide() {
+    LASER_TEMP_HIDDEN.with(|c| c.set(false));
     let raw = LASER_HWND.with(|c| c.replace(0));
     if raw != 0 {
         let hwnd = HWND(raw as *mut _);

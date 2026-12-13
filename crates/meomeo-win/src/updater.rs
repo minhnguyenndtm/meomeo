@@ -2,7 +2,8 @@ use std::env;
 use std::fs;
 use std::io::{Read, Write};
 use std::process::Command;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use meomeo_core::{t, Key, Lang};
 use semver::Version;
@@ -60,11 +61,59 @@ fn user_agent() -> String {
     format!("MeoMeo/{}", env!("CARGO_PKG_VERSION"))
 }
 
-fn http_agent() -> ureq::Agent {
+static UPDATE_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
+
+struct UpdateGuard;
+
+impl UpdateGuard {
+    fn try_acquire() -> Option<Self> {
+        UPDATE_IN_FLIGHT
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .ok()
+            .map(|_| Self)
+    }
+}
+
+impl Drop for UpdateGuard {
+    fn drop(&mut self) {
+        UPDATE_IN_FLIGHT.store(false, Ordering::Release);
+    }
+}
+
+fn format_update_error(err: &str) -> String {
+    let single_line: String = err
+        .chars()
+        .map(|c| if c == '\r' || c == '\n' { ' ' } else { c })
+        .collect();
+    let trimmed = single_line.trim();
+    if trimmed.chars().count() > 160 {
+        let mut out: String = trimmed.chars().take(157).collect();
+        out.push_str("...");
+        out
+    } else {
+        trimmed.to_string()
+    }
+}
+
+fn http_agent(for_download: bool) -> ureq::Agent {
     let tls = ureq::tls::TlsConfig::builder()
         .provider(ureq::tls::TlsProvider::NativeTls)
         .build();
-    let cfg = ureq::Agent::config_builder().tls_config(tls).build();
+    let builder = ureq::Agent::config_builder().tls_config(tls);
+    let cfg = if for_download {
+        builder
+            .timeout_connect(Some(Duration::from_secs(15)))
+            .timeout_recv_response(Some(Duration::from_secs(30)))
+            .timeout_per_read(Some(Duration::from_secs(30)))
+            .timeout_global(Some(Duration::from_secs(180)))
+            .build()
+    } else {
+        builder
+            .timeout_connect(Some(Duration::from_secs(10)))
+            .timeout_recv_response(Some(Duration::from_secs(15)))
+            .timeout_global(Some(Duration::from_secs(20)))
+            .build()
+    };
     ureq::Agent::new_with_config(cfg)
 }
 
@@ -105,7 +154,7 @@ fn fetch_sha256_asset(agent: &ureq::Agent, url: &str) -> Result<String, String> 
 }
 
 pub fn check_latest() -> Result<Option<UpdateInfo>, String> {
-    let agent = http_agent();
+    let agent = http_agent(false);
     let url = format!("https://api.github.com/repos/{OWNER}/{REPO}/releases/latest");
     let resp = agent
         .get(&url)
@@ -212,7 +261,7 @@ fn download_and_install(info: &UpdateInfo) -> Result<(), InstallError> {
     let temp_path = env::temp_dir().join("MeoMeo-update.exe");
     let _ = fs::remove_file(&temp_path);
 
-    let agent = http_agent();
+    let agent = http_agent(true);
     let mut resp = agent
         .get(&info.download_url)
         .header("User-Agent", &user_agent())
@@ -283,6 +332,17 @@ pub fn spawn_update_check(hwnd_raw: isize, lang: Lang, manual: bool) {
                 return;
             }
         }
+        let Some(_guard) = UpdateGuard::try_acquire() else {
+            if manual {
+                show_msg(
+                    lang,
+                    Key::AppTitle,
+                    t(lang, Key::UpdateAlreadyChecking),
+                    MB_OK | MB_ICONINFORMATION,
+                );
+            }
+            return;
+        };
         let _ =
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || match check_latest() {
                 Ok(None) => {
@@ -331,14 +391,15 @@ pub fn spawn_update_check(hwnd_raw: isize, lang: Lang, manual: bool) {
                         }
                     }
                 }
-                Err(_) => {
+                Err(err) => {
                     if manual {
-                        show_msg(
-                            lang,
-                            Key::AppTitle,
-                            t(lang, Key::UpdateFailed),
-                            MB_OK | MB_ICONERROR,
-                        );
+                        let detail = format_update_error(&err);
+                        let msg = if detail.is_empty() {
+                            t(lang, Key::UpdateFailed).to_string()
+                        } else {
+                            format!("{}\n({detail})", t(lang, Key::UpdateFailed))
+                        };
+                        show_msg(lang, Key::AppTitle, &msg, MB_OK | MB_ICONERROR);
                     }
                 }
             }));
@@ -357,5 +418,32 @@ mod tests {
 
         let args_default = relaunch_args(false);
         assert_eq!(args_default, vec!["--updated"]);
+    }
+
+    #[test]
+    fn update_guard_prevents_concurrent_runs_and_releases_on_panic() {
+        {
+            let g1 = UpdateGuard::try_acquire();
+            assert!(g1.is_some());
+            assert!(UpdateGuard::try_acquire().is_none());
+            drop(g1);
+        }
+        let _ = std::panic::catch_unwind(|| {
+            let _g = UpdateGuard::try_acquire().expect("acquire before panic");
+            panic!("simulated panic");
+        });
+        assert!(UpdateGuard::try_acquire().is_some());
+    }
+
+    #[test]
+    fn format_update_error_sanitizes_and_truncates() {
+        assert_eq!(
+            format_update_error("timeout\nreading body"),
+            "timeout reading body"
+        );
+        let long = "x".repeat(200);
+        let formatted = format_update_error(&long);
+        assert!(formatted.chars().count() <= 160);
+        assert!(formatted.ends_with("..."));
     }
 }

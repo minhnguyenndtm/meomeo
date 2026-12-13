@@ -860,6 +860,7 @@ impl KpmTracker {
 pub struct KeyboardState {
     pub pressed_physical: HashSet<PhysicalKey>,
     pub pressed_visual: HashSet<PhysicalKey>,
+    pressed_unmapped: HashSet<(u16, bool)>,
     modifier_idle_ages: Vec<(PhysicalKey, f32)>,
     pub last_pressed: Option<PhysicalKey>,
     pub popups: Vec<KeyPopup>,
@@ -1038,6 +1039,12 @@ impl KeyboardState {
                         }
                     }
                 } else {
+                    if self.pressed_unmapped.len() >= 32 {
+                        self.pressed_unmapped.clear();
+                    }
+                    if !self.pressed_unmapped.insert((scan, extended)) {
+                        return;
+                    }
                     self.total_keystrokes += 1;
                     self.kpm.record_keystroke();
                     self.pending_keystroke = true;
@@ -1047,6 +1054,8 @@ impl KeyboardState {
             InputEvent::KeyUp { scan, vk, extended } => {
                 if let Some(pk) = PhysicalKey::from_windows_raw(scan, extended, vk) {
                     self.release_key(pk);
+                } else {
+                    self.pressed_unmapped.remove(&(scan, extended));
                 }
             }
             InputEvent::MouseMove { dx, dy } => {
@@ -1132,20 +1141,12 @@ impl KeyboardState {
 
     /// Extracts a snapshot for `CatBrain::tick` and clears per-tick deltas/flags.
     pub fn take_snapshot(&mut self) -> InputSnapshot {
-        let mut active_keys: Vec<(f32, f32)> = self
-            .pressed_visual
-            .iter()
-            .filter_map(|k| find_keycap(*k).map(|c| c.desk_center()))
-            .collect();
-        active_keys.sort_by(|a, b| a.0.total_cmp(&b.0));
-
         let snap = InputSnapshot {
             pressed_count: self.pressed_visual.len(),
             last_key_pos: self
                 .last_pressed
                 .and_then(find_keycap)
                 .map(|c| c.desk_center()),
-            active_key_positions: active_keys,
             paw_strokes: std::mem::take(&mut self.pending_paw_strokes),
             held_left_paw: self.held_left_paw_depth(),
             held_right_paw: self.held_right_paw_depth(),
@@ -1172,7 +1173,6 @@ impl KeyboardState {
 pub struct InputSnapshot {
     pub pressed_count: usize,
     pub last_key_pos: Option<(f32, f32)>,
-    pub active_key_positions: Vec<(f32, f32)>,
     pub paw_strokes: Vec<PawZone>,
     pub held_left_paw: Option<PawDepth>,
     pub held_right_paw: Option<PawDepth>,
@@ -1723,5 +1723,34 @@ mod tests {
             assert_eq!(pk.paw_zone(), PawZone::RightOuter);
             assert!(find_keycap(pk).is_some());
         }
+    }
+
+    #[test]
+    fn unmapped_held_key_repeat_does_not_inflate_kpm() {
+        let mut kb = KeyboardState::default();
+        // Media/unmapped scancode 0x7E
+        assert_eq!(PhysicalKey::from_windows_raw(0x7E, false, 0xFF), None);
+        for _ in 0..10 {
+            kb.push_event(InputEvent::KeyDown {
+                scan: 0x7E,
+                vk: 0xFF,
+                extended: false,
+            });
+        }
+        assert_eq!(kb.total_keystrokes, 1);
+        assert_eq!(kb.kpm.current_kpm(), 1);
+
+        kb.push_event(InputEvent::KeyUp {
+            scan: 0x7E,
+            vk: 0xFF,
+            extended: false,
+        });
+        kb.push_event(InputEvent::KeyDown {
+            scan: 0x7E,
+            vk: 0xFF,
+            extended: false,
+        });
+        assert_eq!(kb.total_keystrokes, 2);
+        assert_eq!(kb.kpm.current_kpm(), 2);
     }
 }

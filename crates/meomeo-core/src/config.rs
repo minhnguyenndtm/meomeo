@@ -703,7 +703,6 @@ impl Config {
         }
         self.pomodoro_last_streak_date = today.to_string();
         self.pomodoro_best_streak = self.pomodoro_best_streak.max(self.pomodoro_current_streak);
-        self.turbo_typing_kpm_threshold = self.turbo_typing_kpm_threshold.clamp(100, 500);
 
         if let Some(today_days) = parse_ymd_to_days(today) {
             if let Some(rec) = self.pomodoro_history.iter_mut().find(|r| r.date == today) {
@@ -1369,5 +1368,15 @@ scale = 1.0
         assert_eq!(roundtrip.schema_version, CONFIG_SCHEMA_VERSION);
         assert!(roundtrip.mute_all_sounds);
         assert!(roundtrip.first_run_seen);
+    }
+
+    #[test]
+    fn record_pomodoro_focus_complete_does_not_mutate_turbo_kpm_threshold() {
+        let mut cfg = Config {
+            turbo_typing_kpm_threshold: 42,
+            ..Config::default()
+        };
+        cfg.record_pomodoro_focus_complete("2026-12-13", 25);
+        assert_eq!(cfg.turbo_typing_kpm_threshold, 42);
     }
 }

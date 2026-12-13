@@ -246,6 +246,24 @@ fn to_wide_null(s: &str) -> Vec<u16> {
     v
 }
 
+pub(crate) fn copy_utf16_null(dst: &mut [u16], s: &str) {
+    if dst.is_empty() {
+        return;
+    }
+    let max_units = dst.len() - 1;
+    let mut len = 0usize;
+    for ch in s.chars() {
+        let mut buf = [0u16; 2];
+        let enc = ch.encode_utf16(&mut buf);
+        if len + enc.len() > max_units {
+            break;
+        }
+        dst[len..len + enc.len()].copy_from_slice(enc);
+        len += enc.len();
+    }
+    dst[len] = 0;
+}
+
 unsafe fn load_app_icon(hinst: HINSTANCE) -> HICON {
     // Resource ID 1 in resource.rc / resource_gnu.rc
     LoadIconW(hinst, PCWSTR(std::ptr::without_provenance(1))).unwrap_or_default()
@@ -261,9 +279,7 @@ pub unsafe fn add_tray_icon(hwnd: HWND, hinst: HINSTANCE, tip: &str) {
         hIcon: load_app_icon(hinst),
         ..Default::default()
     };
-    let wide = to_wide_null(tip);
-    let len = wide.len().min(nid.szTip.len());
-    nid.szTip[..len].copy_from_slice(&wide[..len]);
+    copy_utf16_null(&mut nid.szTip, tip);
     let _ = Shell_NotifyIconW(NIM_ADD, &nid);
 }
 
@@ -275,9 +291,7 @@ pub unsafe fn update_tray_tip(hwnd: HWND, tip: &str) {
         uFlags: NIF_TIP,
         ..Default::default()
     };
-    let wide = to_wide_null(tip);
-    let len = wide.len().min(nid.szTip.len());
-    nid.szTip[..len].copy_from_slice(&wide[..len]);
+    copy_utf16_null(&mut nid.szTip, tip);
     let _ = Shell_NotifyIconW(NIM_MODIFY, &nid);
 }
 
@@ -303,12 +317,8 @@ pub unsafe fn show_tray_balloon(hwnd: HWND, title: &str, body: &str) {
         dwInfoFlags: NIIF_INFO,
         ..Default::default()
     };
-    let wt = to_wide_null(title);
-    let tlen = wt.len().min(nid.szInfoTitle.len());
-    nid.szInfoTitle[..tlen].copy_from_slice(&wt[..tlen]);
-    let wb = to_wide_null(body);
-    let blen = wb.len().min(nid.szInfo.len());
-    nid.szInfo[..blen].copy_from_slice(&wb[..blen]);
+    copy_utf16_null(&mut nid.szInfoTitle, title);
+    copy_utf16_null(&mut nid.szInfo, body);
     let _ = Shell_NotifyIconW(NIM_MODIFY, &nid);
 }
 
@@ -588,4 +598,30 @@ pub unsafe fn show_context_menu(
         None,
     );
     let _ = DestroyMenu(menu);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn copy_utf16_null_always_terminates_and_avoids_surrogate_split() {
+        let mut exact = [0xFFFFu16; 5];
+        copy_utf16_null(&mut exact, "abcd");
+        assert_eq!(
+            exact,
+            [b'a' as u16, b'b' as u16, b'c' as u16, b'd' as u16, 0]
+        );
+
+        let mut over = [0xFFFFu16; 5];
+        copy_utf16_null(&mut over, "abcdef");
+        assert_eq!(over[4], 0);
+        assert_eq!(String::from_utf16(&over[..4]).unwrap(), "abcd");
+
+        // Emoji takes 2 UTF-16 code units; slot 4 can hold 3 + NUL, so emoji at index 2..4 must not split
+        let mut surr = [0xFFFFu16; 4];
+        copy_utf16_null(&mut surr, "ab🐱cd");
+        assert_eq!(surr[2], 0);
+        assert_eq!(String::from_utf16(&surr[..2]).unwrap(), "ab");
+    }
 }

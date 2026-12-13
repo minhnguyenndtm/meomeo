@@ -80,6 +80,18 @@ unsafe fn unregister_slot(hwnd: HWND, action: HotkeyAction) {
     let _ = UnregisterHotKey(hwnd, hotkey_id_for_action(action));
 }
 
+fn slots_to_config(slots: &[Option<HotkeyBinding>; 4]) -> HotkeyConfig {
+    let mut cfg = HotkeyConfig::default();
+    for action in HotkeyAction::ALL {
+        cfg.set(action, slots[action.index()]);
+    }
+    cfg
+}
+
+pub fn current_effective() -> HotkeyConfig {
+    HOTKEYS.with(|cell| slots_to_config(&cell.borrow().registered))
+}
+
 pub unsafe fn apply_hotkeys(hwnd: HWND, desired: &HotkeyConfig) -> HotkeyApplyReport {
     let mut prev = HOTKEYS.with(|cell| cell.borrow().registered);
     let suspended = HOTKEYS.with(|cell| cell.borrow().suspended);
@@ -128,10 +140,7 @@ pub unsafe fn apply_hotkeys(hwnd: HWND, desired: &HotkeyConfig) -> HotkeyApplyRe
         cell.borrow_mut().registered = effective_slots;
     });
 
-    let mut effective = HotkeyConfig::default();
-    for action in HotkeyAction::ALL {
-        effective.set(action, effective_slots[action.index()]);
-    }
+    let effective = slots_to_config(&effective_slots);
 
     HotkeyApplyReport {
         effective,
@@ -156,28 +165,33 @@ pub unsafe fn suspend_all(hwnd: HWND) {
     }
 }
 
-pub unsafe fn resume_all(hwnd: HWND) {
+pub unsafe fn resume_all(hwnd: HWND) -> HotkeyApplyReport {
     let (was_suspended, slots) = HOTKEYS.with(|cell| {
         let mut mgr = cell.borrow_mut();
         let was = mgr.suspended;
         mgr.suspended = false;
         (was, mgr.registered)
     });
-    if !was_suspended {
-        return;
-    }
     let mut updated = slots;
-    for action in HotkeyAction::ALL {
-        let idx = action.index();
-        if let Some(binding) = slots[idx] {
-            if register_slot(hwnd, action, binding).is_err() {
-                updated[idx] = None;
+    let mut failed_actions = Vec::new();
+    if was_suspended {
+        for action in HotkeyAction::ALL {
+            let idx = action.index();
+            if let Some(binding) = slots[idx] {
+                if register_slot(hwnd, action, binding).is_err() {
+                    updated[idx] = None;
+                    failed_actions.push(action);
+                }
             }
         }
+        HOTKEYS.with(|cell| {
+            cell.borrow_mut().registered = updated;
+        });
     }
-    HOTKEYS.with(|cell| {
-        cell.borrow_mut().registered = updated;
-    });
+    HotkeyApplyReport {
+        effective: slots_to_config(&updated),
+        failed_actions,
+    }
 }
 
 pub unsafe fn unregister_all(hwnd: HWND) {
