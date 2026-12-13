@@ -1,10 +1,15 @@
-use meomeo_core::{t, AudioSyncMode, Config, Key, Lang, PomodoroPhase};
+use meomeo_core::{t, AudioSyncMode, Config, Key, Lang, PomodoroDayRecord, PomodoroPhase};
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, POINT, RECT, WPARAM};
-use windows::Win32::Graphics::Gdi::MapWindowPoints;
+use windows::Win32::Graphics::Gdi::{
+    CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetBkMode,
+    GetCurrentObject, GetDC, GetTextColor, MapWindowPoints, ReleaseDC, SelectObject, SetBkMode,
+    SetTextColor, OBJ_FONT, OPAQUE,
+};
+use windows::Win32::UI::Controls::{DRAWITEMSTRUCT, ODT_STATIC};
 use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
 use windows::Win32::UI::WindowsAndMessaging::{
     GetClientRect, GetWindowRect, GetWindowTextW, SendMessageW, BN_CLICKED, EN_KILLFOCUS, MSG,
-    WM_COMMAND, WM_DPICHANGED,
+    WM_COMMAND, WM_DPICHANGED, WM_DRAWITEM,
 };
 
 use super::controls::{read_edit_clamped, set_text, slider_val_from_x, slider_x_from_val};
@@ -12,7 +17,7 @@ use super::theme::{rgb, scale_px, CLIENT_H_DIP, COL_MINT_BG};
 use super::{
     active_hwnd, close_if_open, compute_effective_dpi, open_or_focus, switch_page,
     sync_from_snapshot, SettingsSnapshot, ID_BTN_CHECK_UPDATES, ID_BTN_POMO_SKIP,
-    ID_BTN_POMO_START_PAUSE, ID_BTN_POMO_STOP, ID_ED_GENTLE_NUDGE_MINS, SETTINGS,
+    ID_BTN_POMO_START_PAUSE, ID_BTN_POMO_STOP, ID_ED_GENTLE_NUDGE_MINS, ID_POMO_CHART, SETTINGS,
 };
 use crate::tray::AppCommand;
 
@@ -419,6 +424,97 @@ fn test_settings_disabled_buttons_ignore_wm_command() {
                 AppCommand::PomodoroStop,
             ]
         );
+
+        close_if_open();
+        pump_test_msgs();
+    }
+}
+
+#[test]
+fn test_settings_pomo_chart_gdi_draw_and_restore() {
+    let _lock = TEST_WIN_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    unsafe {
+        let hinst = test_hinst();
+        let mut snap = make_test_snapshot();
+        snap.cfg.lang = Lang::Vi;
+        open_or_focus(hinst, HWND::default(), &snap, dummy_cmd);
+        switch_page(3);
+        pump_test_msgs();
+
+        let (shwnd, chart_hwnd, layout_w, layout_h) = SETTINGS.with(|cell| {
+            let g = cell.borrow();
+            let s = g.as_ref().unwrap();
+            let layout = s.pomo_chart_layout.as_ref().expect("chart layout");
+            assert!(!s.pomo_chart_bgra.is_empty());
+            (
+                s.controls.hwnd,
+                s.controls.ctrl_pomo_chart,
+                layout.width as i32,
+                layout.height as i32,
+            )
+        });
+
+        let screen_dc = GetDC(HWND::default());
+        let mem_dc = CreateCompatibleDC(screen_dc);
+        let bmp = CreateCompatibleBitmap(screen_dc, layout_w.max(1), layout_h.max(1));
+        let old_bmp = SelectObject(mem_dc, bmp);
+
+        let sentinel_col = rgb(0x12, 0x34, 0x56);
+        let _ = SetBkMode(mem_dc, OPAQUE);
+        let _ = SetTextColor(mem_dc, sentinel_col);
+        let sentinel_font = GetCurrentObject(mem_dc, OBJ_FONT);
+
+        let mut dis = DRAWITEMSTRUCT {
+            CtlType: ODT_STATIC,
+            CtlID: ID_POMO_CHART as u32,
+            hwndItem: chart_hwnd,
+            hDC: mem_dc,
+            rcItem: RECT {
+                left: 0,
+                top: 0,
+                right: layout_w,
+                bottom: layout_h,
+            },
+            ..Default::default()
+        };
+
+        // Empty chart draw (Vi)
+        let res_empty = SendMessageW(
+            shwnd,
+            WM_DRAWITEM,
+            WPARAM(ID_POMO_CHART as usize),
+            LPARAM(&mut dis as *mut DRAWITEMSTRUCT as isize),
+        );
+        assert_eq!(res_empty.0, 1);
+        assert_eq!(GetCurrentObject(mem_dc, OBJ_FONT), sentinel_font);
+        assert_eq!(GetTextColor(mem_dc), sentinel_col);
+        assert_eq!(GetBkMode(mem_dc), OPAQUE.0 as i32);
+
+        // Non-empty chart draw (Vi + En)
+        snap.cfg.pomodoro_history = vec![PomodoroDayRecord {
+            date: snap.today_ymd.clone(),
+            sessions: 4,
+            focus_minutes: 100,
+        }];
+        for lang in [Lang::Vi, Lang::En] {
+            snap.cfg.lang = lang;
+            sync_from_snapshot(&snap);
+            let res = SendMessageW(
+                shwnd,
+                WM_DRAWITEM,
+                WPARAM(ID_POMO_CHART as usize),
+                LPARAM(&mut dis as *mut DRAWITEMSTRUCT as isize),
+            );
+            assert_eq!(res.0, 1);
+            assert_eq!(GetCurrentObject(mem_dc, OBJ_FONT), sentinel_font);
+            assert_eq!(GetTextColor(mem_dc), sentinel_col);
+            assert_eq!(GetBkMode(mem_dc), OPAQUE.0 as i32);
+        }
+
+        let _ = SelectObject(mem_dc, old_bmp);
+        let _ = DeleteObject(bmp);
+        let _ = DeleteDC(mem_dc);
+        let _ = ReleaseDC(HWND::default(), screen_dc);
 
         close_if_open();
         pump_test_msgs();

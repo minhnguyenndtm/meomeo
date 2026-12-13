@@ -60,6 +60,8 @@ pub(super) struct ThemeGdi {
     pub(super) font_mono: HFONT,
     pub(super) font_mono_bold: HFONT,
     pub(super) font_tag: HFONT,
+    pub(super) font_chart_val: HFONT,
+    pub(super) font_chart_label: HFONT,
     pub(super) br_mint: HBRUSH,
     pub(super) br_white: HBRUSH,
     pub(super) br_ink: HBRUSH,
@@ -107,6 +109,8 @@ impl ThemeGdi {
             font_mono: mk_font(mono, s(11), FW_NORMAL.0 as i32, FF_MODERN.0 as u32),
             font_mono_bold: mk_font(mono, s(11), FW_BOLD.0 as i32, FF_MODERN.0 as u32),
             font_tag: mk_font(mono, s(10), FW_BOLD.0 as i32, FF_MODERN.0 as u32),
+            font_chart_val: mk_font(mono, s(11), FW_BOLD.0 as i32, FF_MODERN.0 as u32),
+            font_chart_label: mk_font(ui, s(11), FW_SEMIBOLD.0 as i32, FF_SWISS.0 as u32),
             br_mint: CreateSolidBrush(COL_MINT_BG),
             br_white: CreateSolidBrush(COL_WHITE),
             br_ink: CreateSolidBrush(COL_INK),
@@ -165,6 +169,8 @@ impl ThemeGdi {
             self.font_mono,
             self.font_mono_bold,
             self.font_tag,
+            self.font_chart_val,
+            self.font_chart_label,
         ] {
             if !f.0.is_null() {
                 let _ = DeleteObject(f);

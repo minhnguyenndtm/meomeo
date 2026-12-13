@@ -1,8 +1,9 @@
 use meomeo_core::{
     build_pomodoro_7day_bars, format_streak, t, AudioSyncMode, BeatSensitivity, DeskIdleMode,
-    DeskProp, HeadAccessory, HotkeyAction, Key, KeyboardTheme, Lang, PomodoroPhase, PomodoroPreset,
-    RgbLedMode, RoamZone,
+    DeskProp, HeadAccessory, HotkeyAction, Key, KeyboardTheme, Lang, PomodoroChartBar,
+    PomodoroPhase, PomodoroPreset, RgbLedMode, RoamZone,
 };
+use meomeo_render::PomodoroChartLayout;
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
@@ -1557,7 +1558,7 @@ pub(super) unsafe fn sync_pages_from_snapshot(
     hk_status_key: Option<Key>,
     pomo_ui_changed: bool,
     update_ui_changed: bool,
-) -> Option<(Vec<u8>, u32, u32)> {
+) -> Option<(Vec<u8>, PomodoroChartLayout, [PomodoroChartBar; 7])> {
     let cfg = &snap.cfg;
     let lang = cfg.lang;
     set_text(c.hwnd, t(lang, Key::SettingsWindowTitle));
@@ -1861,8 +1862,9 @@ pub(super) unsafe fn sync_pages_from_snapshot(
             let cw = (rc.right - rc.left).max(1) as u32;
             let ch = (rc.bottom - rc.top).max(1) as u32;
             let bars = build_pomodoro_7day_bars(&cfg.pomodoro_history, &snap.today_ymd);
-            let bgra = meomeo_render::render_pomodoro_chart_bgra(&bars, cw, ch, lang);
-            chart_buf = Some((bgra, cw, ch));
+            let (bgra, layout) =
+                meomeo_render::render_pomodoro_chart_bgra_with_layout(&bars, cw, ch, lang, false);
+            chart_buf = Some((bgra, layout, bars));
         }
     }
 

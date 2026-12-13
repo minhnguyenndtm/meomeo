@@ -1,11 +1,12 @@
-use meomeo_core::{t, AudioSyncMode, Config, HotkeyAction, Key, PomodoroPhase};
+use meomeo_core::{t, weekday_short, AudioSyncMode, Config, HotkeyAction, Key, PomodoroPhase};
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreatePen, DeleteDC,
     DeleteObject, EndPaint, FillRect, InvalidateRect, LineTo, MoveToEx, SelectObject, SetBkMode,
-    SetTextColor, DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_SINGLELINE, DT_VCENTER, HDC, HFONT,
-    PAINTSTRUCT, PS_SOLID, SRCCOPY, TRANSPARENT,
+    SetTextColor, StretchDIBits, BACKGROUND_MODE, BITMAPINFO, BITMAPINFOHEADER, BI_RGB,
+    DIB_RGB_COLORS, DT_BOTTOM, DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_SINGLELINE, DT_VCENTER, HDC,
+    HFONT, PAINTSTRUCT, PS_SOLID, SRCCOPY, TRANSPARENT,
 };
 use windows::Win32::UI::Controls::{
     DRAWITEMSTRUCT, ODS_DISABLED, ODS_FOCUS, ODS_SELECTED, UDM_GETPOS32, UDM_SETPOS32,
@@ -718,6 +719,116 @@ pub(super) unsafe fn draw_owner_item(dis: &DRAWITEMSTRUCT) {
     let _ = SelectObject(mem_dc, old_bmp);
     let _ = DeleteObject(bmp);
     let _ = DeleteDC(mem_dc);
+}
+
+pub(super) unsafe fn draw_pomo_chart(dis: &DRAWITEMSTRUCT) {
+    with_settings(|s| {
+        let Some(layout) = s.pomo_chart_layout.as_ref() else {
+            return;
+        };
+        let cw = layout.width as i32;
+        let ch = layout.height as i32;
+        if cw <= 0 || ch <= 0 || s.pomo_chart_bgra.len() < (cw as usize) * (ch as usize) * 4 {
+            return;
+        }
+        let bmi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: cw,
+                biHeight: -ch,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let dst_w = (dis.rcItem.right - dis.rcItem.left).max(1);
+        let dst_h = (dis.rcItem.bottom - dis.rcItem.top).max(1);
+        let _ = StretchDIBits(
+            dis.hDC,
+            dis.rcItem.left,
+            dis.rcItem.top,
+            dst_w,
+            dst_h,
+            0,
+            0,
+            cw,
+            ch,
+            Some(s.pomo_chart_bgra.as_ptr().cast()),
+            &bmi,
+            DIB_RGB_COLORS,
+            SRCCOPY,
+        );
+
+        let sx = dst_w as f32 / cw as f32;
+        let sy = dst_h as f32 / ch as f32;
+        let map_x = |x: i32| dis.rcItem.left + ((x as f32) * sx).round() as i32;
+        let map_y = |y: i32| dis.rcItem.top + ((y as f32) * sy).round() as i32;
+        let dpi = s.controls.dpi;
+        let lang = s.cfg.lang;
+
+        let old_bk = SetBkMode(dis.hDC, TRANSPARENT);
+        let old_font = SelectObject(dis.hDC, s.theme.font_chart_val);
+        let old_color = SetTextColor(dis.hDC, COL_INK);
+
+        for slot in &layout.bars {
+            if slot.sessions == 0 {
+                continue;
+            }
+            let mut vrc = RECT {
+                left: map_x(slot.x_left),
+                top: map_y(2),
+                right: map_x(slot.x_right),
+                bottom: (map_y(slot.bar_top_y) - scale_px(1, dpi)).max(map_y(4)),
+            };
+            draw_text_str(
+                dis.hDC,
+                &slot.sessions.to_string(),
+                &mut vrc,
+                DT_CENTER.0 | DT_BOTTOM.0 | DT_SINGLELINE.0,
+            );
+        }
+
+        let _ = SelectObject(dis.hDC, s.theme.font_chart_label);
+        if layout.bars.iter().all(|b| b.sessions == 0) {
+            let _ = SetTextColor(dis.hDC, COL_MUTED);
+            let mut erc = RECT {
+                left: map_x(layout.title_rect[0]),
+                top: map_y(layout.title_rect[3]),
+                right: map_x(layout.title_rect[2]),
+                bottom: map_y(layout.bars[0].bar_bottom_y),
+            };
+            draw_text_str(
+                dis.hDC,
+                t(lang, Key::SettingsPomoChartEmpty),
+                &mut erc,
+                DT_CENTER.0 | DT_VCENTER.0 | DT_SINGLELINE.0,
+            );
+        }
+
+        for (bar, slot) in s.pomo_chart_bars.iter().zip(layout.bars.iter()) {
+            let _ = SetTextColor(dis.hDC, if slot.is_today { COL_RED } else { COL_INK });
+            let mut lrc = RECT {
+                left: map_x(slot.x_left),
+                top: map_y(slot.label_y),
+                right: map_x(slot.x_right),
+                bottom: map_y((ch - 2).max(slot.label_y + 1)),
+            };
+            draw_text_str(
+                dis.hDC,
+                weekday_short(lang, bar.weekday),
+                &mut lrc,
+                DT_CENTER.0 | DT_VCENTER.0 | DT_SINGLELINE.0,
+            );
+        }
+
+        let _ = SelectObject(dis.hDC, old_font);
+        let _ = SetTextColor(dis.hDC, old_color);
+        if old_bk != 0 {
+            let _ = SetBkMode(dis.hDC, BACKGROUND_MODE(old_bk as u32));
+        }
+    });
 }
 
 unsafe fn paint_slider(hwnd: HWND, id: i32, hdc: HDC) {

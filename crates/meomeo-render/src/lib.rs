@@ -11,7 +11,10 @@ use meomeo_core::{
 };
 use tiny_skia::{Color, Paint, Pixmap, Transform};
 
-pub use chart::render_pomodoro_chart_bgra;
+pub use chart::{
+    render_pomodoro_chart_bgra, render_pomodoro_chart_bgra_with_layout, PomodoroBarSlot,
+    PomodoroChartLayout,
+};
 use props::{draw_bubble, rounded_rect_path};
 use sprites::{
     blit_roam_cell_with_accessory, composite_premul_cell_onto, desk_sheet, draw_dynamic_desk_eyes,
@@ -2196,6 +2199,29 @@ mod tests {
 
         assert!(render_pomodoro_chart_bgra(&empty_bars, 0, 92, Lang::Vi).is_empty());
         assert!(render_pomodoro_chart_bgra(&empty_bars, 280, 0, Lang::En).is_empty());
+
+        let (no_lbl_buf, layout) =
+            render_pomodoro_chart_bgra_with_layout(&high_bars, 360, 160, Lang::Vi, false);
+        assert_eq!(layout.width, 360);
+        assert_eq!(layout.height, 160);
+        assert_eq!(no_lbl_buf.len(), 360 * 160 * 4);
+        assert_ne!(
+            no_lbl_buf,
+            render_pomodoro_chart_bgra(&high_bars, 360, 160, Lang::Vi)
+        );
+        assert_eq!(layout.bars[6].sessions, 99);
+        assert!(layout.bars[6].is_today);
+        for slot in &layout.bars {
+            assert!(slot.x_left < slot.x_right);
+            assert!(slot.bar_top_y <= slot.bar_bottom_y);
+        }
+        // Bottom label row (except 2px black border) stays pure white when bitmap labels are off.
+        let label_y = (layout.bars[0].label_y + 6) as usize;
+        let sample_off = (label_y * 360 + 180) * 4;
+        assert_eq!(
+            &no_lbl_buf[sample_off..sample_off + 4],
+            &[255, 255, 255, 255]
+        );
     }
 
     #[test]

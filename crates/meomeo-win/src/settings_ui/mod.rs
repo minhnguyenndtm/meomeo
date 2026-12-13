@@ -9,7 +9,9 @@ mod theme;
 use std::cell::{Cell, RefCell};
 use std::sync::OnceLock;
 
-use controls::{draw_owner_item, register_slider_class, set_text, to_wide_null, SliderData};
+use controls::{
+    draw_owner_item, draw_pomo_chart, register_slider_class, set_text, to_wide_null, SliderData,
+};
 #[cfg(test)]
 use layout::compute_effective_dpi;
 use layout::{
@@ -18,9 +20,9 @@ use layout::{
 };
 use meomeo_core::{
     build_pomodoro_7day_bars, t, AudioSyncMode, Config, CustomPalette, HotkeyAction, HotkeyBinding,
-    Key, PomodoroPhase, SkinId,
+    Key, PomodoroChartBar, PomodoroPhase, SkinId,
 };
-use meomeo_render::Renderer;
+use meomeo_render::{PomodoroChartLayout, Renderer};
 use pages::{
     create_pages_and_controls, dispatch_page_command, paint_page, sync_pages_from_snapshot,
 };
@@ -34,9 +36,8 @@ use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM}
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject,
     EndPaint, FillRect, InvalidateRect, SelectObject, SetBkColor, SetBkMode, SetTextColor,
-    StretchDIBits, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, DT_CENTER,
-    DT_END_ELLIPSIS, DT_LEFT, DT_SINGLELINE, DT_VCENTER, HDC, OPAQUE, PAINTSTRUCT, SRCCOPY,
-    TRANSPARENT,
+    DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_SINGLELINE, DT_VCENTER, HDC, OPAQUE, PAINTSTRUCT,
+    SRCCOPY, TRANSPARENT,
 };
 use windows::Win32::UI::Controls::{
     InitCommonControlsEx, DRAWITEMSTRUCT, ICC_BAR_CLASSES, ICC_STANDARD_CLASSES, ICC_UPDOWN_CLASS,
@@ -274,8 +275,8 @@ struct SettingsWindowState {
     slider_scale: SliderData,
     slider_opacity: SliderData,
     pomo_chart_bgra: Vec<u8>,
-    pomo_chart_w: u32,
-    pomo_chart_h: u32,
+    pomo_chart_layout: Option<PomodoroChartLayout>,
+    pomo_chart_bars: [PomodoroChartBar; 7],
     preview_renderer: Renderer,
     preview_key: Option<PreviewVisualKey>,
     preview_bgra: Vec<u8>,
@@ -446,8 +447,14 @@ pub unsafe fn open_or_focus(
                 dragging: false,
             },
             pomo_chart_bgra: Vec::new(),
-            pomo_chart_w: 0,
-            pomo_chart_h: 0,
+            pomo_chart_layout: None,
+            pomo_chart_bars: std::array::from_fn(|i| PomodoroChartBar {
+                date: String::new(),
+                weekday: i as u8,
+                sessions: 0,
+                focus_minutes: 0,
+                is_today: false,
+            }),
             preview_renderer: Renderer::new(),
             preview_key: None,
             preview_bgra: Vec::new(),
@@ -639,13 +646,13 @@ pub unsafe fn sync_from_snapshot(snap: &SettingsSnapshot) {
 
     IS_SYNCING_UI.with(|flag| flag.set(false));
 
-    if let Some((bgra, cw, ch)) = chart_buf {
+    if let Some((bgra, layout, bars)) = chart_buf {
         SETTINGS.with(|cell| {
             if let Ok(mut guard) = cell.try_borrow_mut() {
                 if let Some(s) = guard.as_mut() {
                     s.pomo_chart_bgra = bgra;
-                    s.pomo_chart_w = cw;
-                    s.pomo_chart_h = ch;
+                    s.pomo_chart_layout = Some(layout);
+                    s.pomo_chart_bars = bars;
                 }
             }
         });
@@ -1036,48 +1043,7 @@ unsafe extern "system" fn settings_wnd_proc(
             }
             let dis = &*(lparam.0 as *const DRAWITEMSTRUCT);
             if dis.CtlID as i32 == ID_POMO_CHART && !dis.hDC.0.is_null() {
-                SETTINGS.with(|cell| {
-                    if let Ok(guard) = cell.try_borrow() {
-                        if let Some(s) = guard.as_ref() {
-                            let cw = s.pomo_chart_w as i32;
-                            let ch = s.pomo_chart_h as i32;
-                            if cw > 0
-                                && ch > 0
-                                && s.pomo_chart_bgra.len() >= (cw as usize) * (ch as usize) * 4
-                            {
-                                let bmi = BITMAPINFO {
-                                    bmiHeader: BITMAPINFOHEADER {
-                                        biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-                                        biWidth: cw,
-                                        biHeight: -ch,
-                                        biPlanes: 1,
-                                        biBitCount: 32,
-                                        biCompression: BI_RGB.0,
-                                        ..Default::default()
-                                    },
-                                    ..Default::default()
-                                };
-                                let dst_w = (dis.rcItem.right - dis.rcItem.left).max(1);
-                                let dst_h = (dis.rcItem.bottom - dis.rcItem.top).max(1);
-                                let _ = StretchDIBits(
-                                    dis.hDC,
-                                    dis.rcItem.left,
-                                    dis.rcItem.top,
-                                    dst_w,
-                                    dst_h,
-                                    0,
-                                    0,
-                                    cw,
-                                    ch,
-                                    Some(s.pomo_chart_bgra.as_ptr().cast()),
-                                    &bmi,
-                                    DIB_RGB_COLORS,
-                                    SRCCOPY,
-                                );
-                            }
-                        }
-                    }
-                });
+                draw_pomo_chart(dis);
                 return LRESULT(1);
             }
             if !dis.hDC.0.is_null() {
@@ -1123,13 +1089,15 @@ unsafe extern "system" fn settings_wnd_proc(
                     let cw = (rc.right - rc.left).max(1) as u32;
                     let ch = (rc.bottom - rc.top).max(1) as u32;
                     let bars = build_pomodoro_7day_bars(&cfg.pomodoro_history, &today_ymd);
-                    let bgra = meomeo_render::render_pomodoro_chart_bgra(&bars, cw, ch, cfg.lang);
+                    let (bgra, layout) = meomeo_render::render_pomodoro_chart_bgra_with_layout(
+                        &bars, cw, ch, cfg.lang, false,
+                    );
                     SETTINGS.with(|cell| {
                         if let Ok(mut guard) = cell.try_borrow_mut() {
                             if let Some(s) = guard.as_mut() {
                                 s.pomo_chart_bgra = bgra;
-                                s.pomo_chart_w = cw;
-                                s.pomo_chart_h = ch;
+                                s.pomo_chart_layout = Some(layout);
+                                s.pomo_chart_bars = bars;
                             }
                         }
                     });

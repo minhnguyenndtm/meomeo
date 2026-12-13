@@ -18,7 +18,7 @@ pub use config::{
     HotkeyBinding, HotkeyConfig, KeyboardTheme, MonitorGeometry, PomodoroDayRecord, RgbLedMode,
     RoamZone, ScreenPos, SkinId, CONFIG_SCHEMA_VERSION,
 };
-pub use i18n::{t, Key, Lang};
+pub use i18n::{t, weekday_short, Key, Lang};
 pub use input::{
     InputEvent, InputSnapshot, KeyPopup, KeyboardState, KpmTracker, MouseButton, PawDepth, PawZone,
     PettingDetector, PettingOutput, PhysicalKey,

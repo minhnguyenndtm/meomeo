@@ -200,6 +200,17 @@ pub enum Key {
     SettingsPomoSkip,
     SettingsPomoStop,
     SettingsCheckingUpdates,
+    SettingsPomoChartEmpty,
+}
+
+pub fn weekday_short(lang: Lang, weekday_idx: u8) -> &'static str {
+    const VI: [&str; 7] = ["T2", "T3", "T4", "T5", "T6", "T7", "CN"];
+    const EN: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+    let idx = (weekday_idx as usize).min(6);
+    match lang {
+        Lang::Vi => VI[idx],
+        Lang::En => EN[idx],
+    }
 }
 
 pub fn t(lang: Lang, key: Key) -> &'static str {
@@ -640,6 +651,8 @@ pub fn t(lang: Lang, key: Key) -> &'static str {
         (Lang::En, Key::SettingsPomoStop) => "Stop",
         (Lang::Vi, Key::SettingsCheckingUpdates) => "Đang kiểm tra...",
         (Lang::En, Key::SettingsCheckingUpdates) => "Checking...",
+        (Lang::Vi, Key::SettingsPomoChartEmpty) => "Chưa có phiên nào",
+        (Lang::En, Key::SettingsPomoChartEmpty) => "No sessions yet",
     }
 }
 
@@ -696,11 +709,25 @@ mod tests {
             Key::SettingsPomoSkip,
             Key::SettingsPomoStop,
             Key::SettingsCheckingUpdates,
+            Key::PomodoroChartTitle,
+            Key::SettingsPomoChartEmpty,
         ];
         for key in keys {
             assert!(!t(Lang::Vi, key).is_empty(), "empty Vi for {key:?}");
             assert!(!t(Lang::En, key).is_empty(), "empty En for {key:?}");
         }
+
+        for wd in 0..7u8 {
+            let vi_wd = weekday_short(Lang::Vi, wd);
+            let en_wd = weekday_short(Lang::En, wd);
+            assert!(!vi_wd.is_empty(), "empty Vi weekday for {wd}");
+            assert!(!en_wd.is_empty(), "empty En weekday for {wd}");
+            assert_ne!(vi_wd, en_wd, "weekday {wd} should differ between Vi and En");
+        }
+        assert_eq!(weekday_short(Lang::Vi, 0), "T2");
+        assert_eq!(weekday_short(Lang::Vi, 6), "CN");
+        assert_eq!(weekday_short(Lang::En, 0), "Mon");
+        assert_eq!(weekday_short(Lang::En, 6), "Sun");
 
         for key in [
             Key::SettingsPomoStart,
@@ -710,6 +737,8 @@ mod tests {
             Key::SettingsPomoStop,
             Key::CheckForUpdates,
             Key::SettingsCheckingUpdates,
+            Key::PomodoroChartTitle,
+            Key::SettingsPomoChartEmpty,
         ] {
             let vi = t(Lang::Vi, key);
             let en = t(Lang::En, key);
