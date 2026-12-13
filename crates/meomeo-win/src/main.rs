@@ -59,10 +59,11 @@ mod win_app {
         CreateWindowExW, DefWindowProcW, DispatchMessageW, FindWindowW, GetCursorPos, GetMessageW,
         IsChild, IsDialogMessageW, IsWindow, KillTimer, PostMessageW, PostQuitMessage,
         RegisterClassExW, RegisterWindowMessageW, SetTimer, SetWindowPos, ShowWindow,
-        TranslateMessage, CS_HREDRAW, CS_VREDRAW, HWND_TOPMOST, MSG, SWP_NOACTIVATE, SWP_NOSIZE,
-        SW_HIDE, SW_SHOWNOACTIVATE, WM_COMMAND, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED,
-        WM_HOTKEY, WM_INPUT, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_RBUTTONUP, WM_TIMER,
-        WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+        TranslateMessage, WindowFromPoint, CS_HREDRAW, CS_VREDRAW, HWND_TOPMOST, MSG,
+        SWP_NOACTIVATE, SWP_NOSIZE, SW_HIDE, SW_SHOWNOACTIVATE, WM_COMMAND, WM_DESTROY,
+        WM_DISPLAYCHANGE, WM_DPICHANGED, WM_HOTKEY, WM_INPUT, WM_LBUTTONDOWN, WM_LBUTTONUP,
+        WM_MOUSEMOVE, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_TIMER, WNDCLASSEXW, WS_EX_LAYERED,
+        WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
     };
 
     use crate::audio_sync::{spawn_audio_monitor, AudioMonitorHandle};
@@ -190,23 +191,9 @@ mod win_app {
             bubble: BubbleKind,
             bubble_phase: f32,
         ) -> Self {
-            let (roam_sub, anim_frame) = match pose.roam_sub {
-                RoamSubPose::Walk => {
-                    let f = ((pose.walk_phase / std::f32::consts::FRAC_PI_2).floor() as i32)
-                        .rem_euclid(4) as u8;
-                    (0, f)
-                }
-                RoamSubPose::Jump => (1, 0),
-                RoamSubPose::Sit => (2, 0),
-                RoamSubPose::Loaf => (3, 0),
-                RoamSubPose::Groom => {
-                    let f = ((pose.groom_phase / 1.8).floor() as i32).rem_euclid(2) as u8;
-                    (4, f)
-                }
-                RoamSubPose::Sleep => (5, 0),
-                RoamSubPose::Dragged => (6, 0),
-                RoamSubPose::Pounce => (7, u8::from(pose.pounce_arc > 0.02)),
-            };
+            let (col, row) = meomeo_render::roam_sprite_cell(pose);
+            let roam_sub = pose.roam_sub as u8;
+            let anim_frame = (row * 6 + col) as u8;
             let bubble_step = if bubble == BubbleKind::None {
                 0
             } else {
@@ -375,6 +362,7 @@ mod win_app {
         SettingsSnapshot {
             cfg: app.cfg.clone(),
             custom_skin_names: app.custom_skins.iter().map(|(n, _)| n.clone()).collect(),
+            active_custom_palette: active_custom_palette(app),
             is_portable: dp.is_portable,
             portable_fallback_used: dp.portable_fallback_used,
             today_ymd: local_date_yyyy_mm_dd(),
@@ -950,6 +938,7 @@ mod win_app {
                 if app.brain.is_roaming_or_transitioning() {
                     app.brain.call_back();
                 } else {
+                    app.kb.wake_action = false;
                     let pscale = desk_pixel_scale(app.desk_hwnd, &app.cfg);
                     let desk_w = DESK_CANVAS_W * pscale;
                     let desk_h = DESK_CANVAS_H * pscale;
@@ -1381,6 +1370,45 @@ mod win_app {
         }
     }
 
+    unsafe fn is_cursor_on_roam_or_settings(roam_hwnd: HWND, dragging_roam: bool) -> bool {
+        if dragging_roam {
+            return true;
+        }
+        let mut pt = POINT::default();
+        if GetCursorPos(&mut pt).is_err() {
+            return false;
+        }
+        let under = WindowFromPoint(pt);
+        if under.0.is_null() {
+            return false;
+        }
+        if !roam_hwnd.0.is_null() && under == roam_hwnd {
+            return true;
+        }
+        if let Some(sh) = settings_ui::active_hwnd() {
+            if under == sh || IsChild(sh, under).as_bool() {
+                return true;
+            }
+        }
+        false
+    }
+
+    unsafe fn open_context_menu(
+        owner_hwnd: HWND,
+        cfg: &Config,
+        roaming: bool,
+        music: bool,
+        laser_active: bool,
+        pomo: &PomodoroMenuState,
+        cskins: &[(String, CustomPalette)],
+    ) {
+        show_context_menu(owner_hwnd, cfg, roaming, music, laser_active, pomo, cskins);
+        let _ = try_with_app(|app| {
+            app.kb.wake_action = false;
+            app.brain.suppress_roam_wake(0.25);
+        });
+    }
+
     unsafe extern "system" fn desk_wnd_proc(
         hwnd: HWND,
         msg: u32,
@@ -1410,7 +1438,7 @@ mod win_app {
             {
                 set_click_through(desk_hwnd, false);
                 set_click_through(roam_hwnd, false);
-                show_context_menu(hwnd, &cfg, roaming, music, laser_active, &pomo, &cskins);
+                open_context_menu(hwnd, &cfg, roaming, music, laser_active, &pomo, &cskins);
             }
             return LRESULT(0);
         }
@@ -1418,7 +1446,15 @@ mod win_app {
         match msg {
             WM_INPUT => {
                 let wake_timer = try_with_app(|app| {
-                    handle_raw_input(lparam, &mut app.kb);
+                    let had_wake = app.kb.wake_action;
+                    let mouse_wake = handle_raw_input(lparam, &mut app.kb);
+                    if mouse_wake
+                        && !had_wake
+                        && app.brain.is_roaming_or_transitioning()
+                        && is_cursor_on_roam_or_settings(app.roam_hwnd, app.dragging_roam)
+                    {
+                        app.kb.wake_action = false;
+                    }
                     let wake_ms = if app.battery_saver { 33u32 } else { 16u32 };
                     if !app.hidden_by_fullscreen && app.timer_ms > wake_ms && app.kb.any_activity {
                         app.timer_ms = wake_ms;
@@ -1478,7 +1514,7 @@ mod win_app {
                             if settings_ui::active_hwnd().is_some() {
                                 settings_ui::sync_from_snapshot(&snap);
                             }
-                            show_context_menu(
+                            open_context_menu(
                                 hwnd,
                                 &cfg,
                                 roaming,
@@ -1518,7 +1554,7 @@ mod win_app {
                         )
                     });
                     if let Some((cfg, roaming, music, laser_active, pomo, cskins)) = menu_info {
-                        show_context_menu(hwnd, &cfg, roaming, music, laser_active, &pomo, &cskins);
+                        open_context_menu(hwnd, &cfg, roaming, music, laser_active, &pomo, &cskins);
                     }
                 }
                 LRESULT(0)
@@ -1678,6 +1714,13 @@ mod win_app {
                 tick_and_render_with_force(true);
                 LRESULT(0)
             }
+            WM_RBUTTONDOWN => {
+                try_with_app(|app| {
+                    app.kb.wake_action = false;
+                    app.brain.suppress_roam_wake(0.25);
+                });
+                LRESULT(0)
+            }
             WM_RBUTTONUP => {
                 let menu_info = try_with_app(|app| {
                     app.custom_skins = load_custom_skins();
@@ -1692,7 +1735,7 @@ mod win_app {
                     )
                 });
                 if let Some((cfg, roaming, music, laser_active, pomo, cskins)) = menu_info {
-                    show_context_menu(hwnd, &cfg, roaming, music, laser_active, &pomo, &cskins);
+                    open_context_menu(hwnd, &cfg, roaming, music, laser_active, &pomo, &cskins);
                 }
                 LRESULT(0)
             }
@@ -1731,48 +1774,10 @@ mod win_app {
                     app.dragging_roam = true;
                     app.roam_drag_moved = false;
                     app.roam_drag_start_cursor = (pt.x, pt.y);
-                    let pscale = desk_pixel_scale(app.desk_hwnd, &app.cfg);
-                    let desk_w = DESK_CANVAS_W * pscale;
-                    let desk_h = DESK_CANVAS_H * pscale;
-                    let wa = work_area_at_point(pt.x, pt.y);
-                    let cursor_rel = (
-                        pt.x as f32 - (app.desk_x as f32 + desk_w * 0.5),
-                        pt.y as f32 - (app.desk_y as f32 + desk_h * 0.5),
-                    );
-                    let mut env = Env {
-                        desk_rect: Rect {
-                            x: app.desk_x as f32,
-                            y: app.desk_y as f32,
-                            w: desk_w,
-                            h: desk_h,
-                        },
-                        work_area: wa,
-                        cursor_pos: (pt.x as f32, pt.y as f32),
-                        cursor_rel,
-                        idle_minutes: app.cfg.idle_minutes,
-                        desk_idle_mode: app.cfg.desk_idle_mode,
-                        roam_zone: app.cfg.roam_zone,
-                        roam_window_perching: app.cfg.roam_window_perching,
-                        petting_enabled: app.cfg.petting_enabled && !app.cfg.full_click_through,
-                        turbo_typing_enabled: app.cfg.turbo_typing_enabled,
-                        turbo_typing_kpm_threshold: app.cfg.turbo_typing_kpm_threshold,
-                        audio: AudioTelemetry::default(),
-                        audio_reactive_visuals: app.cfg.audio_reactive_visuals,
-                        audio_beat_sensitivity: app.cfg.audio_beat_sensitivity,
-                        suppress_auto_roam: app.pomodoro.is_focusing_active(),
-                        daily_rhythm_enabled: app.cfg.daily_rhythm_enabled,
-                        gentle_nudge_enabled: app.cfg.gentle_nudge_enabled,
-                        gentle_nudge_minutes: app.cfg.gentle_nudge_minutes,
-                        pomodoro_off: app.pomodoro.phase == PomodoroPhase::Off,
-                        scale: pscale,
-                        rng: &mut app.rng,
-                    };
-                    let snap = app.kb.take_snapshot();
-                    let cur_frame = app.brain.tick(0.001, &snap, &mut env);
-                    app.drag_offset = (
-                        pt.x - cur_frame.roam_pos.0.round() as i32,
-                        pt.y - cur_frame.roam_pos.1.round() as i32,
-                    );
+                    app.kb.wake_action = false;
+                    app.brain.suppress_roam_wake(0.15);
+                    let (rx, ry) = app.brain.roam_pos();
+                    app.drag_offset = (pt.x - rx.round() as i32, pt.y - ry.round() as i32);
                 });
                 SetCapture(hwnd);
                 LRESULT(0)
@@ -1847,6 +1852,8 @@ mod win_app {
                     let d = app.dragging_roam;
                     if d {
                         app.dragging_roam = false;
+                        app.kb.wake_action = false;
+                        app.brain.suppress_roam_wake(0.15);
                         if app.roam_drag_moved {
                             let mut pt = POINT::default();
                             let _ = GetCursorPos(&mut pt);
@@ -1901,6 +1908,13 @@ mod win_app {
                 }
                 LRESULT(0)
             }
+            WM_RBUTTONDOWN => {
+                try_with_app(|app| {
+                    app.kb.wake_action = false;
+                    app.brain.suppress_roam_wake(0.25);
+                });
+                LRESULT(0)
+            }
             WM_RBUTTONUP => {
                 let menu_info = try_with_app(|app| {
                     app.custom_skins = load_custom_skins();
@@ -1918,7 +1932,7 @@ mod win_app {
                 if let Some((desk_hwnd, cfg, roaming, music, laser_active, pomo, cskins)) =
                     menu_info
                 {
-                    show_context_menu(
+                    open_context_menu(
                         desk_hwnd,
                         &cfg,
                         roaming,

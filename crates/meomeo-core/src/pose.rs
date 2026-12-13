@@ -35,6 +35,7 @@ pub enum DeskSubPose {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LeftPawMode {
     Raised,
+    Mid,
     SlapOuter,
     SlapInner,
 }
@@ -42,6 +43,7 @@ pub enum LeftPawMode {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RightPawMode {
     Raised,
+    Mid,
     SlapOuter,
     SlapInner,
 }
@@ -92,6 +94,8 @@ pub struct Pose {
     pub turbo_typing: bool,
     pub turbo_phase: f32,
     pub pounce_arc: f32,
+    /// Normalized `[0.0, 1.0]` progress for multi-frame Jump and Pounce animations.
+    pub action_progress: f32,
     pub reactive_flash: f32,
     pub nudge_pulse: f32,
 }
@@ -126,6 +130,7 @@ impl Default for Pose {
             turbo_typing: false,
             turbo_phase: 0.0,
             pounce_arc: 0.0,
+            action_progress: 0.0,
             reactive_flash: 0.0,
             nudge_pulse: 0.0,
         }
@@ -147,11 +152,13 @@ impl Pose {
         }
         let next_left = match self.right_paw_mode {
             RightPawMode::Raised => LeftPawMode::Raised,
+            RightPawMode::Mid => LeftPawMode::Mid,
             RightPawMode::SlapOuter => LeftPawMode::SlapOuter,
             RightPawMode::SlapInner => LeftPawMode::SlapInner,
         };
         let next_right = match self.left_paw_mode {
             LeftPawMode::Raised => RightPawMode::Raised,
+            LeftPawMode::Mid => RightPawMode::Mid,
             LeftPawMode::SlapOuter => RightPawMode::SlapOuter,
             LeftPawMode::SlapInner => RightPawMode::SlapInner,
         };

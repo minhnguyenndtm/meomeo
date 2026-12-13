@@ -117,9 +117,10 @@ pub unsafe fn register_raw_input(hwnd: HWND) -> bool {
 }
 
 /// Decodes `WM_INPUT` strictly in local memory without ever storing or logging keystrokes.
-pub unsafe fn handle_raw_input(lparam: LPARAM, kb: &mut KeyboardState) {
+/// Returns `true` when this event produced a mouse-button down or wheel wake signal.
+pub unsafe fn handle_raw_input(lparam: LPARAM, kb: &mut KeyboardState) -> bool {
     if lparam.0 == 0 {
-        return;
+        return false;
     }
     let mut size: u32 = 0;
     let header_size = std::mem::size_of::<RAWINPUTHEADER>() as u32;
@@ -128,7 +129,7 @@ pub unsafe fn handle_raw_input(lparam: LPARAM, kb: &mut KeyboardState) {
         || size < header_size
         || size > 65_536
     {
-        return;
+        return false;
     }
 
     let mut raw = RAWINPUT::default();
@@ -143,7 +144,7 @@ pub unsafe fn handle_raw_input(lparam: LPARAM, kb: &mut KeyboardState) {
             header_size,
         );
         if ret == u32::MAX || ret < header_size {
-            return;
+            return false;
         }
         &raw as *const RAWINPUT
     } else {
@@ -158,7 +159,7 @@ pub unsafe fn handle_raw_input(lparam: LPARAM, kb: &mut KeyboardState) {
             header_size,
         );
         if ret == u32::MAX || ret < header_size {
-            return;
+            return false;
         }
         heap_buf.as_ptr() as *const RAWINPUT
     };
@@ -168,7 +169,7 @@ pub unsafe fn handle_raw_input(lparam: LPARAM, kb: &mut KeyboardState) {
         t if t == RIM_TYPEKEYBOARD.0 => {
             let k = raw_ref.data.keyboard;
             if k.VKey == 0xFF || (k.MakeCode == 0 && k.VKey == 0) {
-                return;
+                return false;
             }
             if (k.VKey as usize) < SAW_RAW_VK.len() {
                 SAW_RAW_VK[k.VKey as usize].store(true, Ordering::Relaxed);
@@ -189,6 +190,7 @@ pub unsafe fn handle_raw_input(lparam: LPARAM, kb: &mut KeyboardState) {
                     extended,
                 });
             }
+            false
         }
         t if t == RIM_TYPEMOUSE.0 => {
             let m = raw_ref.data.mouse;
@@ -199,7 +201,9 @@ pub unsafe fn handle_raw_input(lparam: LPARAM, kb: &mut KeyboardState) {
                 });
             }
             let bf = m.Anonymous.Anonymous.usButtonFlags as u32;
+            let mut mouse_wake = false;
             if (bf & RI_MOUSE_LEFT_BUTTON_DOWN) != 0 {
+                mouse_wake = true;
                 kb.push_event(InputEvent::MouseButton {
                     btn: MouseButton::Left,
                     down: true,
@@ -212,6 +216,7 @@ pub unsafe fn handle_raw_input(lparam: LPARAM, kb: &mut KeyboardState) {
                 });
             }
             if (bf & RI_MOUSE_RIGHT_BUTTON_DOWN) != 0 {
+                mouse_wake = true;
                 kb.push_event(InputEvent::MouseButton {
                     btn: MouseButton::Right,
                     down: true,
@@ -224,6 +229,7 @@ pub unsafe fn handle_raw_input(lparam: LPARAM, kb: &mut KeyboardState) {
                 });
             }
             if (bf & RI_MOUSE_MIDDLE_BUTTON_DOWN) != 0 {
+                mouse_wake = true;
                 kb.push_event(InputEvent::MouseButton {
                     btn: MouseButton::Middle,
                     down: true,
@@ -236,10 +242,12 @@ pub unsafe fn handle_raw_input(lparam: LPARAM, kb: &mut KeyboardState) {
                 });
             }
             if (bf & RI_MOUSE_WHEEL) != 0 {
+                mouse_wake = true;
                 kb.push_event(InputEvent::Wheel);
             }
+            mouse_wake
         }
-        _ => {}
+        _ => false,
     }
 }
 

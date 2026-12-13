@@ -327,6 +327,44 @@ fn main() {
         }
     }
 
+    // Half-blink & mid-paw transition previews
+    let half_blink_pose = Pose {
+        desk_sub: DeskSubPose::Idle,
+        eye_open: 0.5,
+        ..Pose::default()
+    };
+    if let Some(pm) = render_desk(
+        &half_blink_pose,
+        &kb_empty,
+        SkinId::Black,
+        true,
+        BubbleKind::None,
+        0.0,
+        2.0,
+        &default_opts,
+    ) {
+        save_pixmap(&pm, &out_dir.join("desk_half_blink.png"));
+    }
+
+    let paw_mid_pose = Pose {
+        desk_sub: DeskSubPose::Typing,
+        left_paw_mode: LeftPawMode::Mid,
+        right_paw_mode: RightPawMode::Mid,
+        ..Pose::default()
+    };
+    if let Some(pm) = render_desk(
+        &paw_mid_pose,
+        &kb_empty,
+        SkinId::Black,
+        true,
+        BubbleKind::None,
+        0.0,
+        2.0,
+        &default_opts,
+    ) {
+        save_pixmap(&pm, &out_dir.join("desk_paw_mid.png"));
+    }
+
     // Dozing pose
     let doze_pose = Pose {
         desk_sub: DeskSubPose::Dozing,
@@ -346,12 +384,12 @@ fn main() {
         save_pixmap(&pm, &out_dir.join("desk_dozing.png"));
     }
 
-    // Roam poses
-    for i in 0..4 {
+    // Roam poses (6 walk frames)
+    for i in 0..6 {
         let p = Pose {
             view: ViewMode::Side(Facing::Right),
             roam_sub: RoamSubPose::Walk,
-            walk_phase: (i as f32) * std::f32::consts::FRAC_PI_2,
+            walk_phase: (i as f32) * (std::f32::consts::TAU / 6.0) + 0.05,
             ..Pose::default()
         };
         if let Some(pm) = render_roam(
@@ -364,6 +402,32 @@ fn main() {
             2.0,
         ) {
             save_pixmap(&pm, &out_dir.join(format!("roam_walk_{i}.png")));
+        }
+    }
+
+    for (fname, sub, prog, arc) in [
+        ("roam_jump_1.png", RoamSubPose::Jump, 0.5f32, 0.0f32),
+        ("roam_pounce_0.png", RoamSubPose::Pounce, 0.1f32, 0.0f32),
+        ("roam_pounce_1.png", RoamSubPose::Pounce, 0.5f32, 1.0f32),
+        ("roam_pounce_2.png", RoamSubPose::Pounce, 0.9f32, 0.25f32),
+    ] {
+        let p = Pose {
+            view: ViewMode::Side(Facing::Right),
+            roam_sub: sub,
+            action_progress: prog,
+            pounce_arc: arc,
+            ..Pose::default()
+        };
+        if let Some(pm) = render_roam(
+            &p,
+            SkinId::Orange,
+            None,
+            HeadAccessory::None,
+            BubbleKind::None,
+            0.0,
+            2.0,
+        ) {
+            save_pixmap(&pm, &out_dir.join(fname));
         }
     }
 

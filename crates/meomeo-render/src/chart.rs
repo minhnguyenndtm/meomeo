@@ -28,19 +28,19 @@ pub fn render_pomodoro_chart_bgra(
         ..Default::default()
     };
 
-    // Panel background (#F6F7F9)
-    paint.set_color(Color::from_rgba8(246, 247, 249, 255));
+    // Panel background (#FFFFFF)
+    paint.set_color(Color::from_rgba8(255, 255, 255, 255));
     if let Some(bg) = Rect::from_xywh(0.0, 0.0, wf, hf) {
         pm.fill_rect(bg, &paint, tf, None);
     }
 
-    // 1px border (#D5D9E0)
-    paint.set_color(Color::from_rgba8(213, 217, 224, 255));
+    // 2px solid ink border (#141414)
+    paint.set_color(Color::from_rgba8(20, 20, 20, 255));
     for r in [
-        Rect::from_xywh(0.0, 0.0, wf, 1.0),
-        Rect::from_xywh(0.0, (hf - 1.0).max(0.0), wf, 1.0),
-        Rect::from_xywh(0.0, 0.0, 1.0, hf),
-        Rect::from_xywh((wf - 1.0).max(0.0), 0.0, 1.0, hf),
+        Rect::from_xywh(0.0, 0.0, wf, 2.0),
+        Rect::from_xywh(0.0, (hf - 2.0).max(0.0), wf, 2.0),
+        Rect::from_xywh(0.0, 0.0, 2.0, hf),
+        Rect::from_xywh((wf - 2.0).max(0.0), 0.0, 2.0, hf),
     ]
     .into_iter()
     .flatten()
@@ -58,8 +58,8 @@ pub fn render_pomodoro_chart_bgra(
     let plot_bot = (hf - bot_pad).max(plot_top + 8.0);
     let plot_h = plot_bot - plot_top;
 
-    // 2 subtle horizontal gridlines (#E4E7EE)
-    paint.set_color(Color::from_rgba8(228, 231, 238, 255));
+    // 2 subtle mint horizontal gridlines (#D6EAD9)
+    paint.set_color(Color::from_rgba8(214, 234, 217, 255));
     for frac in [0.33, 0.67] {
         let gy = (plot_top + plot_h * frac).round();
         if let Some(line) = Rect::from_xywh(plot_x, gy, plot_w, 1.0) {
@@ -79,7 +79,7 @@ pub fn render_pomodoro_chart_bgra(
         let bx = (cx - bar_w * 0.5).round();
 
         if bar.sessions == 0 {
-            paint.set_color(Color::from_rgba8(207, 213, 223, 255));
+            paint.set_color(Color::from_rgba8(193, 211, 196, 255));
             if let Some(stub) = Rect::from_xywh(bx, (plot_bot - 2.0).max(plot_top), bar_w, 2.0) {
                 pm.fill_rect(stub, &paint, tf, None);
             }
@@ -90,13 +90,13 @@ pub fn render_pomodoro_chart_bgra(
 
             let (fill_col, hi_col) = if bar.is_today {
                 (
-                    Color::from_rgba8(242, 125, 82, 255),
-                    Color::from_rgba8(252, 160, 122, 255),
+                    Color::from_rgba8(232, 157, 44, 255),
+                    Color::from_rgba8(244, 186, 89, 255),
                 )
             } else {
                 (
-                    Color::from_rgba8(74, 144, 217, 255),
-                    Color::from_rgba8(116, 174, 236, 255),
+                    Color::from_rgba8(38, 122, 62, 255),
+                    Color::from_rgba8(57, 152, 84, 255),
                 )
             };
             paint.set_color(fill_col);
@@ -107,6 +107,19 @@ pub fn render_pomodoro_chart_bgra(
             if let Some(hi) = Rect::from_xywh(bx, by, bar_w, 1.0) {
                 pm.fill_rect(hi, &paint, tf, None);
             }
+            // 1px ink outline around non-zero bar
+            paint.set_color(Color::from_rgba8(20, 20, 20, 255));
+            for edge in [
+                Rect::from_xywh(bx, by, bar_w, 1.0),
+                Rect::from_xywh(bx, (by + bh - 1.0).max(by), bar_w, 1.0),
+                Rect::from_xywh(bx, by, 1.0, bh),
+                Rect::from_xywh((bx + bar_w - 1.0).max(bx), by, 1.0, bh),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                pm.fill_rect(edge, &paint, tf, None);
+            }
 
             let count_txt = bar.sessions.to_string();
             let label_y = (by - 6.0 * px_size).max(6.0 * px_size);
@@ -116,7 +129,7 @@ pub fn render_pomodoro_chart_bgra(
                 cx,
                 label_y,
                 px_size,
-                Color::from_rgba8(58, 66, 82, 255),
+                Color::from_rgba8(20, 20, 20, 255),
                 tf,
             );
         }
@@ -127,9 +140,9 @@ pub fn render_pomodoro_chart_bgra(
             Lang::En => en_days[wd_idx],
         };
         let day_col = if bar.is_today {
-            Color::from_rgba8(217, 98, 56, 255)
+            Color::from_rgba8(184, 50, 42, 255)
         } else {
-            Color::from_rgba8(107, 114, 128, 255)
+            Color::from_rgba8(82, 91, 84, 255)
         };
         font::draw_text_centered(
             &mut pm,

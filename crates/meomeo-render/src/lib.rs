@@ -17,12 +17,68 @@ use sprites::{
     blit_roam_cell_with_accessory, composite_premul_cell_onto, desk_sheet, draw_dynamic_desk_eyes,
     draw_morning_stretch_desk_eyes, draw_petting_desk_eyes, draw_pixel_ground_shadow,
     draw_relaxed_music_eyes, draw_turbo_desk_overlay, draw_yawn_desk_overlay,
-    keyboard_off_strip_color, roam_sheet, DESK_CELL_H, DESK_CELL_W, ROAM_CELL_H, ROAM_CELL_W,
+    keyboard_off_strip_color, roam_sheet, DESK_CELL_H, DESK_CELL_W, DESK_ZOOM, ROAM_CELL_H,
+    ROAM_CELL_W, ROAM_ZOOM,
 };
 pub use sprites::{
     desk_prop_meta, head_accessory_meta, skin_static_accent, AccessoryLayer, DeskPropMeta,
     HeadAccessoryMeta, SkinnedAtlasCache,
 };
+
+/// Maps a `Pose` to `(col, row)` inside the `6x4` v2 roam sprite sheet.
+pub fn roam_sprite_cell(pose: &Pose) -> (u32, u32) {
+    match pose.roam_sub {
+        RoamSubPose::Walk => {
+            let step = std::f32::consts::TAU / 6.0;
+            let idx = ((pose.walk_phase / step).floor() as i32).rem_euclid(6) as u32;
+            (idx, 0)
+        }
+        RoamSubPose::Groom => {
+            let idx = ((pose.groom_phase / 1.1).floor() as i32).rem_euclid(4) as u32;
+            (idx, 1)
+        }
+        RoamSubPose::Sit => {
+            let idx = ((pose.tail_phase / 0.8).floor() as i32).rem_euclid(2) as u32;
+            (4 + idx, 1)
+        }
+        RoamSubPose::Loaf => {
+            let idx = ((pose.tail_phase / 0.55).floor() as i32).rem_euclid(2) as u32;
+            (idx, 2)
+        }
+        RoamSubPose::Sleep => {
+            let idx = ((pose.tail_phase / 0.35).floor() as i32).rem_euclid(2) as u32;
+            (2 + idx, 2)
+        }
+        RoamSubPose::Dragged => {
+            let idx = ((pose.tail_phase / 1.4).floor() as i32).rem_euclid(2) as u32;
+            (4 + idx, 2)
+        }
+        RoamSubPose::Jump => {
+            let col = if pose.action_progress < 0.25 {
+                0
+            } else if pose.action_progress < 0.72 {
+                1
+            } else {
+                2
+            };
+            (col, 3)
+        }
+        RoamSubPose::Pounce => {
+            let col = if pose.pounce_arc <= 0.02 {
+                if pose.action_progress < 0.5 {
+                    3
+                } else {
+                    5
+                }
+            } else if pose.action_progress < 0.78 {
+                4
+            } else {
+                5
+            };
+            (col, 3)
+        }
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct DeskRenderOpts {
@@ -65,7 +121,7 @@ pub struct DeskVisualKey {
     pub pscale_bits: u32,
     pub draw_cat: bool,
     pub sub_kind: u8,
-    pub eyes_closed: bool,
+    pub eye_state: u8,
     pub beat_dx: i8,
     pub beat_dy: i8,
     pub gaze_qx: i8,
@@ -127,17 +183,26 @@ impl DeskVisualKey {
                 (6, 0, 0, (elapsed_s * 20.0).round().clamp(0.0, 255.0) as u8)
             }
         };
-        let gaze_qx = (pose.gaze.0 * 1.4).round().clamp(-1.0, 1.0) as i8;
-        let gaze_qy = (pose.gaze.1 * 1.2).round().clamp(-1.0, 1.0) as i8;
+        let gaze_qx = (pose.gaze.0 * 2.0).round().clamp(-2.0, 2.0) as i8;
+        let gaze_qy = (pose.gaze.1 * 1.4).round().clamp(-1.0, 1.0) as i8;
         let left_paw = match pose.left_paw_mode {
             LeftPawMode::Raised => 0,
             LeftPawMode::SlapOuter => 1,
             LeftPawMode::SlapInner => 2,
+            LeftPawMode::Mid => 3,
         };
         let right_paw = match pose.right_paw_mode {
             RightPawMode::Raised => 0,
             RightPawMode::SlapOuter => 1,
             RightPawMode::SlapInner => 2,
+            RightPawMode::Mid => 3,
+        };
+        let eye_state = if pose.eye_open >= 0.72 {
+            0
+        } else if pose.eye_open >= 0.25 {
+            1
+        } else {
+            2
         };
         let bubble_step = if bubble == BubbleKind::None {
             0
@@ -185,7 +250,7 @@ impl DeskVisualKey {
             pscale_bits: pscale.to_bits(),
             draw_cat,
             sub_kind,
-            eyes_closed: pose.eye_open < 0.25,
+            eye_state,
             beat_dx,
             beat_dy,
             gaze_qx,
@@ -364,9 +429,9 @@ impl Renderer {
             let (mut body_col, body_row, flip_body, hunting, head_dx, head_dy, is_music) =
                 match effective_pose.desk_sub {
                     DeskSubPose::Hunting(facing) => {
-                        (3, 0, facing == Facing::Left, true, 0, 0, false)
+                        (4, 0, facing == Facing::Left, true, 0, 0, false)
                     }
-                    DeskSubPose::Dozing => (2, 0, false, false, 0, 0, false),
+                    DeskSubPose::Dozing => (3, 0, false, false, 0, 0, false),
                     DeskSubPose::ListeningMusic { beat_phase } => {
                         let (dx, dy) = listening_head_offset(
                             beat_phase,
@@ -389,19 +454,21 @@ impl Renderer {
                     }
                     DeskSubPose::Yawn { .. } => (1, 0, false, false, 0, 0, false),
                     DeskSubPose::Typing | DeskSubPose::Idle => {
-                        let row_col = if effective_pose.eye_open < 0.25 {
-                            (2, 0)
+                        let col = if effective_pose.eye_open < 0.25 {
+                            3
+                        } else if effective_pose.eye_open < 0.72 {
+                            2
                         } else {
-                            (1, 0)
+                            1
                         };
-                        (row_col.0, row_col.1, false, false, 0, 0, false)
+                        (col, 0, false, false, 0, 0, false)
                     }
                 };
-            if is_petted && body_col == 2 {
+            if is_petted && matches!(body_col, 2 | 3) {
                 body_col = 1;
             }
 
-            // Layer 1: Cat body + head (bobbing with beat in ListeningMusic; masked cleanly below y=45)
+            // Layer 1: Cat body + head (bobbing with beat in ListeningMusic; clipped strictly above y=68)
             composite_premul_cell_onto(
                 native,
                 desk_cat_premul,
@@ -413,7 +480,7 @@ impl Renderer {
                 head_dx,
                 head_dy,
                 flip_body,
-                Some(50),
+                Some(75),
             );
 
             // Layer 2: Eyes + optional LED headphones overlay + Turbo Typing overlay
@@ -432,8 +499,8 @@ impl Renderer {
                     native,
                     desk_raw_premul,
                     desk_sheet_w,
+                    0,
                     3,
-                    2,
                     DESK_CELL_W,
                     DESK_CELL_H,
                     head_dx,
@@ -451,7 +518,7 @@ impl Renderer {
             } else if let DeskSubPose::Yawn { elapsed_s } = effective_pose.desk_sub {
                 let open = (std::f32::consts::PI * (elapsed_s / 1.6).clamp(0.0, 1.0)).sin();
                 draw_yawn_desk_overlay(native, head_dx, head_dy, open, true);
-            } else if effective_pose.eye_open >= 0.25
+            } else if effective_pose.eye_open >= 0.72
                 && !matches!(effective_pose.desk_sub, DeskSubPose::Dozing)
             {
                 draw_dynamic_desk_eyes(
@@ -482,7 +549,7 @@ impl Renderer {
                         head_dx + meta.desk_offset.0,
                         head_dy + meta.desk_offset.1,
                         flip_body,
-                        Some(50),
+                        Some(75),
                     );
                 }
             }
@@ -551,18 +618,19 @@ impl Renderer {
                 }
                 _ => 0,
             };
-            // Layer 4: Viewer-left paw (raised with toe beans or slapping outer/inner left keys)
-            let (l_col, l_row) = match effective_pose.left_paw_mode {
-                LeftPawMode::Raised => (2, 1),
-                LeftPawMode::SlapOuter => (3, 1),
-                LeftPawMode::SlapInner => (3, 3),
+            // Layer 4: Viewer-left paw (raised with toe beans, mid-air, or slapping outer/inner left keys)
+            let l_col = match effective_pose.left_paw_mode {
+                LeftPawMode::Raised => 0,
+                LeftPawMode::Mid => 1,
+                LeftPawMode::SlapOuter => 2,
+                LeftPawMode::SlapInner => 3,
             };
             composite_premul_cell_onto(
                 native,
                 desk_cat_premul,
                 desk_sheet_w,
                 l_col,
-                l_row,
+                1,
                 DESK_CELL_W,
                 DESK_CELL_H,
                 0,
@@ -571,18 +639,19 @@ impl Renderer {
                 None,
             );
 
-            // Layer 5: Viewer-right paw (raised with toe beans or slapping inner/outer right keys)
-            let (r_col, r_row) = match effective_pose.right_paw_mode {
-                RightPawMode::Raised => (0, 2),
-                RightPawMode::SlapInner => (1, 2),
-                RightPawMode::SlapOuter => (2, 2),
+            // Layer 5: Viewer-right paw (exact mirror of row 1 around cx=75)
+            let r_col = match effective_pose.right_paw_mode {
+                RightPawMode::Raised => 0,
+                RightPawMode::Mid => 1,
+                RightPawMode::SlapOuter => 2,
+                RightPawMode::SlapInner => 3,
             };
             composite_premul_cell_onto(
                 native,
                 desk_cat_premul,
                 desk_sheet_w,
                 r_col,
-                r_row,
+                2,
                 DESK_CELL_W,
                 DESK_CELL_H,
                 0,
@@ -598,12 +667,12 @@ impl Renderer {
 
         let pixmap = acquire_canvas(&mut self.desk_canvas, w, h)?;
 
-        // 100x80 at exact 3x zoom -> 300x240 centered on 360x320 at (30, 64)
+        // 150x120 at exact 2x zoom -> 300x240 centered on 360x320 at (30, 64)
         let paint = tiny_skia::PixmapPaint {
             quality: tiny_skia::FilterQuality::Nearest,
             ..Default::default()
         };
-        let draw_tf = tf.pre_translate(30.0, 64.0).pre_scale(3.0, 3.0);
+        let draw_tf = tf.pre_translate(30.0, 64.0).pre_scale(DESK_ZOOM, DESK_ZOOM);
         pixmap.draw_pixmap(0, 0, native.as_ref(), &paint, draw_tf, None);
 
         if draw_cat {
@@ -650,32 +719,7 @@ impl Renderer {
 
         let flip_x = matches!(pose.view, ViewMode::Side(Facing::Left));
 
-        // 5x2 grid:
-        // Row 0: Walk0(0,0), Walk1(1,0), Walk2(2,0), Walk3(3,0), Sit(4,0)
-        // Row 1: Loaf(0,1), Groom0(1,1), Groom1(2,1), Sleep(3,1), Dragged(4,1)
-        let (col, row) = match pose.roam_sub {
-            RoamSubPose::Walk => {
-                let idx = ((pose.walk_phase / std::f32::consts::FRAC_PI_2).floor() as i32)
-                    .rem_euclid(4) as u32;
-                (idx, 0)
-            }
-            RoamSubPose::Jump => (2, 0),
-            RoamSubPose::Pounce => {
-                if pose.pounce_arc <= 0.02 {
-                    (0, 1)
-                } else {
-                    (2, 0)
-                }
-            }
-            RoamSubPose::Sit => (4, 0),
-            RoamSubPose::Loaf => (0, 1),
-            RoamSubPose::Groom => {
-                let idx = ((pose.groom_phase / 1.8).floor() as i32).rem_euclid(2) as u32;
-                (1 + idx, 1)
-            }
-            RoamSubPose::Sleep => (3, 1),
-            RoamSubPose::Dragged => (4, 1),
-        };
+        let (col, row) = roam_sprite_cell(pose);
 
         if !matches!(pose.roam_sub, RoamSubPose::Dragged) {
             let sw = match pose.roam_sub {
@@ -696,7 +740,7 @@ impl Renderer {
             _ => (0.0, 0.0),
         };
 
-        // 56x64 at exact 3x zoom -> 168x192 centered on 200x200 at (16, 4)
+        // 84x96 at exact 2x zoom -> 168x192 centered on 200x200 at (16, 4)
         blit_roam_cell_with_accessory(
             pixmap,
             &mut self.roam_cell,
@@ -708,7 +752,7 @@ impl Renderer {
             pose.petted_intensity,
             16.0 + dx,
             4.0 + dy,
-            3.0,
+            ROAM_ZOOM,
             flip_x,
             tf,
         );
@@ -821,7 +865,7 @@ fn draw_pomodoro_bar(pixmap: &mut Pixmap, hud: &PomodoroHud, tf: Transform) {
 fn boost_headphone_leds(native: &mut Pixmap, beat_pulse: f32) {
     let mult = 1.0 + 0.25 * beat_pulse.clamp(0.0, 1.0);
     let w = native.width();
-    let h = native.height().min(45);
+    let h = native.height().min(68);
     let data = native.data_mut();
     for y in 0..h {
         let row_off = (y * w * 4) as usize;
@@ -858,19 +902,19 @@ fn animate_keyboard_rgb_strip(
     ];
     let w = native.width();
     let h = native.height();
-    let y = 73u32;
-    if y >= h || w <= 87 {
+    let y = 107u32;
+    if y >= h || w <= 128 {
         return;
     }
     let turbo_mult = if turbo { 1.18 } else { 1.0 };
     let pulse_mult = (1.0 + 0.22 * beat_pulse.clamp(0.0, 1.0)) * turbo_mult;
     let flash = reactive_flash.clamp(0.0, 1.0);
     let data = native.data_mut();
-    for x in 14u32..87u32 {
+    for x in 21u32..=128u32 {
         let [r, g, b] = match led_mode {
             RgbLedMode::Off => keyboard_off_strip_color(theme),
             RgbLedMode::RainbowWave => {
-                let t = ((x - 14) as f32 / 14.0 + phase).rem_euclid(4.0);
+                let t = ((x - 21) as f32 / 21.0 + phase).rem_euclid(4.0);
                 let idx0 = t.floor() as usize % 4;
                 let idx1 = (idx0 + 1) % 4;
                 let frac = t - t.floor();
@@ -898,7 +942,7 @@ fn animate_keyboard_rgb_strip(
                 ]
             }
             RgbLedMode::ReactiveFlash => {
-                let center_dist = ((x as f32) - 50.0).abs() / 36.5;
+                let center_dist = ((x as f32) - 75.0).abs() / 54.0;
                 let spread = (1.0 - center_dist * 0.55).max(0.2);
                 let intensity = if turbo {
                     (0.65 + 0.35 * spread) * turbo_mult
@@ -928,7 +972,7 @@ fn apply_gentle_nudge_rim_glow(native: &mut Pixmap, pulse: f32, rgb_is_off: bool
     }
     let w = native.width();
     let h = native.height();
-    if w <= 88 || h <= 74 {
+    if w <= 131 || h <= 108 {
         return;
     }
     let data = native.data_mut();
@@ -945,16 +989,16 @@ fn apply_gentle_nudge_rim_glow(native: &mut Pixmap, pulse: f32, rgb_is_off: bool
         }
     };
 
-    for x in 13u32..=87u32 {
-        tint_px(x, 48);
+    for x in 19u32..=130u32 {
+        tint_px(x, 72);
     }
-    for y in 49u32..=73u32 {
-        tint_px(12, y);
-        tint_px(88, y);
+    for y in 73u32..=108u32 {
+        tint_px(18, y);
+        tint_px(131, y);
     }
     if rgb_is_off {
-        for x in 14u32..87u32 {
-            tint_px(x, 73);
+        for x in 21u32..=128u32 {
+            tint_px(x, 107);
         }
     }
 }
@@ -1577,17 +1621,18 @@ mod tests {
     }
 
     #[test]
-    fn desk_paw_sprites_are_exact_mirror_images_across_x50() {
+    fn desk_paw_sprites_are_exact_mirror_images_across_x75() {
         let sheet = desk_sheet();
-        for ((l_col, l_row), (r_col, r_row), label) in [
-            ((2, 1), (0, 2), "raised"),
-            ((3, 1), (2, 2), "slap_outer"),
-            ((3, 3), (1, 2), "slap_inner"),
+        for (col, label) in [
+            (0, "raised"),
+            (1, "mid"),
+            (2, "slap_outer"),
+            (3, "slap_inner"),
         ] {
-            let l_ox = l_col * DESK_CELL_W;
-            let l_oy = l_row * DESK_CELL_H;
-            let r_ox = r_col * DESK_CELL_W;
-            let r_oy = r_row * DESK_CELL_H;
+            let l_ox = col * DESK_CELL_W;
+            let l_oy = DESK_CELL_H;
+            let r_ox = col * DESK_CELL_W;
+            let r_oy = 2 * DESK_CELL_H;
             for y in 0..DESK_CELL_H {
                 assert_eq!(sheet.pixel(l_ox, l_oy + y)[3], 0, "{label} left col 0");
                 assert_eq!(sheet.pixel(r_ox, r_oy + y)[3], 0, "{label} right col 0");
@@ -1607,23 +1652,23 @@ mod tests {
     fn swap_keyboard_desk_pixel_leaves_other_cells_and_rgb_strip_untouched() {
         let sample = [52, 56, 70, 255];
         // Cell (0,0) non-RGB pixel changes in RetroBeige
-        let swapped = sprites::swap_keyboard_desk_pixel(20, 52, sample, KeyboardTheme::RetroBeige);
+        let swapped = sprites::swap_keyboard_desk_pixel(25, 76, sample, KeyboardTheme::RetroBeige);
         assert_ne!(swapped, sample);
 
-        // RGB strip at y == 73, x in 14..87 stays untouched
+        // RGB strip at y == 107, x in 21..=128 stays untouched
         let rgb_px = [72, 212, 248, 255];
         assert_eq!(
-            sprites::swap_keyboard_desk_pixel(30, 73, rgb_px, KeyboardTheme::Pastel),
+            sprites::swap_keyboard_desk_pixel(45, 107, rgb_px, KeyboardTheme::Pastel),
             rgb_px
         );
 
         // Pixels outside cell (0,0) stay untouched
         assert_eq!(
-            sprites::swap_keyboard_desk_pixel(120, 20, sample, KeyboardTheme::Mono),
+            sprites::swap_keyboard_desk_pixel(160, 20, sample, KeyboardTheme::Mono),
             sample
         );
         assert_eq!(
-            sprites::swap_keyboard_desk_pixel(20, 90, sample, KeyboardTheme::Mono),
+            sprites::swap_keyboard_desk_pixel(25, 130, sample, KeyboardTheme::Mono),
             sample
         );
     }
@@ -1690,7 +1735,7 @@ mod tests {
                 let x = (i as u32) % sheet_w;
                 let y = (i as u32) / sheet_w;
                 let in_cell00 = x < DESK_CELL_W && y < DESK_CELL_H;
-                let in_rgb_strip = y == 73 && (14..87).contains(&x);
+                let in_rgb_strip = y == 107 && (21..=128).contains(&x);
                 if !in_cell00 || in_rgb_strip {
                     assert_eq!(
                         a, b,
@@ -1791,35 +1836,35 @@ mod tests {
                 flash,
                 accent,
             );
-            let off = ((73 * DESK_CELL_W + x) * 4) as usize;
+            let off = ((107 * DESK_CELL_W + x) * 4) as usize;
             let d = pm.data();
             [d[off], d[off + 1], d[off + 2], d[off + 3]]
         };
 
         // Off matches dark recess
-        assert_eq!(strip_px(RgbLedMode::Off, 0.0, 1.0, 50), [36, 40, 50, 255]);
+        assert_eq!(strip_px(RgbLedMode::Off, 0.0, 1.0, 75), [36, 40, 50, 255]);
         // Static uniformly matches accent
         assert_eq!(
-            strip_px(RgbLedMode::Static, 0.0, 0.0, 20),
+            strip_px(RgbLedMode::Static, 0.0, 0.0, 25),
             [accent[0], accent[1], accent[2], 255]
         );
         assert_eq!(
-            strip_px(RgbLedMode::Static, 2.0, 0.0, 80),
+            strip_px(RgbLedMode::Static, 2.0, 0.0, 120),
             [accent[0], accent[1], accent[2], 255]
         );
         // ReactiveFlash brighter at 1.0 than 0.0
-        let f_hi = strip_px(RgbLedMode::ReactiveFlash, 0.0, 1.0, 50);
-        let f_lo = strip_px(RgbLedMode::ReactiveFlash, 0.0, 0.0, 50);
+        let f_hi = strip_px(RgbLedMode::ReactiveFlash, 0.0, 1.0, 75);
+        let f_lo = strip_px(RgbLedMode::ReactiveFlash, 0.0, 0.0, 75);
         assert!(f_hi[0] > f_lo[0]);
         // RainbowWave shifts with phase
         assert_ne!(
-            strip_px(RgbLedMode::RainbowWave, 0.0, 0.0, 30),
-            strip_px(RgbLedMode::RainbowWave, 1.2, 0.0, 30)
+            strip_px(RgbLedMode::RainbowWave, 0.0, 0.0, 40),
+            strip_px(RgbLedMode::RainbowWave, 1.2, 0.0, 40)
         );
         // Breathing varies with phase
         assert_ne!(
-            strip_px(RgbLedMode::Breathing, 0.0, 0.0, 50),
-            strip_px(RgbLedMode::Breathing, 1.1, 0.0, 50)
+            strip_px(RgbLedMode::Breathing, 0.0, 0.0, 75),
+            strip_px(RgbLedMode::Breathing, 1.1, 0.0, 75)
         );
     }
 
@@ -1947,11 +1992,11 @@ mod tests {
 
         // Sprite area (CoffeeMug on desk) changed due to flip
         assert_ne!(img_norm, img_flip);
-        // Bottom Pomodoro HUD + KPM badge overlay region (y = 294..311) is unflipped and byte-identical
+        // Bottom Pomodoro HUD + KPM badge overlay region below DeskBg (y = 297..311) is unflipped and byte-identical
         let stride = (DESK_CANVAS_W as usize) * 4;
         assert_eq!(
-            &img_norm[294 * stride..311 * stride],
-            &img_flip[294 * stride..311 * stride]
+            &img_norm[297 * stride..311 * stride],
+            &img_flip[297 * stride..311 * stride]
         );
     }
 
@@ -1994,10 +2039,14 @@ mod tests {
     }
 
     #[test]
-    fn desk_atlas_4x5_and_non_swapped_row4() {
+    fn desk_atlas_5x5_roam_6x4_and_non_swapped_rows_3_4() {
         let sheet = desk_sheet();
-        assert_eq!(sheet.width, 400);
-        assert_eq!(sheet.height, 400);
+        assert_eq!(sheet.width, 750);
+        assert_eq!(sheet.height, 600);
+
+        let rsheet = roam_sheet();
+        assert_eq!(rsheet.width, 504);
+        assert_eq!(rsheet.height, 384);
 
         let mut cache = SkinnedAtlasCache::new();
         for skin in [
@@ -2011,11 +2060,11 @@ mod tests {
         ] {
             cache.ensure(skin, None, KeyboardTheme::Dark);
             let baked = cache.desk_premul();
-            let row4_start = (DESK_CELL_H * 4 * sheet.width * 4) as usize;
+            let row3_start = (DESK_CELL_H * 3 * sheet.width * 4) as usize;
             assert_eq!(
-                &baked[row4_start..],
-                &sheet.premul_rgba[row4_start..],
-                "row 4 must bypass palette swap for {skin:?}"
+                &baked[row3_start..],
+                &sheet.premul_rgba[row3_start..],
+                "rows 3 and 4 must bypass palette swap for {skin:?}"
             );
         }
     }

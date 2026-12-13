@@ -28,6 +28,7 @@ const POUNCE_TRIGGER_DIST_PX: f32 = 55.0;
 const POUNCE_DURATION_S: f32 = 0.55;
 const POUNCE_COOLDOWN_S: f32 = 1.2;
 const PAW_SLAP_HOLD_S: f32 = 0.12;
+const PAW_MID_WINDOW_S: f32 = 0.04;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PawSide {
@@ -268,6 +269,7 @@ pub struct CatBrain {
     music_beat_phase: f32,
     manual_music: bool,
     manual_music_grace_s: f32,
+    roam_wake_grace_s: f32,
     mouse_speed_ema: f32,
     hunt_above_s: f32,
     hunt_below_s: f32,
@@ -349,6 +351,7 @@ impl CatBrain {
             music_beat_phase: 0.0,
             manual_music: false,
             manual_music_grace_s: 0.0,
+            roam_wake_grace_s: 0.0,
             mouse_speed_ema: 0.0,
             hunt_above_s: 0.0,
             hunt_below_s: 0.0,
@@ -454,6 +457,7 @@ impl CatBrain {
         } else {
             self.laser_active = false;
             self.last_pounce_arc = 0.0;
+            self.roam_wake_grace_s = self.roam_wake_grace_s.max(0.45);
             if matches!(
                 self.state,
                 BrainState::Roam {
@@ -521,6 +525,14 @@ impl CatBrain {
         !matches!(self.state, BrainState::Desk(_))
     }
 
+    pub fn roam_pos(&self) -> (f32, f32) {
+        (self.roam_x, self.roam_y)
+    }
+
+    pub fn suppress_roam_wake(&mut self, secs: f32) {
+        self.roam_wake_grace_s = self.roam_wake_grace_s.max(secs);
+    }
+
     pub fn is_listening_music(&self) -> bool {
         matches!(self.state, BrainState::Desk(DeskMode::ListeningMusic))
     }
@@ -549,6 +561,7 @@ impl CatBrain {
 
     pub fn send_roaming(&mut self, env: &mut Env<'_>) {
         if matches!(self.state, BrainState::Desk(_)) {
+            self.roam_wake_grace_s = self.roam_wake_grace_s.max(0.6);
             self.begin_leaving(env);
         }
     }
@@ -830,6 +843,7 @@ impl CatBrain {
         }
 
         self.manual_music_grace_s = (self.manual_music_grace_s - dt).max(0.0);
+        self.roam_wake_grace_s = (self.roam_wake_grace_s - dt).max(0.0);
         self.music_note_cooldown_s = (self.music_note_cooldown_s - dt).max(0.0);
         self.music_note_timer_s = (self.music_note_timer_s - dt).max(0.0);
         self.music_note_phase += dt * 2.2;
@@ -897,7 +911,11 @@ impl CatBrain {
                 } else {
                     env.idle_minutes as f32 * 60.0
                 };
-                if !env.suppress_auto_roam && self.idle_s >= threshold_s && !self.manual_music {
+                if !env.suppress_auto_roam
+                    && self.idle_s >= threshold_s
+                    && !self.manual_music
+                    && !env.audio.is_active
+                {
                     self.morning_stretch_s = None;
                     self.yawn_elapsed_s = None;
                     self.begin_leaving(env);
@@ -1061,7 +1079,7 @@ impl CatBrain {
                 end_x,
                 end_y,
             } => {
-                if snap.wake_action && !self.laser_active {
+                if snap.wake_action && !self.laser_active && self.roam_wake_grace_s <= 0.0 {
                     self.begin_returning();
                 } else {
                     t += dt / 0.55;
@@ -1095,7 +1113,11 @@ impl CatBrain {
                 action,
                 mut remaining,
             } => {
-                if snap.wake_action && !self.laser_active {
+                if snap.wake_action
+                    && !self.laser_active
+                    && self.roam_wake_grace_s <= 0.0
+                    && !matches!(action, RoamAction::Dragged)
+                {
                     self.begin_returning();
                 } else {
                     remaining -= dt;
@@ -1642,18 +1664,26 @@ impl CatBrain {
                         | DeskMode::Yawn
                 );
                 let left_paw_mode = if self.left_paw.is_slapping() && !inactive_paws {
-                    match self.left_paw.depth {
-                        PawDepth::Outer => LeftPawMode::SlapOuter,
-                        PawDepth::Inner => LeftPawMode::SlapInner,
+                    if self.left_paw.hold_s <= PAW_MID_WINDOW_S {
+                        LeftPawMode::Mid
+                    } else {
+                        match self.left_paw.depth {
+                            PawDepth::Outer => LeftPawMode::SlapOuter,
+                            PawDepth::Inner => LeftPawMode::SlapInner,
+                        }
                     }
                 } else {
                     LeftPawMode::Raised
                 };
 
                 let right_paw_mode = if self.right_paw.is_slapping() && !inactive_paws {
-                    match self.right_paw.depth {
-                        PawDepth::Outer => RightPawMode::SlapOuter,
-                        PawDepth::Inner => RightPawMode::SlapInner,
+                    if self.right_paw.hold_s <= PAW_MID_WINDOW_S {
+                        RightPawMode::Mid
+                    } else {
+                        match self.right_paw.depth {
+                            PawDepth::Outer => RightPawMode::SlapOuter,
+                            PawDepth::Inner => RightPawMode::SlapInner,
+                        }
                     }
                 } else {
                     RightPawMode::Raised
@@ -1703,6 +1733,7 @@ impl CatBrain {
                     turbo_typing: mode == DeskMode::Typing && self.turbo_active,
                     turbo_phase: self.turbo_phase,
                     pounce_arc: 0.0,
+                    action_progress: 0.0,
                     reactive_flash: self.reactive_flash,
                     nudge_pulse: if self.nudge_active_s > 0.0 {
                         0.5 - 0.5 * (self.nudge_phase_s * 2.5).cos()
@@ -1765,12 +1796,14 @@ impl CatBrain {
             }
             BrainState::Leaving { .. } | BrainState::Returning { .. } => {
                 self.tail_phase += dt * 5.0;
-                let (roam_sub, body_squash) = match self.state {
+                let (roam_sub, body_squash, action_progress) = match self.state {
+                    BrainState::Leaving { t, .. } => (RoamSubPose::Jump, 1.08, t.clamp(0.0, 1.0)),
                     BrainState::Returning {
-                        phase: ReturnPhase::RunningHome,
+                        phase: ReturnPhase::JumpingUp,
+                        t,
                         ..
-                    } => (RoamSubPose::Walk, 1.0),
-                    _ => (RoamSubPose::Jump, 1.08),
+                    } => (RoamSubPose::Jump, 1.08, t.clamp(0.0, 1.0)),
+                    _ => (RoamSubPose::Walk, 1.0, 0.0),
                 };
                 let pose = Pose {
                     view: ViewMode::Side(self.facing),
@@ -1783,6 +1816,7 @@ impl CatBrain {
                     roam_sub,
                     petted_intensity: pet_out.intensity,
                     petting_chime_trigger: pet_out.chime_trigger,
+                    action_progress,
                     ..Pose::default()
                 };
                 CatFrame {
@@ -1795,24 +1829,36 @@ impl CatBrain {
                 }
             }
             BrainState::Roam { action, .. } => {
-                let (roam_sub, sleeping, curled, tail_speed, pounce_arc) = match action {
-                    RoamAction::Walk { .. }
-                    | RoamAction::MovingToPerch { .. }
-                    | RoamAction::ChaseLaser => (RoamSubPose::Walk, false, false, 3.2, 0.0),
-                    RoamAction::Sit => (RoamSubPose::Sit, false, false, 1.6, 0.0),
-                    RoamAction::Loaf => (RoamSubPose::Loaf, false, false, 1.1, 0.0),
-                    RoamAction::Groom => (RoamSubPose::Groom, false, false, 1.4, 0.0),
-                    RoamAction::Sleep => (RoamSubPose::Sleep, true, true, 0.5, 0.0),
-                    RoamAction::Dragged => (RoamSubPose::Dragged, false, false, 5.5, 0.0),
-                    RoamAction::Pounce { .. } => {
-                        (RoamSubPose::Pounce, false, false, 6.0, self.last_pounce_arc)
-                    }
-                    RoamAction::Perched { sub_action, .. } => match sub_action {
-                        PerchSubAction::Sit => (RoamSubPose::Sit, false, false, 1.6, 0.0),
-                        PerchSubAction::Loaf => (RoamSubPose::Loaf, false, false, 1.1, 0.0),
-                        PerchSubAction::Sleep => (RoamSubPose::Sleep, true, true, 0.5, 0.0),
-                    },
-                };
+                let (roam_sub, sleeping, curled, tail_speed, pounce_arc, action_progress) =
+                    match action {
+                        RoamAction::Walk { .. }
+                        | RoamAction::MovingToPerch { .. }
+                        | RoamAction::ChaseLaser => {
+                            (RoamSubPose::Walk, false, false, 3.2, 0.0, 0.0)
+                        }
+                        RoamAction::Sit => (RoamSubPose::Sit, false, false, 1.6, 0.0, 0.0),
+                        RoamAction::Loaf => (RoamSubPose::Loaf, false, false, 1.1, 0.0, 0.0),
+                        RoamAction::Groom => (RoamSubPose::Groom, false, false, 1.4, 0.0, 0.0),
+                        RoamAction::Sleep => (RoamSubPose::Sleep, true, true, 0.5, 0.0, 0.0),
+                        RoamAction::Dragged => (RoamSubPose::Dragged, false, false, 5.5, 0.0, 0.0),
+                        RoamAction::Pounce { t, .. } => (
+                            RoamSubPose::Pounce,
+                            false,
+                            false,
+                            6.0,
+                            self.last_pounce_arc,
+                            t.clamp(0.0, 1.0),
+                        ),
+                        RoamAction::Perched { sub_action, .. } => match sub_action {
+                            PerchSubAction::Sit => (RoamSubPose::Sit, false, false, 1.6, 0.0, 0.0),
+                            PerchSubAction::Loaf => {
+                                (RoamSubPose::Loaf, false, false, 1.1, 0.0, 0.0)
+                            }
+                            PerchSubAction::Sleep => {
+                                (RoamSubPose::Sleep, true, true, 0.5, 0.0, 0.0)
+                            }
+                        },
+                    };
                 self.tail_phase += dt * tail_speed;
                 let blink = self.update_blink(dt, env, sleeping);
                 let eye = self.eye_open.step(blink, 18.0, dt);
@@ -1855,6 +1901,7 @@ impl CatBrain {
                     petted_intensity: pet_out.intensity,
                     petting_chime_trigger: pet_out.chime_trigger,
                     pounce_arc,
+                    action_progress,
                     ..Pose::default()
                 };
 
@@ -2906,6 +2953,42 @@ mod tests {
     }
 
     #[test]
+    fn paw_slap_passes_through_mid_before_raising() {
+        let mut rng = Rng::new(605);
+        let mut brain = CatBrain::new();
+        let tap = InputSnapshot {
+            paw_strokes: vec![PawZone::LeftOuter, PawZone::RightInner],
+            any_activity: true,
+            wake_action: true,
+            ..Default::default()
+        };
+        let mut env = test_env(&mut rng);
+        let f0 = brain.tick(0.016, &tap, &mut env);
+        assert_eq!(f0.pose.left_paw_mode, LeftPawMode::SlapOuter);
+        assert_eq!(f0.pose.right_paw_mode, RightPawMode::SlapInner);
+
+        let mut saw_mid = false;
+        let mut saw_raised = false;
+        for _ in 0..15 {
+            let mut env = test_env(&mut rng);
+            let f = brain.tick(0.016, &InputSnapshot::default(), &mut env);
+            if f.pose.left_paw_mode == LeftPawMode::Mid
+                && f.pose.right_paw_mode == RightPawMode::Mid
+            {
+                saw_mid = true;
+            }
+            if f.pose.left_paw_mode == LeftPawMode::Raised
+                && f.pose.right_paw_mode == RightPawMode::Raised
+            {
+                saw_raised = true;
+                break;
+            }
+        }
+        assert!(saw_mid, "expected symmetrical Mid transition frame");
+        assert!(saw_raised, "expected paws to return to Raised");
+    }
+
+    #[test]
     fn reactive_flash_spikes_on_keystroke_and_decays_to_zero() {
         let mut rng = Rng::new(777);
         let mut brain = CatBrain::new();
@@ -3174,5 +3257,106 @@ mod tests {
             let f = pomo_brain.tick(0.1, &snap_work, &mut env);
             assert_ne!(f.bubble, BubbleKind::WaterDrop);
         }
+    }
+
+    #[test]
+    fn send_roaming_grace_ignores_trigger_wake_action_then_allows_return() {
+        let mut rng = Rng::new(71);
+        let mut brain = CatBrain::new();
+        let mut env = test_env(&mut rng);
+        brain.send_roaming(&mut env);
+        assert!(matches!(brain.state, BrainState::Leaving { .. }));
+
+        let snap_wake = InputSnapshot {
+            wake_action: true,
+            any_activity: true,
+            ..InputSnapshot::default()
+        };
+        brain.tick(0.05, &snap_wake, &mut env);
+        assert!(matches!(brain.state, BrainState::Leaving { .. }));
+
+        let snap_idle = InputSnapshot::default();
+        for _ in 0..20 {
+            brain.tick(0.05, &snap_idle, &mut env);
+        }
+        assert!(matches!(brain.state, BrainState::Roam { .. }));
+
+        brain.tick(0.05, &snap_wake, &mut env);
+        assert!(matches!(brain.state, BrainState::Returning { .. }));
+    }
+
+    #[test]
+    fn dragged_roam_ignores_wake_action() {
+        let mut rng = Rng::new(72);
+        let mut brain = CatBrain::new();
+        let mut env = test_env(&mut rng);
+        brain.send_roaming(&mut env);
+        for _ in 0..20 {
+            brain.tick(0.05, &InputSnapshot::default(), &mut env);
+        }
+        brain.start_drag_roam();
+        let snap_wake = InputSnapshot {
+            wake_action: true,
+            mouse_left_down: true,
+            any_activity: true,
+            ..InputSnapshot::default()
+        };
+        brain.tick(0.05, &snap_wake, &mut env);
+        assert!(matches!(
+            brain.state,
+            BrainState::Roam {
+                action: RoamAction::Dragged,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn stopping_laser_keeps_cat_in_roam_despite_esc_wake_action() {
+        let mut rng = Rng::new(73);
+        let mut brain = CatBrain::new();
+        let mut env = test_env(&mut rng);
+        brain.set_laser_active(true, &mut env);
+        for _ in 0..20 {
+            brain.tick(0.05, &InputSnapshot::default(), &mut env);
+        }
+        brain.set_laser_active(false, &mut env);
+        let snap_esc = InputSnapshot {
+            wake_action: true,
+            any_activity: true,
+            ..InputSnapshot::default()
+        };
+        brain.tick(0.016, &snap_esc, &mut env);
+        assert!(matches!(
+            brain.state,
+            BrainState::Roam {
+                action: RoamAction::Sit,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn active_system_audio_blocks_auto_roam() {
+        let mut rng = Rng::new(74);
+        let mut brain = CatBrain::new();
+        let snap_idle = InputSnapshot::default();
+        for _ in 0..700 {
+            let mut env = test_env(&mut rng);
+            env.idle_minutes = 1;
+            env.suppress_auto_roam = false;
+            env.audio = AudioTelemetry {
+                is_active: true,
+                smtc_playing: false,
+                peak_level: 0.25,
+                source_kind: crate::audio::AudioSourceKind::PeakMeter,
+                seq: 1,
+            };
+            brain.tick(0.1, &snap_idle, &mut env);
+        }
+        assert!(matches!(
+            brain.state,
+            BrainState::Desk(DeskMode::ListeningMusic)
+        ));
     }
 }

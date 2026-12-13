@@ -7,10 +7,17 @@ use tiny_skia::{Color, Paint, Pixmap, Transform};
 const DESK_SHEET_BYTES: &[u8] = include_bytes!("../../../assets/sprites/desk.png");
 const ROAM_SHEET_BYTES: &[u8] = include_bytes!("../../../assets/sprites/roam.png");
 
-pub const DESK_CELL_W: u32 = 100;
-pub const DESK_CELL_H: u32 = 80;
-pub const ROAM_CELL_W: u32 = 56;
-pub const ROAM_CELL_H: u32 = 64;
+pub const DESK_CELL_W: u32 = 150;
+pub const DESK_CELL_H: u32 = 120;
+pub const DESK_COLS: u32 = 5;
+pub const DESK_ROWS: u32 = 5;
+pub const DESK_ZOOM: f32 = 2.0;
+
+pub const ROAM_CELL_W: u32 = 84;
+pub const ROAM_CELL_H: u32 = 96;
+pub const ROAM_COLS: u32 = 6;
+pub const ROAM_ROWS: u32 = 4;
+pub const ROAM_ZOOM: f32 = 2.0;
 
 pub struct SpriteSheet {
     pub width: u32,
@@ -209,7 +216,7 @@ pub const fn keyboard_off_strip_color(theme: KeyboardTheme) -> [u8; 3] {
 }
 
 /// Selectively recolors only cell `(0,0)` (desk surface + mechanical keyboard) for `KeyboardTheme`,
-/// leaving the RGB strip at `y == 73, x in 14..87` and all cat/accessory cells untouched.
+/// leaving the RGB strip at `y == 107, x in 21..=128` and all cat/accessory cells untouched.
 #[inline]
 pub(crate) fn swap_keyboard_desk_pixel(
     x: u32,
@@ -221,12 +228,12 @@ pub(crate) fn swap_keyboard_desk_pixel(
         || theme == KeyboardTheme::Dark
         || x >= DESK_CELL_W
         || y >= DESK_CELL_H
-        || (y == 73 && (14..87).contains(&x))
+        || (y == 107 && (21..=128).contains(&x))
     {
         return px;
     }
     let [r, g, b, a] = px;
-    let in_kb = (12..=88).contains(&x) && (48..=74).contains(&y);
+    let in_kb = (18..=131).contains(&x) && (72..=108).contains(&y);
     let mapped = match (theme, in_kb, (r, g, b)) {
         // RetroBeige: warm wood desk + classic 90s beige keyboard
         (KeyboardTheme::RetroBeige, true, (18, 20, 26)) => [62, 54, 44],
@@ -308,7 +315,7 @@ impl SkinnedAtlasCache {
             let y = (i as u32) / w;
             let swapped = if x < DESK_CELL_W && y < DESK_CELL_H {
                 swap_keyboard_desk_pixel(x, y, px, theme)
-            } else if y >= DESK_CELL_H * 4 {
+            } else if y >= DESK_CELL_H * 3 {
                 px
             } else {
                 swap_cat_pixel(px, skin, custom)
@@ -390,7 +397,7 @@ pub struct DeskPropMeta {
 pub const HEAD_ACCESSORY_TABLE: &[HeadAccessoryMeta] = &[
     HeadAccessoryMeta {
         accessory: HeadAccessory::Glasses,
-        desk_cell: (0, 1),
+        desk_cell: (1, 3),
         desk_offset: (0, 0),
         roam_offset: Some((0, 0)),
         layer: AccessoryLayer::OverHead,
@@ -398,7 +405,7 @@ pub const HEAD_ACCESSORY_TABLE: &[HeadAccessoryMeta] = &[
     },
     HeadAccessoryMeta {
         accessory: HeadAccessory::Bow,
-        desk_cell: (1, 1),
+        desk_cell: (2, 3),
         desk_offset: (0, 0),
         roam_offset: Some((0, -2)),
         layer: AccessoryLayer::OverHead,
@@ -406,7 +413,7 @@ pub const HEAD_ACCESSORY_TABLE: &[HeadAccessoryMeta] = &[
     },
     HeadAccessoryMeta {
         accessory: HeadAccessory::Beanie,
-        desk_cell: (0, 3),
+        desk_cell: (3, 3),
         desk_offset: (0, 0),
         roam_offset: Some((0, -2)),
         layer: AccessoryLayer::OverHead,
@@ -414,9 +421,9 @@ pub const HEAD_ACCESSORY_TABLE: &[HeadAccessoryMeta] = &[
     },
     HeadAccessoryMeta {
         accessory: HeadAccessory::Crown,
-        desk_cell: (0, 4),
+        desk_cell: (4, 3),
         desk_offset: (0, 0),
-        roam_offset: Some((0, -2)),
+        roam_offset: Some((0, -3)),
         layer: AccessoryLayer::OverHead,
         conflicts_with_headphones: true,
     },
@@ -425,25 +432,25 @@ pub const HEAD_ACCESSORY_TABLE: &[HeadAccessoryMeta] = &[
 pub const DESK_PROP_TABLE: &[DeskPropMeta] = &[
     DeskPropMeta {
         prop: DeskProp::CoffeeMug,
-        desk_cell: (1, 3),
+        desk_cell: (0, 4),
         desk_offset: (0, 0),
         layer: AccessoryLayer::OnDesk,
     },
     DeskPropMeta {
         prop: DeskProp::MiniPlant,
-        desk_cell: (2, 3),
-        desk_offset: (0, 0),
-        layer: AccessoryLayer::OnDesk,
-    },
-    DeskPropMeta {
-        prop: DeskProp::DeskLamp,
         desk_cell: (1, 4),
         desk_offset: (0, 0),
         layer: AccessoryLayer::OnDesk,
     },
     DeskPropMeta {
-        prop: DeskProp::Cactus,
+        prop: DeskProp::DeskLamp,
         desk_cell: (2, 4),
+        desk_offset: (0, 0),
+        layer: AccessoryLayer::OnDesk,
+    },
+    DeskPropMeta {
+        prop: DeskProp::Cactus,
+        desk_cell: (3, 4),
         desk_offset: (0, 0),
         layer: AccessoryLayer::OnDesk,
     },
@@ -531,7 +538,7 @@ pub fn composite_premul_cell_onto(
 }
 
 /// Nearest-neighbor blits a premultiplied roam cell, overlays head accessories on the
-/// unflipped `56x64` grid, and mirrors horizontally if `flip_x` is set.
+/// unflipped `84x96` grid, and mirrors horizontally if `flip_x` is set.
 #[allow(clippy::too_many_arguments)]
 pub fn blit_roam_cell_with_accessory(
     pixmap: &mut Pixmap,
@@ -602,92 +609,47 @@ struct RoamHeadAnchor {
 }
 
 fn roam_head_anchor(col: u32, row: u32) -> Option<RoamHeadAnchor> {
-    match (col, row) {
-        // Walk0
-        (0, 0) => Some(RoamHeadAnchor {
-            crown_cx: 38,
-            crown_y: 31,
-            eye_cx: 40,
-            eye_y: 38,
-            is_sleep: false,
-        }),
-        // Walk1
-        (1, 0) => Some(RoamHeadAnchor {
-            crown_cx: 39,
-            crown_y: 30,
-            eye_cx: 41,
-            eye_y: 35,
-            is_sleep: false,
-        }),
-        // Walk2 / Jump
-        (2, 0) => Some(RoamHeadAnchor {
-            crown_cx: 39,
-            crown_y: 31,
-            eye_cx: 41,
-            eye_y: 38,
-            is_sleep: false,
-        }),
-        // Walk3
-        (3, 0) => Some(RoamHeadAnchor {
-            crown_cx: 41,
-            crown_y: 31,
-            eye_cx: 43,
-            eye_y: 38,
-            is_sleep: false,
-        }),
-        // Sit
-        (4, 0) => Some(RoamHeadAnchor {
-            crown_cx: 33,
-            crown_y: 25,
-            eye_cx: 35,
-            eye_y: 32,
-            is_sleep: false,
-        }),
-        // Loaf
-        (0, 1) => Some(RoamHeadAnchor {
-            crown_cx: 37,
-            crown_y: 39,
-            eye_cx: 39,
-            eye_y: 46,
-            is_sleep: false,
-        }),
-        // Groom0
-        (1, 1) => Some(RoamHeadAnchor {
-            crown_cx: 34,
-            crown_y: 28,
-            eye_cx: 35,
-            eye_y: 35,
-            is_sleep: false,
-        }),
-        // Groom1
-        (2, 1) => Some(RoamHeadAnchor {
-            crown_cx: 33,
-            crown_y: 28,
-            eye_cx: 35,
-            eye_y: 35,
-            is_sleep: false,
-        }),
-        // Sleep (curled)
-        (3, 1) => Some(RoamHeadAnchor {
-            crown_cx: 18,
-            crown_y: 41,
-            eye_cx: 16,
-            eye_y: 50,
-            is_sleep: true,
-        }),
-        // Dragged (front-facing)
-        (4, 1) => Some(RoamHeadAnchor {
-            crown_cx: 26,
-            crown_y: 8,
-            eye_cx: 26,
-            eye_y: 12,
-            is_sleep: false,
-        }),
-        _ => None,
-    }
+    let (crown_cx, crown_y, eye_cx, eye_y, is_sleep) = match (col, row) {
+        // Row 0: Walk 0..5
+        (0, 0) => (58, 45, 60, 58, false),
+        (1, 0) => (58, 43, 64, 55, false),
+        (2, 0) => (58, 45, 62, 58, false),
+        (3, 0) => (58, 46, 61, 59, false),
+        (4, 0) => (62, 45, 65, 58, false),
+        (5, 0) => (58, 45, 60, 58, false),
+        // Row 1: Groom 0..3, Sit 0..1
+        (0, 1) => (53, 38, 54, 57, false),
+        (1, 1) => (54, 38, 53, 61, false),
+        (2, 1) => (49, 37, 53, 49, false),
+        (3, 1) => (52, 39, 54, 54, false),
+        (4, 1) => (50, 36, 52, 49, false),
+        (5, 1) => (54, 36, 55, 50, false),
+        // Row 2: Loaf 0..1, Sleep 0..1, Dragged 0..1
+        (0, 2) => (58, 52, 62, 66, false),
+        (1, 2) => (58, 47, 61, 60, false),
+        (2, 2) => (53, 61, 54, 74, true),
+        (3, 2) => (58, 61, 52, 76, true),
+        (4, 2) => (42, 13, 40, 25, false),
+        (5, 2) => (42, 13, 40, 25, false),
+        // Row 3: Jump 0..2, Pounce 0..2
+        (0, 3) => (62, 50, 65, 63, false),
+        (1, 3) => (60, 34, 64, 47, false),
+        (2, 3) => (62, 38, 63, 51, false),
+        (3, 3) => (63, 62, 66, 75, false),
+        (4, 3) => (62, 44, 65, 57, false),
+        (5, 3) => (61, 56, 61, 70, false),
+        _ => return None,
+    };
+    Some(RoamHeadAnchor {
+        crown_cx,
+        crown_y,
+        eye_cx,
+        eye_y,
+        is_sleep,
+    })
 }
 
-/// Draws crisp native-grid (`56x64`) head accessories onto an unflipped roam cell.
+/// Draws crisp native-grid (`84x96`) head accessories onto an unflipped roam cell.
 pub fn draw_roam_head_accessory(cell: &mut Pixmap, col: u32, row: u32, accessory: HeadAccessory) {
     const OUTLINE: [u8; 4] = [18, 20, 26, 255];
     const LENS: [u8; 4] = [52, 56, 70, 255];
@@ -715,56 +677,69 @@ pub fn draw_roam_head_accessory(cell: &mut Pixmap, col: u32, row: u32, accessory
             if anchor.is_sleep {
                 return;
             }
-            let cx = anchor.eye_cx + ox;
-            let cy = anchor.eye_y + oy;
-            // Two 5x4 rounded frames separated by a 2px bridge
-            for lx0 in [cx - 6, cx + 2] {
-                for dy in -1i32..=2 {
-                    for dx in 0i32..=4 {
-                        if (dx == 0 || dx == 4) && (dy == -1 || dy == 2) {
+            let cx = anchor.eye_cx + 1 + ox;
+            let cy = anchor.eye_y - 1 + oy;
+            // Two 7x5 rounded frames separated by a 2px bridge
+            for lx0 in [cx - 8, cx + 2] {
+                for dy in -2i32..=2 {
+                    for dx in 0i32..=6 {
+                        if (dx == 0 || dx == 6) && (dy == -2 || dy == 2) {
                             continue;
                         }
-                        let is_rim = dx == 0 || dx == 4 || dy == -1 || dy == 2;
+                        let is_rim = dx == 0 || dx == 6 || dy == -2 || dy == 2;
                         let col = if is_rim { OUTLINE } else { LENS };
                         put_premul_pixel(cell, lx0 + dx, cy + dy, col);
                     }
                 }
+                put_premul_pixel(cell, lx0 + 1, cy - 1, GLINT_CYAN);
+                put_premul_pixel(cell, lx0 + 2, cy - 1, WHITE);
                 put_premul_pixel(cell, lx0 + 1, cy, GLINT_CYAN);
-                put_premul_pixel(cell, lx0 + 2, cy, WHITE);
             }
-            // Bridge & short temples
-            put_premul_pixel(cell, cx - 1, cy, OUTLINE);
-            put_premul_pixel(cell, cx, cy, OUTLINE);
-            put_premul_pixel(cell, cx + 1, cy, OUTLINE);
-            put_premul_pixel(cell, cx - 7, cy, OUTLINE);
-            put_premul_pixel(cell, cx + 7, cy, OUTLINE);
+            // Bridge & temples
+            for bx in (cx - 1)..=(cx + 1) {
+                put_premul_pixel(cell, bx, cy - 1, OUTLINE);
+            }
+            put_premul_pixel(cell, cx - 9, cy - 1, OUTLINE);
+            put_premul_pixel(cell, cx - 10, cy - 1, OUTLINE);
+            put_premul_pixel(cell, cx + 9, cy - 1, OUTLINE);
+            put_premul_pixel(cell, cx + 10, cy - 1, OUTLINE);
         }
         HeadAccessory::Bow => {
             let (bx, by) = if anchor.is_sleep {
-                (22 + ox, 39 + oy)
+                (anchor.crown_cx + 6 + ox, anchor.crown_y + 2 + oy)
             } else {
-                (anchor.crown_cx + 4 + ox, anchor.crown_y + oy)
+                (anchor.crown_cx + 6 + ox, anchor.crown_y + oy)
             };
-            // 7x5 cute bow with dark outline
-            for dy in -2i32..=2 {
-                for dx in -3i32..=3 {
+            // 9x7 cute bow with dark outline
+            for dy in -3i32..=3 {
+                for dx in -4i32..=4 {
+                    let ax = dx.abs();
+                    let ay = dy.abs();
                     let is_bow_body = matches!(
-                        (dx.abs(), dy.abs()),
-                        (0, 0) | (0, 1) | (1, 0) | (2, 0) | (2, 1)
+                        (ax, ay),
+                        (0, 0)
+                            | (0, 1)
+                            | (1, 0)
+                            | (1, 1)
+                            | (2, 0)
+                            | (2, 1)
+                            | (3, 0)
+                            | (3, 1)
+                            | (3, 2)
                     );
                     if is_bow_body {
-                        let col = if dx == 0 { BOW_DARK } else { BOW_LIGHT };
+                        let col = if ax == 0 { BOW_DARK } else { BOW_LIGHT };
                         put_premul_pixel(cell, bx + dx, by + dy, col);
-                    } else if (dx.abs() == 3 && dy.abs() <= 1)
-                        || (dx.abs() == 2 && dy.abs() == 2)
-                        || (dx.abs() == 1 && dy.abs() == 1)
+                    } else if (ax == 4 && ay <= 2)
+                        || (ax == 3 && ay == 3)
+                        || (ax == 2 && ay == 2)
+                        || (ax == 1 && ay == 2)
+                        || (ax == 0 && ay == 2)
                     {
                         put_premul_pixel(cell, bx + dx, by + dy, OUTLINE);
                     }
                 }
             }
-            put_premul_pixel(cell, bx, by - 1, OUTLINE);
-            put_premul_pixel(cell, bx, by + 1, OUTLINE);
         }
         HeadAccessory::Beanie => {
             if anchor.is_sleep {
@@ -772,33 +747,37 @@ pub fn draw_roam_head_accessory(cell: &mut Pixmap, col: u32, row: u32, accessory
             }
             let cx = anchor.crown_cx + ox;
             let cy = anchor.crown_y + oy;
-            // Pom-pom (3x2 white with outline)
-            for dx in -1i32..=1 {
-                put_premul_pixel(cell, cx + dx, cy - 6, OUTLINE);
-                put_premul_pixel(cell, cx + dx, cy - 5, WHITE);
+            // Pom-pom (5x3 white with outline)
+            for dx in -2i32..=2 {
+                put_premul_pixel(cell, cx + dx, cy - 9, OUTLINE);
+                put_premul_pixel(cell, cx + dx, cy - 8, WHITE);
+                put_premul_pixel(cell, cx + dx, cy - 7, WHITE);
             }
-            put_premul_pixel(cell, cx - 2, cy - 5, OUTLINE);
-            put_premul_pixel(cell, cx + 2, cy - 5, OUTLINE);
+            put_premul_pixel(cell, cx - 3, cy - 8, OUTLINE);
+            put_premul_pixel(cell, cx + 3, cy - 8, OUTLINE);
+            put_premul_pixel(cell, cx - 3, cy - 7, OUTLINE);
+            put_premul_pixel(cell, cx + 3, cy - 7, OUTLINE);
 
             // Knit dome
-            for dy in -4i32..=-1 {
+            for dy in -6i32..=-2 {
                 let half_w: i32 = match dy {
-                    -4 => 3,
-                    -3 => 4,
-                    _ => 5,
+                    -6 => 4,
+                    -5 => 6,
+                    -4 => 7,
+                    _ => 7,
                 };
                 for dx in -(half_w + 1)..=(half_w + 1) {
-                    let is_edge = dx.abs() == half_w + 1 || (dy == -4 && dx.abs() >= half_w);
+                    let is_edge = dx.abs() == half_w + 1 || (dy == -6 && dx.abs() >= half_w);
                     let col = if is_edge { OUTLINE } else { KNIT_MID };
                     put_premul_pixel(cell, cx + dx, cy + dy, col);
                 }
             }
-            // Ribbed cuff (2px tall)
-            for dy in 0i32..=1 {
-                for dx in -6i32..=6 {
-                    let col = if dx.abs() == 6 {
+            // Ribbed cuff (3px tall)
+            for dy in -1i32..=1 {
+                for dx in -8i32..=8 {
+                    let col = if dx.abs() == 8 {
                         OUTLINE
-                    } else if (dx + 6) % 2 == 0 {
+                    } else if (dx + 8) % 2 == 0 {
                         KNIT_CUFF
                     } else {
                         KNIT_DARK
@@ -806,7 +785,7 @@ pub fn draw_roam_head_accessory(cell: &mut Pixmap, col: u32, row: u32, accessory
                     put_premul_pixel(cell, cx + dx, cy + dy, col);
                 }
             }
-            for dx in -5i32..=5 {
+            for dx in -7i32..=7 {
                 put_premul_pixel(cell, cx + dx, cy + 2, OUTLINE);
             }
         }
@@ -820,39 +799,52 @@ pub fn draw_roam_head_accessory(cell: &mut Pixmap, col: u32, row: u32, accessory
             let cx = anchor.crown_cx + ox;
             let cy = anchor.crown_y + oy;
 
-            // Outline border around 9x5 crown
-            for dx in -5i32..=5 {
+            // Bottom & side outlines (15x8 crown)
+            for dx in -7i32..=7 {
                 put_premul_pixel(cell, cx + dx, cy + 2, OUTLINE);
             }
-            for dy in -2i32..=1 {
-                put_premul_pixel(cell, cx - 5, cy + dy, OUTLINE);
-                put_premul_pixel(cell, cx + 5, cy + dy, OUTLINE);
+            for dy in -3i32..=1 {
+                put_premul_pixel(cell, cx - 7, cy + dy, OUTLINE);
+                put_premul_pixel(cell, cx + 7, cy + dy, OUTLINE);
             }
-            put_premul_pixel(cell, cx - 4, cy - 3, OUTLINE);
-            put_premul_pixel(cell, cx - 2, cy - 2, OUTLINE);
-            put_premul_pixel(cell, cx - 1, cy - 3, OUTLINE);
-            put_premul_pixel(cell, cx, cy - 4, OUTLINE);
-            put_premul_pixel(cell, cx + 1, cy - 3, OUTLINE);
-            put_premul_pixel(cell, cx + 2, cy - 2, OUTLINE);
-            put_premul_pixel(cell, cx + 4, cy - 3, OUTLINE);
-
+            // Top jagged outline
+            for (px, py) in [
+                (-6, -4),
+                (-5, -4),
+                (-4, -3),
+                (-3, -2),
+                (-2, -3),
+                (-1, -4),
+                (0, -5),
+                (1, -4),
+                (2, -3),
+                (3, -2),
+                (4, -3),
+                (5, -4),
+                (6, -4),
+            ] {
+                put_premul_pixel(cell, cx + px, cy + py, OUTLINE);
+            }
             // Base band
-            for dx in -4i32..=4 {
+            for dx in -6i32..=6 {
                 put_premul_pixel(cell, cx + dx, cy, GOLD_LIGHT);
                 put_premul_pixel(cell, cx + dx, cy + 1, GOLD_DARK);
             }
-            // Three peaks
-            for dx in [-4i32, -3, 3, 4] {
+            // Peaks fill
+            for dx in [-6i32, -5, -1, 0, 1, 5, 6] {
                 put_premul_pixel(cell, cx + dx, cy - 1, GOLD_LIGHT);
             }
-            put_premul_pixel(cell, cx - 4, cy - 2, GOLD_LIGHT);
-            put_premul_pixel(cell, cx + 4, cy - 2, GOLD_LIGHT);
-            for dy in -3i32..=-1 {
-                put_premul_pixel(cell, cx, cy + dy, GOLD_LIGHT);
+            for dx in [-6i32, -5, 0, 5, 6] {
+                put_premul_pixel(cell, cx + dx, cy - 2, GOLD_LIGHT);
             }
-            put_premul_pixel(cell, cx - 1, cy - 1, GOLD_DARK);
-            put_premul_pixel(cell, cx + 1, cy - 1, GOLD_DARK);
-            // Ruby jewel
+            for dx in [-6i32, -5, -1, 0, 1, 5, 6] {
+                put_premul_pixel(cell, cx + dx, cy - 3, GOLD_LIGHT);
+            }
+            put_premul_pixel(cell, cx, cy - 4, GOLD_LIGHT);
+            put_premul_pixel(cell, cx - 2, cy - 1, GOLD_DARK);
+            put_premul_pixel(cell, cx + 2, cy - 1, GOLD_DARK);
+            // Ruby center jewel
+            put_premul_pixel(cell, cx, cy, RUBY);
             put_premul_pixel(cell, cx, cy + 1, RUBY);
         }
     }
@@ -905,7 +897,7 @@ pub fn blit_premul_cell_nearest(
     pixmap.draw_pixmap(0, 0, scratch_cell.as_ref(), &paint, draw_tf, None);
 }
 
-/// Draws crisp pixel-art skin-colored eyes directly onto the `100x80` desk grid before 3x scaling.
+/// Draws crisp pixel-art skin-colored eyes directly onto the `150x120` desk grid before 2x scaling.
 pub fn draw_dynamic_desk_eyes(
     dst: &mut Pixmap,
     skin: SkinId,
@@ -928,26 +920,29 @@ pub fn draw_dynamic_desk_eyes(
 
     let (lx, ly, rx, ry) = if hunting {
         if flip_hunting_left {
-            (37i32, 32i32, 59i32, 32i32)
+            (58i32, 35i32, 86i32, 35i32)
         } else {
-            (41i32, 32i32, 63i32, 32i32)
+            (64i32, 35i32, 92i32, 35i32)
         }
     } else {
-        (39i32, 30i32, 61i32, 30i32)
+        (61i32, 35i32, 89i32, 35i32)
     };
 
-    let gx = (gaze.0 * 1.4).round().clamp(-1.0, 1.0) as i32;
-    let gy = (gaze.1 * 1.2).round().clamp(-1.0, 1.0) as i32;
+    let gx = (gaze.0 * 2.0).round().clamp(-2.0, 2.0) as i32;
+    let gy = (gaze.1 * 1.4).round().clamp(-1.0, 1.0) as i32;
 
     for (ex, ey) in [(lx, ly), (rx, ry)] {
         if hunting {
-            // 5x5 big glossy hunting boba eyes
-            for dy in -2i32..=2 {
-                for dx in -2i32..=2 {
-                    if dx.abs() == 2 && dy.abs() == 2 {
+            // 7x7 big glossy hunting boba eyes
+            for dy in -3i32..=3 {
+                for dx in -3i32..=3 {
+                    if dx.abs() == 3 && dy.abs() >= 2 {
                         continue;
                     }
-                    let col = if dy == 2 || (dy == 1 && dx.abs() == 2) {
+                    if dx.abs() >= 2 && dy.abs() == 3 {
+                        continue;
+                    }
+                    let col = if dy == 3 || (dy == 2 && dx.abs() >= 2) {
                         c_mid
                     } else {
                         c_out
@@ -958,35 +953,44 @@ pub fn draw_dynamic_desk_eyes(
             // Inner iris tint & shifted catchlights
             put_premul_pixel(dst, ex + gx, ey + gy + 1, c_dark);
             put_premul_pixel(dst, ex - 1 + gx.min(0), ey - 1 + gy.min(0), CAT_EYE_WHITE);
+            put_premul_pixel(dst, ex + gx.min(0), ey - 1 + gy.min(0), CAT_EYE_WHITE);
             put_premul_pixel(dst, ex + 1 + gx.max(0), ey + 1, CAT_EYE_BLUE);
         } else {
             // Upper lash rim
-            for dx in -1i32..=1 {
-                put_premul_pixel(dst, ex + dx, ey - 2, c_out);
-            }
-            put_premul_pixel(dst, ex - 2, ey - 1, c_out);
-            put_premul_pixel(dst, ex + 2, ey - 1, c_out);
-
-            // Iris body (5x3 core)
             for dx in -2i32..=2 {
-                let col_top = if dx.abs() == 2 { c_dark } else { c_mid };
-                put_premul_pixel(dst, ex + dx, ey, col_top);
+                put_premul_pixel(dst, ex + dx, ey - 3, c_out);
             }
-            for dx in -1i32..=1 {
-                put_premul_pixel(dst, ex + dx, ey + 1, c_bright);
+            put_premul_pixel(dst, ex - 3, ey - 2, c_out);
+            put_premul_pixel(dst, ex + 3, ey - 2, c_out);
+
+            // Iris body (7x4 core)
+            for dy in -1i32..=2 {
+                for dx in -3i32..=3 {
+                    if dy == 2 && dx.abs() == 3 {
+                        continue;
+                    }
+                    let col = if dx.abs() == 3 || (dy == 2 && dx.abs() == 2) {
+                        c_dark
+                    } else if dy <= 0 {
+                        c_mid
+                    } else {
+                        c_bright
+                    };
+                    put_premul_pixel(dst, ex + dx, ey + dy, col);
+                }
             }
-            put_premul_pixel(dst, ex - 2, ey + 1, c_dark);
-            put_premul_pixel(dst, ex + 2, ey + 1, c_dark);
 
             // Vertical cat pupil shifted by gaze inside socket
             let px = ex + gx;
             let py0 = (ey - 1 + gy).clamp(ey - 1, ey);
             put_premul_pixel(dst, px, py0, c_out);
             put_premul_pixel(dst, px, py0 + 1, c_out);
+            put_premul_pixel(dst, px, py0 + 2, c_out);
 
-            // 1px specular catchlight
-            let cx = if gx < 0 { ex + 1 } else { ex - 1 };
+            // Crisp specular catchlight
+            let cx = if gx < 0 { ex + 1 } else { ex - 2 };
             put_premul_pixel(dst, cx, ey - 1, CAT_EYE_WHITE);
+            put_premul_pixel(dst, cx + 1, ey - 1, CAT_EYE_WHITE);
         }
     }
 }
@@ -1003,17 +1007,19 @@ pub fn draw_relaxed_music_eyes(
     const CAT_PINK_LIGHT: [u8; 4] = [228, 140, 154, 255];
     let c_out = swap_cat_pixel(CAT_OUTLINE, skin, custom);
 
-    for ex in [39 + head_dx, 61 + head_dx] {
-        let ey = 30 + head_dy;
-        for (ox, oy) in [(-2, 1), (-1, 0), (0, 0), (1, 0), (2, 1)] {
+    for ex in [61 + head_dx, 89 + head_dx] {
+        let ey = 35 + head_dy;
+        for (ox, oy) in [(-3, 1), (-2, 0), (-1, 0), (0, 0), (1, 0), (2, 0), (3, 1)] {
             put_premul_pixel(dst, ex + ox, ey + oy, c_out);
         }
     }
     // Cute blush marks on outer cheeks
-    for bx in [33 + head_dx, 65 + head_dx] {
-        let by = 33 + head_dy;
-        put_premul_pixel(dst, bx, by, CAT_PINK_LIGHT);
-        put_premul_pixel(dst, bx + 1, by, CAT_PINK_LIGHT);
+    for bx in [51 + head_dx, 95 + head_dx] {
+        for by in [39 + head_dy, 40 + head_dy] {
+            for dx in 0..=3 {
+                put_premul_pixel(dst, bx + dx, by, CAT_PINK_LIGHT);
+            }
+        }
     }
 }
 
@@ -1029,23 +1035,23 @@ fn sample_premul_pixel(src: &Pixmap, x: i32, y: i32) -> [u8; 4] {
     [data[idx], data[idx + 1], data[idx + 2], data[idx + 3]]
 }
 
-/// Draws `^ ^` happy eyes and rosy cheeks for gentle petting on the `100x80` desk grid.
+/// Draws `^ ^` happy eyes and rosy cheeks for gentle petting on the `150x120` desk grid.
 /// Colors intentionally bypass `swap_cat_pixel` so they stay consistent on every custom skin.
 pub fn draw_petting_desk_eyes(dst: &mut Pixmap, head_dx: i32, head_dy: i32, intensity: f32) {
     const SMILE_INK: [u8; 4] = [18, 20, 26, 255];
     let blush_alpha = (155.0 + 100.0 * intensity.clamp(0.0, 1.0)).round() as u8;
     let blush = premultiply_rgba([248, 152, 176, blush_alpha]);
 
-    for ex in [39 + head_dx, 61 + head_dx] {
-        let ey = 30 + head_dy;
-        for (ox, oy) in [(-2, 1), (-1, 0), (0, -1), (1, 0), (2, 1)] {
+    for ex in [61 + head_dx, 89 + head_dx] {
+        let ey = 35 + head_dy;
+        for (ox, oy) in [(-3, 1), (-2, 0), (-1, -1), (0, -1), (1, -1), (2, 0), (3, 1)] {
             put_premul_pixel(dst, ex + ox, ey + oy, SMILE_INK);
         }
     }
 
-    for bx_start in [32 + head_dx, 65 + head_dx] {
-        for dy in 33..=34 {
-            for dx in 0..=2 {
+    for bx_start in [51 + head_dx, 95 + head_dx] {
+        for dy in 39..=40 {
+            for dx in 0..=3 {
                 put_premul_pixel(dst, bx_start + dx, dy + head_dy, blush);
             }
         }
@@ -1060,38 +1066,47 @@ pub fn draw_turbo_desk_overlay(dst: &mut Pixmap, turbo_phase: f32, draw_focused_
     const SPARK_CYAN: [u8; 4] = [110, 232, 255, 255];
 
     if draw_focused_eyes {
-        for (px, py) in [(37, 29), (38, 29), (41, 30), (63, 29), (62, 29), (59, 30)] {
+        for (px, py) in [
+            (58, 32),
+            (59, 32),
+            (60, 33),
+            (63, 34),
+            (92, 32),
+            (91, 32),
+            (90, 33),
+            (87, 34),
+        ] {
             put_premul_pixel(dst, px, py, BROW_INK);
         }
     }
 
     let step = (turbo_phase.floor() as i32).rem_euclid(4);
-    let left_y = 17 + (step % 2) * 3;
-    let right_y = 20 + ((step + 1) % 2) * 3;
+    let left_y = 20 + (step % 2) * 4;
+    let right_y = 24 + ((step + 1) % 2) * 4;
 
     // Left spark cluster
-    put_premul_pixel(dst, 26, left_y, SPARK_AMBER);
-    put_premul_pixel(dst, 25, left_y + 1, SPARK_ORANGE);
-    put_premul_pixel(dst, 27, left_y + 1, SPARK_AMBER);
-    put_premul_pixel(dst, 26, left_y + 2, SPARK_ORANGE);
+    put_premul_pixel(dst, 31, left_y, SPARK_AMBER);
+    put_premul_pixel(dst, 30, left_y + 1, SPARK_ORANGE);
+    put_premul_pixel(dst, 32, left_y + 1, SPARK_AMBER);
+    put_premul_pixel(dst, 31, left_y + 2, SPARK_ORANGE);
 
     // Right spark / sweat drop cluster
-    put_premul_pixel(dst, 73, right_y, SPARK_CYAN);
-    put_premul_pixel(dst, 72, right_y + 1, SPARK_CYAN);
-    put_premul_pixel(dst, 74, right_y + 1, SPARK_AMBER);
-    put_premul_pixel(dst, 73, right_y + 2, SPARK_ORANGE);
+    put_premul_pixel(dst, 118, right_y, SPARK_CYAN);
+    put_premul_pixel(dst, 117, right_y + 1, SPARK_CYAN);
+    put_premul_pixel(dst, 119, right_y + 1, SPARK_AMBER);
+    put_premul_pixel(dst, 118, right_y + 2, SPARK_ORANGE);
 
     // Extra side glint alternating per frame
     if step % 2 == 0 {
-        put_premul_pixel(dst, 29, 14, SPARK_CYAN);
-        put_premul_pixel(dst, 70, 26, SPARK_AMBER);
+        put_premul_pixel(dst, 34, 16, SPARK_CYAN);
+        put_premul_pixel(dst, 115, 32, SPARK_AMBER);
     } else {
-        put_premul_pixel(dst, 24, 24, SPARK_ORANGE);
-        put_premul_pixel(dst, 75, 15, SPARK_CYAN);
+        put_premul_pixel(dst, 28, 29, SPARK_ORANGE);
+        put_premul_pixel(dst, 121, 17, SPARK_CYAN);
     }
 }
 
-/// Draws happy `^ ^` eyes and `[248, 152, 176]` blush onto an unflipped `56x64` roam cell.
+/// Draws happy `^ ^` eyes and `[248, 152, 176]` blush onto an unflipped `84x96` roam cell.
 pub fn draw_roam_petting_overlay(cell: &mut Pixmap, col: u32, row: u32, intensity: f32) {
     const SMILE_INK: [u8; 4] = [18, 20, 26, 255];
     let Some(anchor) = roam_head_anchor(col, row) else {
@@ -1101,14 +1116,14 @@ pub fn draw_roam_petting_overlay(cell: &mut Pixmap, col: u32, row: u32, intensit
     let blush = premultiply_rgba([248, 152, 176, blush_alpha]);
 
     if !anchor.is_sleep {
-        let fur_px = sample_premul_pixel(cell, anchor.eye_cx, (anchor.eye_y - 2).max(0));
+        let fur_px = sample_premul_pixel(cell, anchor.eye_cx, (anchor.eye_y - 4).max(0));
         let cx = anchor.eye_cx;
         let cy = anchor.eye_y;
 
         if fur_px[3] > 0 {
-            for ex in [cx - 4, cx + 4] {
-                for dy in -1..=0 {
-                    for dx in -1..=1 {
+            for ex in [cx - 6, cx + 6] {
+                for dy in -2..=1 {
+                    for dx in -2..=2 {
                         if sample_premul_pixel(cell, ex + dx, cy + dy)[3] > 0 {
                             put_premul_pixel(cell, ex + dx, cy + dy, fur_px);
                         }
@@ -1117,43 +1132,47 @@ pub fn draw_roam_petting_overlay(cell: &mut Pixmap, col: u32, row: u32, intensit
             }
         }
 
-        for ex in [cx - 4, cx + 4] {
-            for (ox, oy) in [(-1, 0), (0, -1), (1, 0)] {
+        for ex in [cx - 6, cx + 6] {
+            for (ox, oy) in [(-2, 1), (-1, 0), (0, -1), (1, 0), (2, 1)] {
                 if sample_premul_pixel(cell, ex + ox, cy + oy)[3] > 0 {
                     put_premul_pixel(cell, ex + ox, cy + oy, SMILE_INK);
                 }
             }
         }
 
-        for bx in [cx - 6, cx + 5] {
-            for dx in 0..=1 {
-                if sample_premul_pixel(cell, bx + dx, cy + 2)[3] > 0 {
-                    put_premul_pixel(cell, bx + dx, cy + 2, blush);
+        for bx in [cx - 9, cx + 7] {
+            for dy in 3..=4 {
+                for dx in 0..=2 {
+                    if sample_premul_pixel(cell, bx + dx, cy + dy)[3] > 0 {
+                        put_premul_pixel(cell, bx + dx, cy + dy, blush);
+                    }
                 }
             }
         }
     } else {
         let cy = anchor.eye_y;
-        for bx in [anchor.eye_cx - 3, anchor.eye_cx + 2] {
-            if sample_premul_pixel(cell, bx, cy)[3] > 0 {
-                put_premul_pixel(cell, bx, cy, blush);
+        for bx in [anchor.eye_cx - 5, anchor.eye_cx + 3] {
+            for dx in 0..=2 {
+                if sample_premul_pixel(cell, bx + dx, cy)[3] > 0 {
+                    put_premul_pixel(cell, bx + dx, cy, blush);
+                }
             }
         }
     }
 }
 
-/// Draws happy curved `^ ^` eyes for `MorningStretch` on the `100x80` desk grid.
+/// Draws happy curved `^ ^` eyes for `MorningStretch` on the `150x120` desk grid.
 pub fn draw_morning_stretch_desk_eyes(dst: &mut Pixmap, head_dx: i32, head_dy: i32) {
     const SMILE_INK: [u8; 4] = [18, 20, 26, 255];
-    for ex in [39 + head_dx, 61 + head_dx] {
-        let ey = 30 + head_dy;
-        for (ox, oy) in [(-2, 1), (-1, 0), (0, -1), (1, 0), (2, 1)] {
+    for ex in [61 + head_dx, 89 + head_dx] {
+        let ey = 35 + head_dy;
+        for (ox, oy) in [(-3, 1), (-2, 0), (-1, -1), (0, -1), (1, -1), (2, 0), (3, 1)] {
             put_premul_pixel(dst, ex + ox, ey + oy, SMILE_INK);
         }
     }
 }
 
-/// Draws drowsy squint eyes and an animated oval yawn mouth for late-night `Yawn` on the `100x80` desk grid.
+/// Draws drowsy squint eyes and an animated oval yawn mouth for late-night `Yawn` on the `150x120` desk grid.
 pub fn draw_yawn_desk_overlay(
     dst: &mut Pixmap,
     head_dx: i32,
@@ -1165,9 +1184,9 @@ pub fn draw_yawn_desk_overlay(
     const MOUTH_INNER: [u8; 4] = [220, 110, 130, 255];
 
     if draw_drowsy_eyes {
-        for ex in [39 + head_dx, 61 + head_dx] {
-            let ey = 30 + head_dy;
-            for ox in -2..=2 {
+        for ex in [61 + head_dx, 89 + head_dx] {
+            let ey = 35 + head_dy;
+            for ox in -3..=3 {
                 put_premul_pixel(dst, ex + ox, ey, INK);
             }
         }
@@ -1177,16 +1196,16 @@ pub fn draw_yawn_desk_overlay(
     if open <= 0.15 {
         return;
     }
-    let rx = if open > 0.65 { 2 } else { 1 };
+    let rx = if open > 0.65 { 3 } else { 2 };
     let ry = if open > 0.72 {
-        3
+        4
     } else if open > 0.35 {
-        2
+        3
     } else {
-        1
+        2
     };
-    let cx = 50 + head_dx;
-    let cy = 35 + head_dy;
+    let cx = 75 + head_dx;
+    let cy = 43 + head_dy;
     for dy in -(ry + 1)..=(ry + 1) {
         for dx in -(rx + 1)..=(rx + 1) {
             let norm =
