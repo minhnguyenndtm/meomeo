@@ -7,6 +7,6 @@ Commands:
 Installers:
   - Architecture: x64
     InstallerUrl: https://github.com/minhnguyenndtm/meomeo/releases/download/v1.1.0/MeoMeo-Windows-x64.exe
-    InstallerSha256: 83B8DCC2A095D23ECD655D099B230FAA739AFC33BAF07F1EB87C8DE74AD40A34
+    InstallerSha256: B30B61F75EEF1D18298CEF2F5E5BDAE9DE884948E4A83BD3FA0BED23F3D22385
 ManifestType: installer
 ManifestVersion: 1.6.0
