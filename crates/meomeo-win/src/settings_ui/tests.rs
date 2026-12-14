@@ -1051,3 +1051,286 @@ fn test_settings_pack_copy_buttons_labels_and_distinct_ids() {
         pump_test_msgs();
     }
 }
+
+// ---------------------------------------------------------------------------
+// F07 — Settings UI: live spec-sheet preview, scene cache keys, validation copy
+// ---------------------------------------------------------------------------
+
+use meomeo_core::{
+    validate_custom_skin_name, CustomPalette, DeskProp, FramePackManifest, HeadAccessory,
+    KeyboardTheme, RgbLedMode, SkinId, SkinNameError,
+};
+use meomeo_render::Renderer;
+
+use super::spec_sheet::{render_cat_preview_bgra, PreviewVisualKey};
+use super::{active_pack_is_smooth, skin_name_error_to_key};
+
+// `PreviewVisualKey` intentionally has no `Debug` impl, so compare it with
+// explicit helpers instead of assert_eq!/assert_ne!.
+fn assert_same_key(a: PreviewVisualKey, b: PreviewVisualKey, msg: &str) {
+    assert!(a == b, "{msg}");
+}
+
+fn assert_diff_key(a: PreviewVisualKey, b: PreviewVisualKey, msg: &str) {
+    assert!(a != b, "{msg}");
+}
+
+fn test_palette() -> CustomPalette {
+    CustomPalette {
+        outline: [12, 12, 14],
+        fur_dark: [18, 58, 132],
+        fur_mid: [42, 112, 196],
+        fur_light: [206, 228, 252],
+        eye_dark: [8, 36, 88],
+        eye_mid: [38, 120, 214],
+        eye_bright: [238, 248, 255],
+    }
+}
+
+#[test]
+fn test_spec_preview_is_opaque_and_deterministic() {
+    let snap = make_test_snapshot();
+    let mut renderer = Renderer::new();
+    let (first, w, h) = render_cat_preview_bgra(&mut renderer, &snap, None);
+    assert_eq!((w, h), (360, 320), "desk canvas size");
+    assert_eq!(first.len(), (w as usize) * (h as usize) * 4);
+    // The preview composites the cat over a mint background, so it must be opaque.
+    assert!(
+        first.as_chunks::<4>().0.iter().all(|px| px[3] == 255),
+        "spec preview must never contain transparent pixels"
+    );
+    // BGRA mint background: [0xEA, 0xF4, 0xE8].
+    let background: [u8; 4] = [0xEA, 0xF4, 0xE8, 255];
+    assert!(
+        first.as_chunks::<4>().0.iter().any(|px| *px != background),
+        "the preview must actually draw the cat"
+    );
+    let (second, w2, h2) = render_cat_preview_bgra(&mut renderer, &snap, None);
+    assert_eq!((w2, h2), (w, h));
+    assert_eq!(first, second, "identical snapshots must render identically");
+}
+
+#[test]
+fn test_spec_preview_reacts_to_palette_skin_and_flip() {
+    let mut snap = make_test_snapshot();
+    let mut renderer = Renderer::new();
+    let base = render_cat_preview_bgra(&mut renderer, &snap, None).0;
+
+    // A custom palette must repaint the fur instead of reusing the cached atlas.
+    let palette = test_palette();
+    let tinted = render_cat_preview_bgra(&mut renderer, &snap, Some(palette)).0;
+    assert_ne!(base, tinted, "custom palette must change the preview");
+    assert_eq!(
+        tinted,
+        render_cat_preview_bgra(&mut renderer, &snap, Some(palette)).0,
+        "palette preview must be stable across renders"
+    );
+
+    // A built-in skin change repaints the fur when no custom palette overrides it.
+    snap.cfg.skin = SkinId::Orange;
+    let orange = render_cat_preview_bgra(&mut renderer, &snap, None).0;
+    assert_ne!(base, orange, "skin colour must change the preview");
+    snap.cfg.skin = SkinId::Black;
+    assert_eq!(
+        base,
+        render_cat_preview_bgra(&mut renderer, &snap, None).0,
+        "switching back must restore the original preview"
+    );
+
+    // Horizontal flip is an involution: flipping twice restores the original.
+    snap.cfg.desk_flip_horizontal = true;
+    let flipped = render_cat_preview_bgra(&mut renderer, &snap, Some(palette)).0;
+    assert_ne!(flipped, tinted, "flip must change the preview");
+    snap.cfg.desk_flip_horizontal = false;
+    assert_eq!(
+        render_cat_preview_bgra(&mut renderer, &snap, Some(palette)).0,
+        tinted,
+        "un-flipping must restore the original preview"
+    );
+}
+
+#[test]
+fn test_preview_visual_key_tracks_every_visual_input() {
+    let mut snap = make_test_snapshot();
+    let base = PreviewVisualKey::from_snap_with_palette(&snap, None);
+    assert_same_key(
+        base,
+        PreviewVisualKey::from_snap_with_palette(&snap, None),
+        "the key must be a pure function of the snapshot",
+    );
+
+    snap.cfg.head_accessory = HeadAccessory::Glasses;
+    assert_diff_key(
+        base,
+        PreviewVisualKey::from_snap_with_palette(&snap, None),
+        "visual setting must change the key",
+    );
+    snap.cfg.head_accessory = HeadAccessory::None;
+
+    snap.cfg.desk_prop = DeskProp::CoffeeMug;
+    assert_diff_key(
+        base,
+        PreviewVisualKey::from_snap_with_palette(&snap, None),
+        "visual setting must change the key",
+    );
+    snap.cfg.desk_prop = DeskProp::None;
+
+    snap.cfg.keyboard_theme = KeyboardTheme::Pastel;
+    assert_diff_key(
+        base,
+        PreviewVisualKey::from_snap_with_palette(&snap, None),
+        "visual setting must change the key",
+    );
+    snap.cfg.keyboard_theme = KeyboardTheme::Dark;
+
+    snap.cfg.rgb_led_mode = RgbLedMode::Breathing;
+    assert_diff_key(
+        base,
+        PreviewVisualKey::from_snap_with_palette(&snap, None),
+        "visual setting must change the key",
+    );
+    snap.cfg.rgb_led_mode = RgbLedMode::RainbowWave;
+
+    snap.cfg.desk_flip_horizontal = true;
+    assert_diff_key(
+        base,
+        PreviewVisualKey::from_snap_with_palette(&snap, None),
+        "visual setting must change the key",
+    );
+    snap.cfg.desk_flip_horizontal = false;
+
+    snap.cfg.skin = SkinId::White;
+    assert_diff_key(
+        base,
+        PreviewVisualKey::from_snap_with_palette(&snap, None),
+        "visual setting must change the key",
+    );
+    snap.cfg.skin = SkinId::Black;
+
+    // An explicit override wins over the palette already active in the snapshot,
+    // and defaulting to the active palette yields the same key.
+    let palette = test_palette();
+    snap.active_custom_palette = Some(palette);
+    let with_active = PreviewVisualKey::from_snap_with_palette(&snap, None);
+    assert_same_key(
+        with_active,
+        PreviewVisualKey::from_snap_with_palette(&snap, Some(palette)),
+        "an override equal to the active palette must not change the key",
+    );
+    let mut other = palette;
+    other.fur_mid = [200, 40, 40];
+    assert_diff_key(
+        with_active,
+        PreviewVisualKey::from_snap_with_palette(&snap, Some(other)),
+        "a different override palette must change the key",
+    );
+    assert_diff_key(base, with_active, "adding a custom palette changes the key");
+}
+
+#[test]
+fn test_skin_name_errors_have_distinct_localized_messages() {
+    let many: Vec<String> = (0..meomeo_core::MAX_CUSTOM_SKINS)
+        .map(|i| format!("skin{i}"))
+        .collect();
+    let cases: [(SkinNameError, &str); 8] = [
+        (SkinNameError::Empty, "   "),
+        (SkinNameError::TooLong, ""),
+        (SkinNameError::StartsWithUnderscore, "_hidden"),
+        (SkinNameError::PathTraversal, "a/../b"),
+        (SkinNameError::InvalidChars, "na?me"),
+        (SkinNameError::ReservedDeviceName, "CON"),
+        (SkinNameError::DuplicateName, "skin1"),
+        (SkinNameError::TooManySkins, "fresh"),
+    ];
+    // `PathTraversal` and `InvalidChars` deliberately share the "invalid
+    // characters" copy, so the contract is: eight error kinds -> seven messages.
+    let expected_keys: [(SkinNameError, Key); 8] = [
+        (SkinNameError::Empty, Key::SkinErrEmpty),
+        (SkinNameError::TooLong, Key::SkinErrTooLong),
+        (SkinNameError::StartsWithUnderscore, Key::SkinErrUnderscore),
+        (SkinNameError::PathTraversal, Key::SkinErrInvalidChars),
+        (SkinNameError::InvalidChars, Key::SkinErrInvalidChars),
+        (SkinNameError::ReservedDeviceName, Key::SkinErrReservedName),
+        (SkinNameError::DuplicateName, Key::SkinErrDuplicate),
+        (SkinNameError::TooManySkins, Key::SkinErrTooMany),
+    ];
+    let mut messages = Vec::new();
+    for (expected, raw) in cases {
+        let name = if matches!(expected, SkinNameError::TooLong) {
+            "x".repeat(meomeo_core::MAX_CUSTOM_SKIN_NAME_LEN + 1)
+        } else {
+            raw.to_string()
+        };
+        let existing: &[String] = match expected {
+            SkinNameError::DuplicateName | SkinNameError::TooManySkins => &many,
+            _ => &[],
+        };
+        let err = match validate_custom_skin_name(&name, existing) {
+            Ok(slug) => panic!("{name:?} was accepted as {slug:?}"),
+            Err(err) => err,
+        };
+        assert_eq!(err, expected, "wrong error for {name:?}");
+        let key = skin_name_error_to_key(err);
+        let (_, expected_key) = expected_keys
+            .iter()
+            .find(|(kind, _)| *kind == expected)
+            .expect("every error kind is listed");
+        assert_eq!(key, *expected_key, "unexpected copy for {name:?}");
+        if !messages.contains(&key) {
+            messages.push(key);
+        }
+        for lang in [Lang::Vi, Lang::En] {
+            assert!(
+                !t(lang, key).trim().is_empty(),
+                "{key:?} has no {lang:?} copy"
+            );
+        }
+    }
+    assert_eq!(
+        messages.len(),
+        7,
+        "eight error kinds collapse to seven messages"
+    );
+    // Duplicate names reuse the duplicate message, which must differ from the rest.
+    let dup = validate_custom_skin_name("skin1", &many).expect_err("duplicate name");
+    assert_eq!(dup, SkinNameError::DuplicateName);
+    assert_ne!(skin_name_error_to_key(dup), Key::SkinErrInvalidChars);
+}
+
+#[test]
+fn test_active_pack_is_smooth_follows_the_manifest() {
+    let smooth = FramePackManifest {
+        id: "smooth".to_string(),
+        name: "Smooth Pack".to_string(),
+        has_desk: true,
+        has_roam: false,
+        has_desk_away: false,
+        desk_smooth: true,
+        ..FramePackManifest::default()
+    };
+    let hard = FramePackManifest {
+        id: "hard".to_string(),
+        name: "Hard Pack".to_string(),
+        desk_smooth: false,
+        ..smooth.clone()
+    };
+    let mut cfg = Config::default();
+    assert!(!active_pack_is_smooth(
+        &cfg,
+        &[smooth.clone(), hard.clone()]
+    ));
+
+    cfg.active_frame_pack = Some("smooth".to_string());
+    assert!(active_pack_is_smooth(&cfg, &[smooth.clone(), hard.clone()]));
+    // A smooth id without any matching manifest is not smooth.
+    assert!(!active_pack_is_smooth(&cfg, &[]));
+
+    cfg.active_frame_pack = Some("hard".to_string());
+    assert!(!active_pack_is_smooth(
+        &cfg,
+        &[smooth.clone(), hard.clone()]
+    ));
+    // Unknown / deleted pack ids fall back to the built-in 5x3 layout.
+    cfg.active_frame_pack = Some("gone".to_string());
+    assert!(!active_pack_is_smooth(&cfg, &[smooth, hard]));
+}

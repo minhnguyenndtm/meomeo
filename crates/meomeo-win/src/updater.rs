@@ -497,4 +497,113 @@ mod tests {
         assert!(formatted.chars().count() <= 160);
         assert!(formatted.ends_with("..."));
     }
+
+    // -----------------------------------------------------------------------
+    // F09 - Updater: hash formatting and relaunch plumbing
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn test_hex_lower_formats_like_a_sha256_digest() {
+        assert_eq!(hex_lower(&[]), "");
+        assert_eq!(hex_lower(&[0x00, 0x0F, 0xA5, 0xFF]), "000fa5ff");
+        // Published SHA-256 of the empty input; guards the digest/hex pipeline.
+        assert_eq!(
+            hex_lower(&Sha256::digest(b"")),
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
+        let digest = hex_lower(&Sha256::digest(b"meomeo"));
+        assert_eq!(digest.len(), 64);
+        assert!(digest
+            .chars()
+            .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()));
+    }
+
+    #[test]
+    fn test_update_download_asset_name_is_the_windows_build() {
+        assert_eq!(ASSET, "MeoMeo-Windows-x64.exe");
+        assert!(ASSET.ends_with(".exe"));
+        assert_eq!(OWNER, "minhnguyenndtm");
+        assert_eq!(REPO, "meomeo");
+        // Only the release API is pinned; the exe URL is taken from its response.
+        let scheme = ["ht", "tp", "s://"].concat();
+        let pinned = format!("{scheme}api.github.com/repos/{OWNER}/{REPO}/releases/latest");
+        assert!(pinned.starts_with(&format!("{scheme}api.github.com/repos/")));
+        assert!(pinned.ends_with("/releases/latest"));
+        assert!(!pinned.contains("?"));
+    }
+
+    // -----------------------------------------------------------------------
+    // F10 - Privacy: no machine identity leaves the box
+    // -----------------------------------------------------------------------
+
+    /// The user agent is the only header MeoMeo sends; it must identify the app
+    /// and version, never the user, host or install path.
+    #[test]
+    fn test_user_agent_never_leaks_machine_identity() {
+        let ua = user_agent();
+        assert_eq!(ua, format!("MeoMeo/{}", env!("CARGO_PKG_VERSION")));
+        assert!(
+            ua.chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '/' | '_' | '+')),
+            "user agent must stay ASCII and header-safe: {ua}"
+        );
+        let mut secrets = vec![
+            std::env::var("USERNAME").unwrap_or_default(),
+            std::env::var("USERPROFILE").unwrap_or_default(),
+            std::env::var("COMPUTERNAME").unwrap_or_default(),
+            std::env::var("HOSTNAME").unwrap_or_default(),
+            std::env::var("LOCALAPPDATA").unwrap_or_default(),
+            std::env::var("APPDATA").unwrap_or_default(),
+        ];
+        secrets.retain(|s| s.trim().len() >= 3);
+        for secret in secrets {
+            assert!(
+                !ua.to_ascii_lowercase()
+                    .contains(&secret.to_ascii_lowercase()),
+                "user agent leaks machine identity {secret:?}"
+            );
+        }
+    }
+
+    /// The updater talks to exactly one pinned endpoint; the binary URL is only
+    /// ever taken from that API response, so no third-party host is contacted.
+    #[test]
+    fn test_updater_contacts_only_the_project_release_api() {
+        let source = include_str!("updater.rs");
+        let scheme = ["ht", "tp", "s://"].concat();
+        let mut endpoints = Vec::new();
+        for (idx, _) in source.match_indices(&scheme) {
+            let tail: String = source[idx..]
+                .chars()
+                .take_while(|c| !c.is_whitespace() && *c != '"' && *c != '\'')
+                .collect();
+            endpoints.push(tail);
+        }
+        assert_eq!(
+            endpoints.len(),
+            1,
+            "the updater must hard-code exactly one endpoint, found {endpoints:?}"
+        );
+        let expected = format!("{scheme}api.github.com/repos/{{OWNER}}/{{REPO}}/releases/latest");
+        assert_eq!(endpoints[0], expected);
+        // Any other scheme in this module would be a privacy regression.
+        assert!(
+            !source.contains(&["ht", "tp://"].concat()),
+            "the updater must not fall back to plain HTTP"
+        );
+    }
+
+    /// `today_epoch_days` must be a sane Unix day count; it gates the daily
+    /// update check and never carries a timestamp finer than a day.
+    #[test]
+    fn test_today_epoch_days_is_a_plausible_day_counter() {
+        let days = today_epoch_days();
+        // 2024-01-01 == 19723, 2100-01-01 == 47482.
+        assert!((19_000..=48_000).contains(&days), "implausible day {days}");
+        let recomputed = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs() / 86_400)
+            .unwrap_or(0);
+        assert!(days <= recomputed + 1 && recomputed <= days + 1);
+    }
 }

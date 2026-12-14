@@ -1,0 +1,396 @@
+# Kế hoạch Kiểm thử (Test Plan) — MeoMeo Desktop Pet
+
+Tài liệu này mô tả bộ kiểm thử tự động được bổ sung cho toàn bộ workspace MeoMeo: mỗi
+tính năng trong [`.ai-workflow/FEATURE_TREE.md`](../.ai-workflow/FEATURE_TREE.md) có một
+suite riêng, liệt kê đầy đủ từng test case và điều nó kiểm chứng.
+
+- **Tổng số test mới:** **198** (184 integration test + 14 in-crate test ở `meomeo-win`).
+- **Tổng số test toàn workspace hiện tại:** **354** (156 test gốc + 198 test mới).
+- **Tính chất thay đổi:** hoàn toàn *additive* — không sửa logic production, không xoá
+  hay đổi tên test cũ, không thêm dependency mới.
+
+---
+
+## 1. Cách chạy
+
+```powershell
+# Toàn bộ (khuyến nghị trước khi commit)
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+
+# Từng suite tính năng
+cargo test -p meomeo-core  --test f01_desk_keyboard
+cargo test -p meomeo-core  --test f02_roam_perch_laser
+cargo test -p meomeo-core  --test f03_audio_sync
+cargo test -p meomeo-core  --test f04_pomodoro
+cargo test -p meomeo-core  --test f05_config_skins_packs
+cargo test -p meomeo-core  --test f08_i18n
+cargo test -p meomeo-core  --test f10_privacy
+cargo test -p meomeo-render --test f06_render_props_chart
+cargo test -p meomeo-win                 # gồm F07 Settings UI + F09 hotkeys/updater
+```
+
+> **Lưu ý khi đọc kết quả trên Windows:** `cargo test` đôi khi thoát với mã `1` dù mọi
+> target đều in `test result: ok`. Hãy đánh giá theo từng dòng `test result:` và sự
+> xuất hiện của `FAILED`, không chỉ theo exit code.
+
+Thời gian chạy tham khảo (máy debug, `--workspace`): ~40 s; riêng target `meomeo-win`
+~30 s vì có kiểm tra vòng đời cửa sổ/GDI thật.
+
+---
+
+## 2. Ánh xạ suite ↔ cây tính năng
+
+Tên file test dùng đánh số riêng F01–F10 (theo *khu vực code*), không trùng hoàn toàn
+với đánh số F01–F10 của `FEATURE_TREE.md`. Bảng dưới là cầu nối giữa hai cách đánh số:
+
+| Suite (file test) | Crate | Phủ nhóm tính năng trong `FEATURE_TREE.md` |
+| :--- | :--- | :--- |
+| `f01_desk_keyboard` | `meomeo-core` | **F01** Desk Mode: raw input, keycap/popup, KPM/Turbo, vuốt ve |
+| `f02_roam_perch_laser` | `meomeo-core` | **F02** Roam Mode: nhảy xuống/dạo/đậu cửa sổ/laser |
+| `f03_audio_sync` | `meomeo-core` | **F03** Smart Audio Sync: beat, BPM, sensitivity |
+| `f04_pomodoro` | `meomeo-core` | **F04** Pomodoro + thống kê 7 ngày, streak |
+| `f05_config_skins_packs` | `meomeo-core` | **F09.1–F09.3** config/sanitize/migration + **F05.2–F05.4** skin/palette/frame pack |
+| `f06_render_props_chart` | `meomeo-render` | **F05.1–F05.6** sprite/bubble/đồ thị/chart PNG & scale |
+| `f07_*` (trong `settings_ui/tests.rs`) | `meomeo-win` | **F06.1–F06.4** Settings UI, preview, thông báo lỗi skin |
+| `f08_i18n` | `meomeo-core` | **i18n** Vi/En dùng xuyên suốt F01–F09 |
+| `f09_*` (trong `hotkeys.rs`, `updater.rs`) | `meomeo-win` | **F07** Global Hotkeys, **F09.4** Auto-update |
+| `f10_privacy` | `meomeo-core` | **A.2 Auth & Privacy** — không mạng, không dấu vết máy |
+
+`meomeo-win` là crate **binary-only** (không có `lib.rs`), nên test của nó nằm trong
+`#[cfg(test)] mod tests` của từng module thay vì `crates/meomeo-win/tests/`.
+
+---
+
+## 3. Chi tiết từng suite
+
+### 3.1. `f01_desk_keyboard` — Desk Mode: bàn phím, keycap, KPM, vuốt ve
+
+**File:** `crates/meomeo-core/tests/f01_desk_keyboard.rs` — **31 test**
+**Nguồn:** `input.rs` (`PhysicalKey`, `KeycapSpec`, `PawZone`, `KpmTracker`,
+`PettingDetector`, `InputSnapshot`), `brain.rs` (turbo typing, paw depth).
+
+| # | Test | Kiểm chứng |
+| :-- | :--- | :--- |
+| 1 | `layout_keycaps_never_overlap_within_a_row` | Không có hai keycap nào chồng lấn trong cùng hàng (kể cả cap rộng như `Space`, `Shift`). |
+| 2 | `layout_rows_are_normalized_and_cover_the_full_keyboard_width` | 5 hàng (14/14/13/13/9) chuẩn hoá `u_x`/`u_w` về `[0,1]` và phủ kín bề ngang bàn phím. |
+| 3 | `keycap_centres_stay_inside_the_desk_canvas` | Mọi tâm keycap nằm trong canvas Desk 360×320 sau khi chiếu. |
+| 4 | `desk_projection_is_rotated_180_degrees` | Phép chiếu Desk lật 180° đúng như bàn phím nhìn từ phía mèo. |
+| 5 | `space_is_one_wide_cap_in_the_centre_zone` | `Space` là **một** cap rộng 6.25u duy nhất, thuộc vùng `Center`. |
+| 6 | `paw_zones_band_the_keyboard_from_outer_to_inner` | 5 vùng tay xếp đúng thứ tự `LeftOuter → LeftInner → Center → RightInner → RightOuter`. |
+| 7 | `paw_zones_match_the_documented_hand_map` | Bản đồ tay đúng tài liệu (mỗi vùng gồm các phím kỳ vọng). |
+| 8 | `only_physical_modifier_keys_are_flagged_as_modifiers` | Chỉ Ctrl/Alt/Shift/Win được đánh dấu modifier, không có phím thường lọt vào. |
+| 9 | `raw_scancodes_decode_to_the_expected_physical_keys` | Bảng scancode Set-1 → `PhysicalKey` ánh xạ đúng cho các phím đại diện (chữ, số, dấu, F-key, phím điều hướng). |
+| 10 | `vk_fallback_handles_keyboards_without_scancodes` | Fallback VK (bàn phím không gửi scancode) vẫn decode đúng. |
+| 11 | `extra_keys_are_redirected_onto_drawn_keycaps` | Phím không được vẽ (num pad, media…) được quy về keycap gần nhất thay vì biến mất. |
+| 12 | `a_keystroke_opens_one_popup_at_the_keycap_centre` | Một lần gõ mở đúng một popup, toạ độ tâm trùng tâm keycap. |
+| 13 | `popups_expire_after_065_seconds` | Popup tự tắt sau 0.65 s. |
+| 14 | `popups_are_capped_at_six_so_fast_typing_cannot_flood_the_screen` | Gõ nhanh liên tục không bao giờ vượt quá 6 popup. |
+| 15 | `holding_a_modifier_then_a_letter_merges_into_one_chord_popup` | Giữ modifier rồi gõ phím → gộp thành **một** popup tổ hợp `CTRL+K` thay vì hai popup rời. |
+| 16 | `stacked_modifiers_show_the_full_prefix` | Nhiều modifier cùng lúc hiển thị đủ tiền tố theo thứ tự chuẩn. |
+| 17 | `repeated_keydown_without_keyup_is_not_a_new_keystroke` | Auto-repeat của OS (keydown lặp) không tính là phím mới. |
+| 18 | `stuck_modifiers_are_released_by_the_timeout` | Modifier "kẹt" (mất sự kiện keyup) được nhả sau `MODIFIER_STUCK_TIMEOUT_SECS = 2.5 s`. |
+| 19 | `kpm_counts_presses_inside_the_rolling_minute` | KPM đếm đúng số lần nhấn trong cửa sổ trượt 60 s. |
+| 20 | `kpm_buckets_age_out_one_second_at_a_time` | Bucket KPM già đi theo từng giây và bị loại khỏi tổng. |
+| 21 | `snapshot_exposes_input_and_clears_per_tick_state` | `InputSnapshot` trả state trong tick hiện tại rồi tự xoá phần "một lần" cho tick sau. |
+| 22 | `held_paw_depth_follows_the_most_recent_key_of_each_hand` | Độ sâu bàn tay mỗi bên bám theo phím gần nhất của tay đó (hai tay độc lập). |
+| 23 | `unmapped_keys_still_wake_the_cat_and_stroke_the_centre` | Phím không map được vẫn đánh thức mèo và tính vào nhịp gõ giữa bàn phím. |
+| 24 | `mouse_buttons_only_wake_the_cat_on_press` | Chuột chỉ đánh thức lúc nhấn, không đánh thức khi nhả. |
+| 25 | `petting_needs_a_full_140px_stroke_before_reacting` | Vuốt ve chỉ kích hoạt khi tích luỹ đủ 140 px trong hitbox đầu. |
+| 26 | `heart_is_rate_limited_but_the_pose_stays_petted` | Bong bóng `Heart` bị giới hạn tần suất nhưng pose "được vuốt" vẫn giữ. |
+| 27 | `stopping_the_stroke_lets_the_pet_reaction_fade` | Ngừng vuốt → phản ứng mờ dần rồi về idle. |
+| 28 | `fast_cursor_shakes_do_not_count_as_petting` | Lắc chuột nhanh (> 1400 px/s) không tính là vuốt ve. |
+| 29 | `slow_drags_and_outside_hitbox_do_not_count_as_petting` | Di chuyển quá chậm (< 60 px/s) hoặc ngoài hitbox không kích hoạt. |
+| 30 | `disabling_petting_stops_the_reaction_immediately` | Tắt `petting_enabled` dừng phản ứng ngay lập tức. |
+| 31 | `diagonal_strokes_use_euclidean_distance` | Vuốt chéo dùng khoảng cách Euclid (không phải tổng |dx|+|dy|). |
+
+### 3.2. `f02_roam_perch_laser` — Roam Mode, đậu cửa sổ, laser
+
+**File:** `crates/meomeo-core/tests/f02_roam_perch_laser.rs` — **34 test**
+**Nguồn:** `brain.rs` (`Rect`, `clamp_window_pos`, leaving arc, auto-roam, laser chase,
+perch sync), hằng số canvas/zone.
+
+| # | Test | Kiểm chứng |
+| :-- | :--- | :--- |
+| 1 | `rect_center_is_the_midpoint_of_the_rectangle` | `Rect::center()` trả trung điểm chính xác. |
+| 2 | `clamp_window_pos_keeps_the_window_fully_inside_the_work_area` | Cửa sổ luôn nằm trọn trong work area sau khi clamp. |
+| 3 | `clamp_window_pos_supports_negative_monitor_origins` | Hỗ trợ màn hình phụ có gốc toạ độ âm. |
+| 4 | `clamp_window_pos_pins_to_the_origin_when_the_window_is_larger_than_the_area` | Cửa sổ lớn hơn vùng làm việc bị ghim về gốc. |
+| 5 | `clamp_window_pos_treats_a_zero_sized_window_as_one_pixel` | Kích thước 0 được xử lý như 1 px (không chia cho 0, không panic). |
+| 6 | `send_roaming_moves_the_cat_into_the_roam_window` | Lệnh roam chuyển mèo sang cửa sổ Roam 200×200. |
+| 7 | `the_leaving_arc_lifts_the_cat_above_its_straight_path` | Cú nhảy xuống bàn có vòng cung nâng lên trên đường thẳng nối. |
+| 8 | `the_cat_lands_inside_the_work_area_after_hopping_off_the_desk` | Điểm hạ cánh luôn nằm trong work area. |
+| 9 | `send_roaming_is_a_no_op_while_already_away` | Gọi roam khi đã ở ngoài là no-op (không reset vị trí). |
+| 10 | `auto_roam_waits_for_the_configured_idle_minutes` | Tự roam chỉ sau đúng `idle_minutes`. |
+| 11 | `idle_minutes_zero_disables_automatic_roaming` | `idle_minutes = 0` tắt hoàn toàn auto-roam. |
+| 12 | `suppress_auto_roam_keeps_a_focusing_cat_at_the_desk` | Khi Pomodoro đang Focus, mèo không tự bỏ bàn. |
+| 13 | `taskbar_roam_zone_lands_on_the_bottom_edge` | Roam zone "taskbar" hạ cánh ở mép dưới màn hình. |
+| 14 | `wake_input_runs_the_cat_home_to_the_desk` | Có input bàn phím/chuột → mèo chạy về bàn. |
+| 15 | `call_back_aborts_the_leaving_hop` | Gọi về giữa lúc đang nhảy xuống thì huỷ cú nhảy. |
+| 16 | `home_position_is_restored_after_a_full_round_trip` | Đi rồi về thì toạ độ Desk khôi phục đúng. |
+| 17 | `walk_moves_toward_the_target_at_ninety_five_pixels_per_second` | Tốc độ đi bộ đúng `ROAM_WALK_SPEED_PX_S = 95`. |
+| 18 | `walking_facing_follows_the_target` | Hướng mặt (`Facing`) lật theo hướng mục tiêu. |
+| 19 | `idle_roam_actions_do_not_drift` | Các pose idle khi roam không tự trôi vị trí theo thời gian. |
+| 20 | `drag_roam_clamps_to_the_work_area` | Kéo thả mèo bị clamp trong work area. |
+| 21 | `drag_roam_pins_to_the_taskbar_edge` | Thả gần taskbar thì dính vào mép. |
+| 22 | `ending_a_drag_hands_control_back_to_the_brain` | Kết thúc kéo trả quyền điều khiển về state machine. |
+| 23 | `suppress_roam_wake_ignores_input_for_the_grace_window` | Trong "grace window" sau khi roam, input không gọi mèo về. |
+| 24 | `input_right_after_being_sent_roaming_does_not_recall_the_cat` | Input ngay sau lệnh roam không kéo mèo về tức thì. |
+| 25 | `laser_pointer_pulls_the_cat_out_of_the_desk` | Bật laser kéo mèo rời bàn. |
+| 26 | `laser_pointer_off_settles_the_cat_without_waking` | Tắt laser để mèo ổn định lại mà không bị coi là "bị đánh thức". |
+| 27 | `laser_chase_ignores_wake_input` | Đang đuổi laser thì input không chen ngang gọi về. |
+| 28 | `the_cat_pounces_when_the_laser_comes_close` | Laser tới gần `POUNCE_TRIGGER_DIST_PX = 55` thì mèo vồ. |
+| 29 | `pounce_cooldown_prevents_immediate_repeats` | Cooldown `1.2 s` chặn vồ liên tiếp. |
+| 30 | `perch_sync_keeps_a_cat_on_a_still_valid_window` | Cửa sổ đích còn hợp lệ → mèo giữ nguyên chỗ đậu. |
+| 31 | `perch_sync_drops_a_cat_whose_window_disappeared` | Cửa sổ đóng → mèo rời chỗ đậu. |
+| 32 | `syncing_a_different_perch_set_releases_the_old_window` | Đổi tập cửa sổ → nhả cửa sổ cũ. |
+| 33 | `disabling_window_perching_takes_the_cat_off_its_perch` | Tắt `roam_window_perching` gỡ mèo khỏi perch. |
+| 34 | `narrow_windows_are_not_used_as_perches` | Cửa sổ quá hẹp không được dùng làm chỗ đậu. |
+
+### 3.3. `f03_audio_sync` — Đồng bộ nhạc (beat/BPM/sensitivity)
+
+**File:** `crates/meomeo-core/tests/f03_audio_sync.rs` — **12 test**
+**Nguồn:** `audio.rs` (`AudioReactiveState`, `AudioSourceKind`, envelope tau 0.060/0.180,
+dải BPM 75–165).
+
+| # | Test | Kiểm chứng |
+| :-- | :--- | :--- |
+| 1 | `output_defaults_to_silence_at_the_fallback_tempo` | Trạng thái mặc định = im lặng + BPM fallback `110`. |
+| 2 | `telemetry_defaults_to_inactive` | `AudioTelemetry` mặc định không hoạt động. ⚠️ *Đây là type dữ liệu cục bộ, không phải telemetry mạng — xem F10.* |
+| 3 | `source_kind_decodes_the_persisted_integers` | `AudioSourceKind` decode đúng `0/1/2` từ config đã lưu. |
+| 4 | `a_constant_loud_signal_builds_energy_without_fake_beats` | Tín hiệu to đều → năng lượng tăng nhưng **không** sinh beat giả. |
+| 5 | `pulses_are_detected_as_beats_and_reported_as_a_tempo` | Chuỗi xung đúng nhịp → nhận beat và ước lượng BPM. |
+| 6 | `bpm_estimate_never_leaves_the_supported_range` | BPM luôn kẹp trong `[75, 165]`. |
+| 7 | `silence_pulls_every_reactive_field_back_to_idle` | Im lặng kéo mọi trường phản ứng về 0/idle. |
+| 8 | `out_of_range_peak_levels_are_clamped` | Peak level ngoài `[0,1]` bị kẹp. |
+| 9 | `non_finite_inputs_are_ignored_instead_of_poisoning_the_state` | `NaN`/`inf` bị bỏ qua, không làm hỏng state. |
+| 10 | `oversized_timesteps_are_clamped_to_one_hundred_milliseconds` | `dt` lớn bị kẹp về 100 ms (chống nhảy cóc khi app bị treo). |
+| 11 | `higher_sensitivity_reacts_at_least_as_strongly` | `High` phản ứng mạnh ≥ `Low` với cùng input. |
+| 12 | `beat_pulse_spikes_then_decays_between_beats` | Xung beat tăng vọt rồi tắt dần giữa hai beat. |
+
+### 3.4. `f04_pomodoro` — Pomodoro & thống kê 7 ngày
+
+**File:** `crates/meomeo-core/tests/f04_pomodoro.rs` — **28 test**
+**Nguồn:** `pomodoro.rs` (date math, `PomodoroTimer`, `PomodoroHud`, `PomodoroChartBar`).
+
+| # | Test | Kiểm chứng |
+| :-- | :--- | :--- |
+| 1 | `ymd_conversion_round_trips` | `parse_ymd_to_days` ↔ `days_to_ymd` khứ hồi chính xác. |
+| 2 | `epoch_and_neighbouring_days_are_anchored` | Mốc ngày và các ngày kề đúng. |
+| 3 | `leap_year_rules_are_respected` | Quy tắc năm nhuận (29/02). |
+| 4 | `invalid_dates_are_rejected_instead_of_guessed` | Ngày sai (`2024-02-31`, rỗng…) bị từ chối, không đoán bừa. |
+| 5 | `weekday_indices_match_known_anchors` | `weekday_from_days` khớp mốc thứ đã biết (`(days+3) mod 7`). |
+| 6 | `seven_day_bars_end_on_today_and_leave_gaps_empty` | 7 cột kết thúc ở hôm nay, ngày thiếu = 0. |
+| 7 | `seven_day_bars_survive_an_unparsable_today` | `today` không parse được vẫn trả mảng 7 phần tử hợp lệ. |
+| 8 | `seven_day_bars_handle_a_month_boundary` | Băng qua ranh giới tháng vẫn đúng thứ tự ngày. |
+| 9 | `streak_line_is_formatted_for_both_languages` | Chuỗi streak định dạng đúng cho Vi và En. |
+| 10 | `presets_report_their_durations` | `Classic/DeepWork/Sprint` = (25,5,15)/(50,10,20)/(15,3,10). |
+| 11 | `preset_lookup_matches_the_configured_durations` | Tra preset theo bộ thời lượng cấu hình đúng. |
+| 12 | `the_timer_starts_off_and_hides_the_hud` | Mặc định `Off`, HUD ẩn. |
+| 13 | `start_enters_focus_and_the_hud_counts_down` | Start → `Focus`, HUD đếm lùi. |
+| 14 | `pause_freezes_the_countdown_and_resume_continues_it` | Pause đóng băng, resume chạy tiếp đúng chỗ. |
+| 15 | `completing_focus_moves_to_a_short_break_and_reports_it` | Hết Focus → ShortBreak + phát event. |
+| 16 | `every_fourth_focus_leads_to_a_long_break_and_resets_the_cycle` | Phiên thứ 4 → LongBreak và reset chu kỳ. |
+| 17 | `auto_repeat_off_stops_the_timer_after_the_break` | `auto_repeat = false` dừng sau break. |
+| 18 | `skipping_focus_does_not_count_toward_the_cycle` | Skip Focus không tính vào chu kỳ 4 phiên. |
+| 19 | `skipping_from_off_is_a_no_op` | Skip khi đang Off không làm gì. |
+| 20 | `stop_clears_phase_state_and_hud` | Stop xoá phase + ẩn HUD. |
+| 21 | `bad_timesteps_never_advance_the_timer` | `dt` âm/NaN/0 không đẩy đồng hồ. |
+| 22 | `durations_are_clamped_when_syncing_from_config` | `sync_config` kẹp 1–120 / 1–60 / 1–90 / 1–12. |
+| 23 | `hud_labels_cover_every_phase` | Mọi phase đều có nhãn HUD. |
+| 24 | `tray_summary_reports_daily_totals_and_the_live_phase` | Tooltip tray gộp tổng trong ngày + phase đang chạy. |
+| 25 | `daily_counters_reset_when_the_date_rolls_over` | Sang ngày mới reset bộ đếm ngày. |
+| 26 | `today_counters_are_backfilled_into_an_empty_history` | Hôm nay được ghi bù vào history rỗng. |
+| 27 | `the_streak_breaks_after_a_missed_day` | Bỏ lỡ một ngày → streak về 0 (best streak giữ). |
+| 28 | `history_is_pruned_to_the_chart_window` | History cắt còn đúng cửa sổ 7 ngày của biểu đồ. |
+
+### 3.5. `f05_config_skins_packs` — Config, sanitize, skin, palette, frame pack
+
+**File:** `crates/meomeo-core/tests/f05_config_skins_packs.rs` — **39 test**
+**Nguồn:** `config.rs` (`Config`, `sanitize`, TOML round-trip, hotkey binding, `SkinId`,
+`validate_custom_skin_name`, `FramePackManifest`, `CustomPalette`, `MonitorGeometry`).
+
+| # | Test | Kiểm chứng |
+| :-- | :--- | :--- |
+| 1 | `sanitize_clamps_scale_and_opacity` | `scale` kẹp ≥ 0.6, `opacity` kẹp 0.4–1.0. |
+| 2 | `sanitize_clamps_every_bounded_range` | Mọi khoảng số (idle, KPM, nudge, pomodoro…) kẹp đúng cả cận dưới và trên. |
+| 3 | `sanitize_upgrades_a_legacy_schema_version` | `schema_version = 0` được nâng lên bản hiện tại, version tương lai giữ nguyên. |
+| 4 | `sanitize_normalizes_and_dedupes_hotkeys` | Hotkey được chuẩn hoá bit và loại bỏ tổ hợp trùng. |
+| 5 | `sanitize_clears_unsafe_paths` | `custom_skin`/`active_frame_pack` chứa `..` hoặc `/` bị xoá; tên hợp lệ được trim. |
+| 6 | `sanitize_repairs_the_history_list` | History: bỏ ngày rác, gộp trùng theo max, sắp xếp tăng dần. |
+| 7 | `sanitize_keeps_the_best_streak_at_least_as_high_as_the_current` | `best_streak ≥ current_streak` sau sanitize. |
+| 8 | `an_empty_document_yields_working_defaults` | TOML rỗng → `Config::default()` dùng được. |
+| 9 | `partial_documents_keep_the_missing_defaults` | File thiếu field vẫn giữ default cho field thiếu (`#[serde(default)]`). |
+| 10 | `unknown_fields_are_tolerated` | Field lạ (từ bản cũ/mới) không làm hỏng parse. |
+| 11 | `malformed_documents_surface_an_error` | TOML hỏng trả `Err`, không panic. |
+| 12 | `config_survives_a_toml_round_trip` | Serialize → parse lại giữ nguyên toàn bộ field đã set (so sánh từng field vì `Config` không có `PartialEq`). |
+| 13 | `hotkey_validation_rejects_unsafe_bindings` | Binding thiếu modifier / phím reserved bị coi là không hợp lệ. |
+| 14 | `hotkey_labels_are_human_readable` | Nhãn hotkey đọc được (`Ctrl+Shift+R`). |
+| 15 | `hotkey_normalization_masks_stray_bits` | Bit rác trong `modifiers` bị mask bằng `MOD_MASK`. |
+| 16 | `hotkey_config_set_get_and_duplicate_lookup` | `set`/`get`/tra trùng hoạt động đúng. |
+| 17 | `every_hotkey_action_round_trips_through_its_index` | `HotkeyAction::index()` ↔ `ALL[index]` khứ hồi cho cả 4 action. |
+| 18 | `skin_name_validation_covers_every_error_kind` | 8 loại `SkinNameError` đều có ca kiểm thử tương ứng. |
+| 19 | `skin_name_validation_accepts_and_trims_good_names` | Tên hợp lệ được chấp nhận và trim khoảng trắng. |
+| 20 | `skin_name_validation_enforces_the_custom_skin_cap` | Chặn vượt `MAX_CUSTOM_SKINS = 16`. |
+| 21 | `single_segment_safety_matrix` | Ma trận an toàn đường dẫn: chỉ 1 segment, chặn traversal (kể cả tiếng Việt/`.` ẩn). |
+| 22 | `pack_names_are_slugified_for_the_filesystem` | Tên pack được slug hoá an toàn cho filesystem. |
+| 23 | `pack_ids_are_made_unique_against_existing_ones` | ID pack mới không trùng ID đã có. |
+| 24 | `pack_name_validation_rejects_bad_input` | Tên pack rỗng/quá dài/ký tự lạ bị từ chối. |
+| 25 | `pack_manifest_reports_its_grid_shape` | Manifest báo đúng số ô lưới (desk/roam, smooth hay không). |
+| 26 | `pack_manifest_keeps_the_id_and_falls_back_to_it_as_a_name` | Thiếu `name` → dùng `id` làm tên hiển thị. |
+| 27 | `pack_manifest_filters_unsafe_and_excess_accessories` | Accessory lạ hoặc vượt `MAX_PACK_ACCESSORIES = 16` bị lọc. |
+| 28 | `pack_manifest_round_trips_through_toml` | Manifest serialize/parse khứ hồi. |
+| 29 | `pack_manifest_rejects_invalid_toml` | Manifest TOML hỏng trả `Err`. |
+| 30 | `accessory_lookup_mutates_the_right_mode` | Tra cứu accessory chỉ đụng đúng mode (Desk vs Roam). |
+| 31 | `custom_palette_round_trips_and_round_trips_through_toml` | Palette 7×RGB khứ hồi qua struct và qua TOML. |
+| 32 | `palette_colors_are_addressable_by_index` | Truy cập 7 màu theo index đúng thứ tự. |
+| 33 | `malformed_palettes_are_rejected` | Palette sai số màu/giá trị màu bị reject. |
+| 34 | `builtin_palettes_are_distinct_across_skins` | Các `SkinId` tích hợp có bảng màu phân biệt. |
+| 35 | `a_custom_palette_overrides_the_builtin_skin` | Custom palette ghi đè màu skin built-in. |
+| 36 | `static_accent_falls_back_to_a_light_blue_on_dark_eyes` | Accent tĩnh fallback xanh nhạt khi mắt tối. |
+| 37 | `topology_hash_is_stable_and_order_independent` | `hash_display_topology` ổn định, không phụ thuộc thứ tự màn hình. |
+| 38 | `art_prompt_spec_covers_each_mode` | `frame_pack_prompt_spec` mô tả đúng lưới cho cả Desk và Roam. |
+| 39 | `missing_skin_directories_load_as_empty` | Thiếu thư mục skin/pack → danh sách rỗng, không panic. |
+
+### 3.6. `f06_render_props_chart` — Renderer, sprite, chart, PNG, frame pack
+
+**File:** `crates/meomeo-render/tests/f06_render_props_chart.rs` — **26 test**
+**Nguồn:** `chart.rs`, `props.rs`, `sprites.rs`, `font.rs`, `frame_pack.rs`.
+
+| # | Test | Kiểm chứng |
+| :-- | :--- | :--- |
+| 1 | `chart_buffer_matches_the_requested_canvas` | Buffer BGRA dài đúng `w*h*4` theo canvas yêu cầu. |
+| 2 | `chart_layout_slots_stay_inside_the_canvas_and_in_order` | 7 slot bar nằm trong canvas và đúng thứ tự trái→phải. |
+| 3 | `chart_bars_grow_with_the_session_count` | Cột cao dần theo số session (đơn điệu). |
+| 4 | `chart_paints_white_panel_ink_border_and_bgra_bar_colours` | Màu đúng spec: nền panel trắng, ink `#141414`, today `[44,157,232]`, past `[62,122,38]`. |
+| 5 | `chart_is_deterministic_for_identical_input` | Cùng input → cùng pixel từng byte. |
+| 6 | `chart_day_labels_follow_the_language` | Nhãn thứ đổi theo `Lang::Vi/En`. |
+| 7 | `chart_can_skip_bitmap_labels_without_moving_the_bars` | Tắt nhãn không làm cột xê dịch. |
+| 8 | `chart_handles_degenerate_canvases` | Canvas `0×0`/1 px trả rỗng, không panic. |
+| 9 | `chart_agrees_with_the_core_7day_bar_builder` | Chart renderer khớp dữ liệu từ `build_pomodoro_7day_bars` của core. |
+| 10 | `every_desk_prop_has_a_unique_atlas_cell` | Mỗi `DeskProp` chiếm ô atlas riêng, không trùng. |
+| 11 | `every_head_accessory_maps_to_the_head_layer` | Mọi `HeadAccessory` map vào layer đầu (không lạc sang layer khác). |
+| 12 | `path_builders_reject_degenerate_geometry` | Path builder từ chối toạ độ suy biến (không panic). |
+| 13 | `bubbles_draw_ink_only_when_requested` | Bubble chỉ vẽ nét chữ khi được bật, nếu không thì chỉ nền. |
+| 14 | `text_width_is_linear_in_glyphs_and_pixel_size` | Bề rộng text (font bitmap 5×7) tuyến tính theo số glyph và cỡ pixel. |
+| 15 | `continuation_glyph_renders_text_inside_the_pixmap` | Glyph `…` vẽ được trong pixmap (không tràn biên). |
+| 16 | `png_round_trip_preserves_every_pixel` | Decode → encode lại giữ nguyên từng pixel. |
+| 17 | `png_decoder_and_encoder_reject_invalid_input` | PNG rác/dung lượng sai bị từ chối (giới hạn `MAX_FRAME_PNG_BYTES`, `MAX_FRAME_PNG_DIM`). |
+| 18 | `nearest_scaling_keeps_flat_colours_and_handles_empty_input` | Scale nearest giữ màu phẳng; input rỗng trả rỗng. |
+| 19 | `cutting_and_recomposing_a_sheet_is_lossless` | Cắt ô rồi ghép lại sheet không mất pixel. |
+| 20 | `cell_visibility_tracks_the_alpha_channel` | Ô được coi là "có hình" theo alpha, không theo RGB. |
+| 21 | `premultiply_layer_scales_colour_by_alpha` | Premultiply nhân màu theo alpha đúng công thức. |
+| 22 | `template_grids_match_the_pack_geometry` | Lưới template khớp hình học pack (Desk 5×5, Roam 6×4, smooth thêm hàng). |
+| 23 | `pack_prompt_spec_describes_the_same_grids` | Spec prompt cho AI vẽ khớp cùng lưới. |
+| 24 | `pack_cell_selection_prefers_the_pose_cell_when_present` | Chọn ô theo pose ưu tiên ô chuyên biệt nếu có. |
+| 25 | `smooth_packs_use_the_extra_intermediate_row` | Pack `desk_smooth` dùng thêm hàng trung gian. |
+| 26 | `roam_poses_map_into_the_6x4_atlas` | Mọi pose Roam map vào atlas 6×4. |
+
+### 3.7. F07 — Settings UI (in-crate, `meomeo-win`)
+
+**File:** `crates/meomeo-win/src/settings_ui/tests.rs` — **5 test mới** (nối tiếp các test
+vòng đời/GDI đã có).
+
+| # | Test | Kiểm chứng |
+| :-- | :--- | :--- |
+| 1 | `test_spec_preview_is_opaque_and_deterministic` | Preview trong Settings là ảnh BGRA 360×320, **không** có pixel trong suốt, và render lặp lại cho cùng kết quả. |
+| 2 | `test_spec_preview_reacts_to_palette_skin_and_flip` | Đổi palette override / skin / `desk_flip_horizontal` đều làm pixel preview thay đổi. |
+| 3 | `test_preview_visual_key_tracks_every_visual_input` | `PreviewVisualKey` băm **mọi** input thị giác (skin, palette, pose, prop, accessory, flip…) — đổi bất kỳ thành phần nào cũng ra key khác. |
+| 4 | `test_skin_name_errors_have_distinct_localized_messages` | 7 thông báo lỗi tên skin khác nhau, có bản Vi và En, không chuỗi nào rỗng. |
+| 5 | `test_active_pack_is_smooth_follows_the_manifest` | `active_pack_is_smooth` trả đúng theo manifest đang active (kể cả pack không tồn tại). |
+
+### 3.8. `f08_i18n` — Đa ngôn ngữ Vi/En
+
+**File:** `crates/meomeo-core/tests/f08_i18n.rs` — **9 test**
+**Nguồn:** `i18n.rs` (241 `Key`, `Lang`, `t()`, `weekday_short()`).
+
+| # | Test | Kiểm chứng |
+| :-- | :--- | :--- |
+| 1 | `every_key_is_listed_exactly_once` | Liệt kê `Key` qua `match` exhaustive — không thiếu, không lặp. |
+| 2 | `every_key_has_text_in_both_languages` | Cả 241 key đều có chuỗi khác rỗng ở Vi và En. |
+| 3 | `vietnamese_strings_are_actually_translated` | Chỉ 13/241 cặp Vi == En được phép (danh sách cho phép tường minh). |
+| 4 | `vietnamese_copy_uses_vietnamese_characters` | Chuỗi Vi có dấu tiếng Việt (không phải ASCII hoá). |
+| 5 | `no_string_uses_unresolved_placeholders` | Không lọt `TODO`, `{}` chưa điền, `\u{...}` thô. |
+| 6 | `lookups_are_pure_and_stable` | `t()` là hàm thuần: gọi lặp lại cho cùng kết quả (không đọc state). |
+| 7 | `weekday_labels_cover_the_whole_week` | `weekday_short` phủ đủ 7 thứ ở cả hai ngôn ngữ, có nhãn ngắn gọn. |
+| 8 | `language_persists_as_lowercase_strings` | `Lang` serialize thành `"vi"`/`"en"` lowercase đúng như file config cũ. |
+| 9 | `language_round_trips_through_the_config_file` | `Lang` khứ hồi qua TOML của `Config`. |
+
+### 3.9. F09 — Global Hotkeys & Auto-update (in-crate, `meomeo-win`)
+
+**Hotkeys** — `crates/meomeo-win/src/hotkeys.rs` — **4 test**
+
+| # | Test | Kiểm chứng |
+| :-- | :--- | :--- |
+| 1 | `test_hotkey_ids_round_trip_for_every_action` | `hotkey_id_for_action` ↔ `action_for_hotkey_id` khứ hồi cho cả 4 action và ID lạ trả `None`. |
+| 2 | `test_to_win32_mods_maps_every_modifier_bit` | `MOD_ALT/CTRL/SHIFT/WIN` → đúng bit `HOT_KEY_MODIFIERS` của Win32. |
+| 3 | `test_slots_to_config_copies_each_slot` | `slots_to_config` chép đúng từng slot vào `HotkeyConfig` theo đúng action. |
+| 4 | `test_current_effective_starts_unbound` | Trạng thái ban đầu chưa đăng ký phím nào (không giữ hotkey toàn cục thật trong test). |
+
+**Auto-update** — `crates/meomeo-win/src/updater.rs` — **5 test mới**
+
+| # | Test | Kiểm chứng |
+| :-- | :--- | :--- |
+| 5 | `test_hex_lower_formats_like_a_sha256_digest` | `hex_lower` sinh chuỗi 64 ký tự hex thường (định dạng SHA-256). |
+| 6 | `test_update_download_asset_name_is_the_windows_build` | Tên asset tải về đúng `MeoMeo-Windows-x64.exe`. |
+| 7 | `test_user_agent_never_leaks_machine_identity` | `User-Agent` chỉ là `MeoMeo/<version>`, không chứa username/máy. |
+| 8 | `test_updater_contacts_only_the_project_release_api` | Quét source `updater.rs`: **đúng 1** URL GitHub Releases, không có HTTP thường. |
+| 9 | `test_today_epoch_days_is_a_plausible_day_counter` | `today_epoch_days()` nằm trong khoảng hợp lý (dùng cho "kiểm tra cập nhật mỗi N ngày"). |
+
+### 3.10. `f10_privacy` — Không mạng, không dấu vết máy
+
+**File:** `crates/meomeo-core/tests/f10_privacy.rs` — **5 test**
+**Phạm vi:** toàn bộ 9 file `meomeo-core/src/*.rs` (nhúng bằng `include_str!`).
+
+| # | Test | Kiểm chứng |
+| :-- | :--- | :--- |
+| 1 | `core_crate_contains_no_network_or_tracking_code` | Không có `http://`, `https://`, `TcpStream`, `UdpSocket`, `ureq::`, `reqwest::`, `WinHttp`, `getaddrinfo`, MAC/IP. Token được ghép lúc runtime để chính file test không tự chứa URL. |
+| 2 | `default_config_never_stores_machine_identity` | Config mặc định sau serialize không chứa `USERNAME`/`USERPROFILE`/`COMPUTERNAME`/`HOSTNAME`/`APPDATA`, không chứa đường dẫn tuyệt đối kiểu `C:\` hay `/home/`. |
+| 3 | `config_keys_are_user_facing_settings_only` | Duyệt đệ quy mọi key TOML (≥ 40 key) và chặn các key nhạy cảm (`username`, `hostname`, `uuid`, `email`, `account`, `telemetry`, `endpoint`, `password`, `token`, `fingerprint`…). |
+| 4 | `hostile_paths_never_reach_the_serialized_config` | Nạp `custom_skin`/`active_frame_pack` là đường dẫn độc hại → sau `sanitize()` file TOML không còn `\`, `/`, `..`; reload về `None`. |
+| 5 | `pomodoro_history_stores_only_dates_and_counts` | Mỗi bản ghi history chỉ có đúng 3 key `date`/`sessions`/`focus_minutes`; `date` đúng định dạng `YYYY-MM-DD`; hai bộ đếm là số nguyên. |
+
+---
+
+## 4. Nguyên tắc & giới hạn của bộ test
+
+- **Chỉ dùng API public** của `meomeo-core`/`meomeo-render` trong `tests/`; không sửa
+  visibility hay thêm `pub` chỉ để test.
+- **Không làm gì ảnh hưởng hệ thống thật:**
+  - Không gọi `RegisterHotKey` (sẽ chiếm hotkey của người dùng) — chỉ test hàm mapping thuần.
+  - Không gọi GitHub API thật; test updater chỉ kiểm tra hằng số/định dạng/URL trong source.
+  - Không đọc/ghi `%APPDATA%` thật: mọi test config dùng chuỗi TOML trong RAM.
+  - Các test Win32 cũ (vòng đời HWND/GDI) vẫn giữ nguyên và đã kiểm tra **0 rò rỉ GDI**.
+- **Không nhân bản** test đã có sẵn trong crate (chart bounds, frame-pack decode/scale,
+  palette cache, flip, keyboard strip, paw mirror, tray id mapping, settings lifecycle…).
+- **Test phải nhanh và tất định:** toàn bộ suite mới chạy < 2 s (trừ nhóm Win32 lifecycle
+  ~30 s vốn có); mọi test dùng seed/thời gian giả lập, không `sleep`.
+- **Ràng buộc của crate test:**
+  - `meomeo-core`/`meomeo-render` có `lib.rs` → dùng được `crates/*/tests/*.rs`.
+  - `meomeo-win` là **binary-only** (`[[bin]] meomeo`, không `lib`) → test phải nằm
+    trong `#[cfg(test)]` của module.
+  - `Config` không có `PartialEq` → so sánh từng field; `PreviewVisualKey` không có
+    `Debug` → dùng helper so sánh `PartialEq` thay vì `assert_eq!`.
+
+## 5. Ma trận phủ (tóm tắt)
+
+| Suite | Số test | Crate | Trạng thái |
+| :--- | --: | :--- | :--- |
+| `f01_desk_keyboard` | 31 | `meomeo-core` | ✅ xanh |
+| `f02_roam_perch_laser` | 34 | `meomeo-core` | ✅ xanh |
+| `f03_audio_sync` | 12 | `meomeo-core` | ✅ xanh |
+| `f04_pomodoro` | 28 | `meomeo-core` | ✅ xanh |
+| `f05_config_skins_packs` | 39 | `meomeo-core` | ✅ xanh |
+| `f06_render_props_chart` | 26 | `meomeo-render` | ✅ xanh |
+| F07 Settings UI | 5 | `meomeo-win` | ✅ xanh |
+| `f08_i18n` | 9 | `meomeo-core` | ✅ xanh |
+| F09 Hotkeys | 4 | `meomeo-win` | ✅ xanh |
+| F09 Updater | 5 | `meomeo-win` | ✅ xanh |
+| `f10_privacy` | 5 | `meomeo-core` | ✅ xanh |
+| **Tổng test mới** | **198** | | ✅ |
+
+Kết quả `cargo test --workspace` gần nhất: `93 + 31 + 34 + 12 + 28 + 39 + 9 + 5`
+(`meomeo-core`), `29 + 26` (`meomeo-render`), `48` (`meomeo-win`) — **0 failed**.
+`cargo fmt --all -- --check` và `cargo clippy --workspace --all-targets -- -D warnings`
+đều sạch.
