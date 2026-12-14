@@ -1,5 +1,6 @@
 pub mod chart;
 pub mod font;
+pub mod frame_pack;
 pub mod props;
 pub mod sprites;
 
@@ -7,13 +8,19 @@ use meomeo_core::brain::{DESK_CANVAS_H, DESK_CANVAS_W, ROAM_CANVAS_H, ROAM_CANVA
 use meomeo_core::pose::{DeskSubPose, Facing, LeftPawMode, RightPawMode, RoamSubPose, ViewMode};
 use meomeo_core::{
     BubbleKind, CustomPalette, DeskProp, HeadAccessory, KeyPopup, KeyboardState, KeyboardTheme,
-    PomodoroHud, PomodoroPhase, Pose, RgbLedMode, SkinId,
+    PomodoroHud, PomodoroPhase, Pose, RgbLedMode, SkinId, DESK_PACK_AWAY_CELL, DESK_PACK_COLS,
+    ROAM_PACK_COLS, ROAM_PACK_ROWS,
 };
 use tiny_skia::{Color, Paint, Pixmap, Transform};
 
 pub use chart::{
     render_pomodoro_chart_bgra, render_pomodoro_chart_bgra_with_layout, PomodoroBarSlot,
     PomodoroChartLayout,
+};
+pub use frame_pack::{
+    cell_has_visible_pixels, compose_cells_into_sheet, cut_sheet_into_cells,
+    decode_and_normalize_png, decode_png_rgba, encode_rgba_png, generate_template_grid_png,
+    premultiply_layer, scale_rgba_nearest, LoadedFrameLayer, LoadedFramePack, MAX_FRAME_PNG_BYTES,
 };
 use props::{draw_bubble, rounded_rect_path};
 use sprites::{
@@ -24,8 +31,8 @@ use sprites::{
     ROAM_CELL_W, ROAM_ZOOM,
 };
 pub use sprites::{
-    desk_prop_meta, head_accessory_meta, skin_static_accent, AccessoryLayer, DeskPropMeta,
-    HeadAccessoryMeta, SkinnedAtlasCache,
+    desk_prop_meta, head_accessory_meta, palette_for_skin, skin_static_accent, AccessoryLayer,
+    DeskPropMeta, HeadAccessoryMeta, SkinnedAtlasCache,
 };
 
 /// Maps a `Pose` to `(col, row)` inside the `6x4` v2 roam sprite sheet.
@@ -96,6 +103,7 @@ pub struct DeskRenderOpts {
     pub desk_prop: DeskProp,
     pub custom_palette: Option<CustomPalette>,
     pub pomodoro_hud: Option<PomodoroHud>,
+    pub frame_pack_hash: u64,
 }
 
 impl Default for DeskRenderOpts {
@@ -112,6 +120,7 @@ impl Default for DeskRenderOpts {
             desk_prop: DeskProp::None,
             custom_palette: None,
             pomodoro_hud: None,
+            frame_pack_hash: 0,
         }
     }
 }
@@ -153,6 +162,7 @@ pub struct DeskVisualKey {
     pub turbo_frame: u8,
     pub nudge_q: u8,
     pub rhythm_phase: u8,
+    pub frame_pack_hash: u64,
 }
 
 impl DeskVisualKey {
@@ -177,7 +187,15 @@ impl DeskVisualKey {
             DeskSubPose::ListeningMusic { beat_phase } => {
                 let (dx, dy) =
                     listening_head_offset(beat_phase, pose.audio_energy, pose.audio_beat_pulse);
-                (4, dx as i8, dy as i8, 0)
+                let s = beat_phase.sin();
+                let beat_step = if s.abs() < 0.45 {
+                    1
+                } else if s >= 0.0 {
+                    0
+                } else {
+                    2
+                };
+                (4, dx as i8, dy as i8, beat_step)
             }
             DeskSubPose::MorningStretch { elapsed_s } => {
                 (5, 0, 0, (elapsed_s * 20.0).round().clamp(0.0, 255.0) as u8)
@@ -282,6 +300,7 @@ impl DeskVisualKey {
             turbo_frame,
             nudge_q: (pose.nudge_pulse.clamp(0.0, 1.0) * 16.0).round() as u8,
             rhythm_phase,
+            frame_pack_hash: opts.frame_pack_hash,
         }
     }
 }
@@ -347,6 +366,7 @@ fn acquire_canvas(slot: &mut Option<Pixmap>, w: u32, h: u32) -> Option<&mut Pixm
 /// Stateful renderer that caches skin-swapped atlases and reuses scratch `Pixmap` buffers across frames.
 pub struct Renderer {
     atlas_cache: SkinnedAtlasCache,
+    active_frame_pack: Option<LoadedFramePack>,
     desk_native: Pixmap,
     desk_canvas: Option<Pixmap>,
     roam_cell: Pixmap,
@@ -363,6 +383,7 @@ impl Renderer {
     pub fn new() -> Self {
         Self {
             atlas_cache: SkinnedAtlasCache::new(),
+            active_frame_pack: None,
             desk_native: Pixmap::new(DESK_CELL_W, DESK_CELL_H).expect("desk native pixmap"),
             desk_canvas: None,
             roam_cell: Pixmap::new(ROAM_CELL_W, ROAM_CELL_H).expect("roam cell pixmap"),
@@ -372,6 +393,14 @@ impl Renderer {
 
     pub fn invalidate_atlas_cache(&mut self) {
         self.atlas_cache.invalidate();
+    }
+
+    pub fn set_frame_pack(&mut self, pack: Option<LoadedFramePack>) {
+        self.active_frame_pack = pack;
+    }
+
+    pub fn active_frame_pack_hash(&self) -> u64 {
+        self.active_frame_pack.as_ref().map_or(0, |p| p.state_hash)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -412,17 +441,105 @@ impl Renderer {
         opts: &DeskRenderOpts,
     ) -> Option<&Pixmap> {
         let (w, h) = checked_canvas_dims(DESK_CANVAS_W, DESK_CANVAS_H, pixel_scale)?;
+        let tf = Transform::from_scale(pixel_scale, pixel_scale);
+        let effective_pose = pose.for_desk_render(opts.desk_flip_horizontal);
+
+        // Chốt 2A & 3B: Full-scene Frame Pack Desk mode when pack provides desk.png
+        if let Some(pack) = self.active_frame_pack.as_ref() {
+            if let Some(desk_layer) = pack.desk.as_ref() {
+                let native = &mut self.desk_native;
+                native.data_mut().fill(0);
+                if draw_cat {
+                    let (col, row) = frame_pack::desk_pack_cell_for_pose(
+                        &effective_pose,
+                        desk_layer,
+                        pack.desk_smooth,
+                    );
+                    composite_premul_cell_onto(
+                        native,
+                        &desk_layer.premul_rgba,
+                        desk_layer.width,
+                        col,
+                        row,
+                        DESK_CELL_W,
+                        DESK_CELL_H,
+                        0,
+                        0,
+                        false,
+                        None,
+                    );
+                    for acc in &pack.desk_accessories {
+                        let is_sheet = acc.width >= DESK_CELL_W * DESK_PACK_COLS
+                            && acc.height >= DESK_CELL_H * (row + 1);
+                        let (ac, ar) = if is_sheet { (col, row) } else { (0, 0) };
+                        composite_premul_cell_onto(
+                            native,
+                            &acc.premul_rgba,
+                            acc.width,
+                            ac,
+                            ar,
+                            DESK_CELL_W,
+                            DESK_CELL_H,
+                            0,
+                            0,
+                            false,
+                            None,
+                        );
+                    }
+                } else if pack.has_desk_away {
+                    let away_col = (DESK_PACK_AWAY_CELL as u32) % DESK_PACK_COLS;
+                    let away_row = (DESK_PACK_AWAY_CELL as u32) / DESK_PACK_COLS;
+                    composite_premul_cell_onto(
+                        native,
+                        &desk_layer.premul_rgba,
+                        desk_layer.width,
+                        away_col,
+                        away_row,
+                        DESK_CELL_W,
+                        DESK_CELL_H,
+                        0,
+                        0,
+                        false,
+                        None,
+                    );
+                }
+                if opts.desk_flip_horizontal {
+                    flip_rgba_horizontal_in_place(native.data_mut(), DESK_CELL_W, DESK_CELL_H);
+                }
+
+                let pixmap = acquire_canvas(&mut self.desk_canvas, w, h)?;
+                let paint = tiny_skia::PixmapPaint {
+                    quality: tiny_skia::FilterQuality::Nearest,
+                    ..Default::default()
+                };
+                let draw_tf = tf.pre_translate(30.0, 64.0).pre_scale(DESK_ZOOM, DESK_ZOOM);
+                pixmap.draw_pixmap(0, 0, native.as_ref(), &paint, draw_tf, None);
+
+                if draw_cat {
+                    if opts.show_key_popups {
+                        draw_desk_key_popups(pixmap, popups, opts.desk_flip_horizontal, tf);
+                    }
+                    let bubble_anchor = desk_bubble_anchor(bubble, opts.desk_flip_horizontal);
+                    draw_bubble(pixmap, bubble, bubble_phase, bubble_anchor, tf);
+                }
+                if opts.show_kpm_badge {
+                    draw_kpm_badge(pixmap, opts.kpm, tf);
+                }
+                if let Some(ref hud) = opts.pomodoro_hud {
+                    draw_pomodoro_bar(pixmap, hud, tf);
+                }
+                return self.desk_canvas.as_ref();
+            }
+        }
+
         self.atlas_cache
             .ensure(skin, opts.custom_palette.as_ref(), opts.keyboard_theme);
 
-        let tf = Transform::from_scale(pixel_scale, pixel_scale);
         let custom_pal = opts.custom_palette.as_ref();
         let desk_sheet = desk_sheet();
         let desk_sheet_w = desk_sheet.width;
         let desk_cat_premul = self.atlas_cache.desk_premul();
         let desk_raw_premul = &desk_sheet.premul_rgba;
-
-        let effective_pose = pose.for_desk_render(opts.desk_flip_horizontal);
 
         let native = &mut self.desk_native;
         native.data_mut().fill(0);
@@ -708,16 +825,106 @@ impl Renderer {
         pixel_scale: f32,
     ) -> Option<&Pixmap> {
         let (w, h) = checked_canvas_dims(ROAM_CANVAS_W, ROAM_CANVAS_H, pixel_scale)?;
+        let tf = Transform::from_scale(pixel_scale, pixel_scale);
+        let flip_x = matches!(pose.view, ViewMode::Side(Facing::Left));
+        let (mut col, mut row) = roam_sprite_cell(pose);
+
+        if let Some(pack) = self.active_frame_pack.as_ref() {
+            if let Some(roam_layer) = pack.roam.as_ref() {
+                if !cell_has_visible_pixels(
+                    &roam_layer.premul_rgba,
+                    roam_layer.width,
+                    col,
+                    row,
+                    ROAM_CELL_W,
+                    ROAM_CELL_H,
+                ) {
+                    col = 4;
+                    row = 1;
+                }
+                let pixmap = acquire_canvas(&mut self.roam_canvas, w, h)?;
+                if !matches!(pose.roam_sub, RoamSubPose::Dragged) {
+                    let sw = match pose.roam_sub {
+                        RoamSubPose::Jump => 66.0,
+                        RoamSubPose::Pounce => 96.0 - 34.0 * pose.pounce_arc.clamp(0.0, 1.0),
+                        _ => 96.0,
+                    };
+                    draw_pixel_ground_shadow(pixmap, 100.0, 186.0, sw, tf);
+                }
+                let (dx, dy) = match pose.roam_sub {
+                    RoamSubPose::Jump => (0.0, -12.0),
+                    RoamSubPose::Pounce => {
+                        let arc = pose.pounce_arc.clamp(0.0, 1.0);
+                        let lean = if flip_x { -2.0 * arc } else { 2.0 * arc };
+                        (lean, -14.0 * arc)
+                    }
+                    _ => (0.0, 0.0),
+                };
+
+                self.roam_cell.data_mut().fill(0);
+                composite_premul_cell_onto(
+                    &mut self.roam_cell,
+                    &roam_layer.premul_rgba,
+                    roam_layer.width,
+                    col,
+                    row,
+                    ROAM_CELL_W,
+                    ROAM_CELL_H,
+                    0,
+                    0,
+                    false,
+                    None,
+                );
+                for acc in &pack.roam_accessories {
+                    let is_sheet = acc.width >= ROAM_CELL_W * ROAM_PACK_COLS
+                        && acc.height >= ROAM_CELL_H * ROAM_PACK_ROWS;
+                    let (ac, ar) = if is_sheet { (col, row) } else { (0, 0) };
+                    composite_premul_cell_onto(
+                        &mut self.roam_cell,
+                        &acc.premul_rgba,
+                        acc.width,
+                        ac,
+                        ar,
+                        ROAM_CELL_W,
+                        ROAM_CELL_H,
+                        0,
+                        0,
+                        false,
+                        None,
+                    );
+                }
+                if flip_x {
+                    flip_rgba_horizontal_in_place(
+                        self.roam_cell.data_mut(),
+                        ROAM_CELL_W,
+                        ROAM_CELL_H,
+                    );
+                }
+                let paint = tiny_skia::PixmapPaint {
+                    quality: tiny_skia::FilterQuality::Nearest,
+                    ..Default::default()
+                };
+                let draw_tf = tf
+                    .pre_translate(16.0 + dx, 4.0 + dy)
+                    .pre_scale(ROAM_ZOOM, ROAM_ZOOM);
+                pixmap.draw_pixmap(0, 0, self.roam_cell.as_ref(), &paint, draw_tf, None);
+
+                let bx = if flip_x { 68.0 } else { 132.0 };
+                let by = if matches!(pose.roam_sub, RoamSubPose::Loaf | RoamSubPose::Sleep) {
+                    84.0
+                } else {
+                    42.0
+                };
+                draw_bubble(pixmap, bubble, bubble_phase, (bx, by), tf);
+                return self.roam_canvas.as_ref();
+            }
+        }
+
         self.atlas_cache.ensure_roam(skin, custom_palette);
 
         let roam_sheet_w = roam_sheet().width;
         let roam_premul = self.atlas_cache.roam_premul();
         let pixmap = acquire_canvas(&mut self.roam_canvas, w, h)?;
-        let tf = Transform::from_scale(pixel_scale, pixel_scale);
-
-        let flip_x = matches!(pose.view, ViewMode::Side(Facing::Left));
-
-        let (col, row) = roam_sprite_cell(pose);
 
         if !matches!(pose.roam_sub, RoamSubPose::Dragged) {
             let sw = match pose.roam_sub {
@@ -1164,6 +1371,7 @@ pub fn rgba_to_bgra(src_rgba: &[u8], dst_bgra: &mut [u8]) {
 mod tests {
     use super::*;
     use meomeo_core::InputEvent;
+    use meomeo_core::DESK_PACK_ROWS;
 
     #[test]
     fn renderer_reuses_buffers_and_matches_free_functions() {
@@ -2401,5 +2609,264 @@ mod tests {
             true,
         );
         assert_ne!(key_music, key_drop);
+    }
+
+    #[test]
+    fn palette_for_skin_matches_master_colors_and_updates_atlas_cache() {
+        let skins = [
+            SkinId::Black,
+            SkinId::Orange,
+            SkinId::White,
+            SkinId::Grey,
+            SkinId::Tuxedo,
+            SkinId::Siamese,
+            SkinId::Calico,
+        ];
+        for sk in skins {
+            let pal = palette_for_skin(sk, None);
+            assert_eq!(pal.as_rgb_array().len(), 7);
+            let swapped_outline = sprites::swap_cat_pixel([14, 15, 20, 255], sk, None);
+            assert_eq!(
+                [swapped_outline[0], swapped_outline[1], swapped_outline[2]],
+                pal.outline
+            );
+            let swapped_eye = sprites::swap_cat_pixel([244, 188, 68, 255], sk, None);
+            assert_eq!(
+                [swapped_eye[0], swapped_eye[1], swapped_eye[2]],
+                pal.eye_bright
+            );
+        }
+
+        let mut custom = palette_for_skin(SkinId::Black, None);
+        let mut cache = SkinnedAtlasCache::new();
+        cache.ensure(SkinId::Black, Some(&custom), KeyboardTheme::Dark);
+        let before = cache.desk_premul().to_vec();
+        custom.set_color_at(2, [250, 40, 120]);
+        cache.ensure(SkinId::Black, Some(&custom), KeyboardTheme::Dark);
+        assert_ne!(before, cache.desk_premul());
+    }
+
+    #[test]
+    fn frame_pack_png_decode_scale_bomb_and_template_tests() {
+        // Valid 2x2 RGBA PNG -> scales cleanly to 150x120
+        let small_rgba = [
+            255u8, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 128,
+        ];
+        let small_png = encode_rgba_png(&small_rgba, 2, 2).expect("encode 2x2");
+        let norm = decode_and_normalize_png(&small_png, 150, 120).expect("normalize");
+        assert_eq!(norm.len(), 150 * 120 * 4);
+
+        // PNG decompression bomb guard: forge IHDR with huge width/height (8000x8000)
+        let mut bomb = small_png.clone();
+        bomb[16..20].copy_from_slice(&8000u32.to_be_bytes());
+        bomb[20..24].copy_from_slice(&8000u32.to_be_bytes());
+        assert!(decode_and_normalize_png(&bomb, 150, 120).is_err());
+        assert!(decode_and_normalize_png(&[1, 2, 3, 4], 150, 120).is_err());
+
+        // Cut & compose sheet roundtrip (standard 5x3 & smooth 5x4)
+        let tpl_desk = generate_template_grid_png(meomeo_core::FramePackMode::Desk, false);
+        let (tw, th, trgba) = decode_png_rgba(&tpl_desk).expect("decode desk template");
+        assert_eq!(
+            (tw, th),
+            (DESK_CELL_W * DESK_PACK_COLS, DESK_CELL_H * DESK_PACK_ROWS)
+        );
+        let tpl_smooth = generate_template_grid_png(meomeo_core::FramePackMode::Desk, true);
+        let (sw, sh, _) = decode_png_rgba(&tpl_smooth).expect("decode smooth template");
+        assert_eq!(
+            (sw, sh),
+            (
+                DESK_CELL_W * DESK_PACK_COLS,
+                DESK_CELL_H * meomeo_core::DESK_PACK_SMOOTH_ROWS
+            )
+        );
+        let cells = cut_sheet_into_cells(
+            &trgba,
+            tw,
+            th,
+            DESK_PACK_COLS,
+            DESK_PACK_ROWS,
+            DESK_CELL_W,
+            DESK_CELL_H,
+        );
+        assert_eq!(cells.len(), 15);
+        let recomposed = compose_cells_into_sheet(
+            &cells,
+            DESK_PACK_COLS,
+            DESK_PACK_ROWS,
+            DESK_CELL_W,
+            DESK_CELL_H,
+        );
+        assert_eq!(recomposed, trgba);
+    }
+
+    #[test]
+    fn frame_pack_independent_fallback_and_accessory_layers() {
+        let mut cell_main = vec![0u8; (DESK_CELL_W * DESK_CELL_H * 4) as usize];
+        // Paint solid red pixel at (20, 20)
+        let p_idx = ((20 * DESK_CELL_W + 20) * 4) as usize;
+        cell_main[p_idx..p_idx + 4].copy_from_slice(&[220, 40, 40, 255]);
+        let mut cells = vec![vec![0u8; cell_main.len()]; 15];
+        cells[0] = cell_main;
+        let sheet = compose_cells_into_sheet(
+            &cells,
+            DESK_PACK_COLS,
+            DESK_PACK_ROWS,
+            DESK_CELL_W,
+            DESK_CELL_H,
+        );
+        let desk_layer = premultiply_layer(
+            &sheet,
+            DESK_CELL_W * DESK_PACK_COLS,
+            DESK_CELL_H * DESK_PACK_ROWS,
+        );
+
+        let mut acc_rgba = vec![0u8; (DESK_CELL_W * DESK_CELL_H * 4) as usize];
+        let a_idx = ((25 * DESK_CELL_W + 25) * 4) as usize;
+        acc_rgba[a_idx..a_idx + 4].copy_from_slice(&[40, 200, 240, 255]);
+        let acc_layer = premultiply_layer(&acc_rgba, DESK_CELL_W, DESK_CELL_H);
+
+        let mut renderer = Renderer::new();
+        // Pack with ONLY desk (no roam -> roam falls back to built-in)
+        renderer.set_frame_pack(Some(LoadedFramePack {
+            id: "test".to_string(),
+            desk: Some(desk_layer.clone()),
+            has_desk_away: false,
+            desk_smooth: false,
+            roam: None,
+            desk_accessories: vec![],
+            roam_accessories: vec![],
+            state_hash: 1,
+        }));
+
+        let pose = Pose::default();
+        let kb = KeyboardState::default();
+        let opts = DeskRenderOpts {
+            frame_pack_hash: 1,
+            ..DeskRenderOpts::default()
+        };
+        let without_acc = renderer
+            .render_desk(
+                &pose,
+                &kb,
+                SkinId::Black,
+                true,
+                BubbleKind::None,
+                0.0,
+                1.0,
+                &opts,
+            )
+            .expect("desk without acc")
+            .data()
+            .to_vec();
+
+        // Check keyboard pixel (at native x=50,y=90 -> canvas x=30+100=130,y=64+180=244) is transparent (built-in desk skipped!)
+        let kb_px_off = ((244 * 360 + 130) * 4) as usize;
+        assert_eq!(without_acc[kb_px_off + 3], 0);
+
+        // Roam falls back cleanly to built-in sprite
+        let roam_fb = renderer
+            .render_roam(
+                &pose,
+                SkinId::Black,
+                None,
+                HeadAccessory::None,
+                BubbleKind::None,
+                0.0,
+                1.0,
+            )
+            .expect("roam fallback");
+        assert!(roam_fb.data().as_chunks::<4>().0.iter().any(|px| px[3] > 0));
+
+        // Now enable custom accessory layer
+        renderer.set_frame_pack(Some(LoadedFramePack {
+            id: "test".to_string(),
+            desk: Some(desk_layer),
+            has_desk_away: false,
+            desk_smooth: false,
+            roam: None,
+            desk_accessories: vec![acc_layer],
+            roam_accessories: vec![],
+            state_hash: 2,
+        }));
+        let with_acc = renderer
+            .render_desk(
+                &pose,
+                &kb,
+                SkinId::Black,
+                true,
+                BubbleKind::None,
+                0.0,
+                1.0,
+                &DeskRenderOpts {
+                    frame_pack_hash: 2,
+                    ..opts
+                },
+            )
+            .expect("desk with acc")
+            .data()
+            .to_vec();
+        assert_ne!(without_acc, with_acc);
+    }
+
+    #[test]
+    fn frame_pack_smooth_5x4_uses_intermediate_cells_and_falls_back() {
+        let cell_len = (DESK_CELL_W * DESK_CELL_H * 4) as usize;
+        let mut cells = vec![vec![0u8; cell_len]; 20];
+        let paint_cell = |buf: &mut [u8], rgb: [u8; 3]| {
+            let off = ((10 * DESK_CELL_W + 10) * 4) as usize;
+            buf[off..off + 4].copy_from_slice(&[rgb[0], rgb[1], rgb[2], 255]);
+        };
+        paint_cell(&mut cells[0], [200, 200, 200]); // 00 IDLE
+        paint_cell(&mut cells[2], [200, 50, 50]); // 02 L-PAW
+        paint_cell(&mut cells[15], [50, 200, 50]); // 15 HALF-BLINK
+        paint_cell(&mut cells[16], [50, 50, 200]); // 16 L-MID
+        paint_cell(&mut cells[19], [200, 200, 50]); // 19 MUSIC-MID
+        let sheet = compose_cells_into_sheet(
+            &cells,
+            DESK_PACK_COLS,
+            meomeo_core::DESK_PACK_SMOOTH_ROWS,
+            DESK_CELL_W,
+            DESK_CELL_H,
+        );
+        let layer = premultiply_layer(
+            &sheet,
+            DESK_CELL_W * DESK_PACK_COLS,
+            DESK_CELL_H * meomeo_core::DESK_PACK_SMOOTH_ROWS,
+        );
+
+        let mut pose = Pose {
+            eye_open: 0.5,
+            ..Pose::default()
+        };
+        assert_eq!(
+            frame_pack::desk_pack_cell_for_pose(&pose, &layer, false),
+            (0, 0)
+        );
+        assert_eq!(
+            frame_pack::desk_pack_cell_for_pose(&pose, &layer, true),
+            (0, 3)
+        );
+
+        pose.eye_open = 1.0;
+        pose.left_paw_mode = LeftPawMode::Mid;
+        assert_eq!(
+            frame_pack::desk_pack_cell_for_pose(&pose, &layer, true),
+            (1, 3)
+        );
+
+        // Missing smooth cell 17 R-MID falls back cleanly to 03 R-PAW (or 00 if empty)
+        pose.left_paw_mode = LeftPawMode::Raised;
+        pose.right_paw_mode = RightPawMode::Mid;
+        assert_eq!(
+            frame_pack::desk_pack_cell_for_pose(&pose, &layer, true),
+            (0, 0)
+        );
+
+        pose.right_paw_mode = RightPawMode::Raised;
+        pose.desk_sub = DeskSubPose::ListeningMusic { beat_phase: 0.0 };
+        assert_eq!(
+            frame_pack::desk_pack_cell_for_pose(&pose, &layer, true),
+            (4, 3)
+        );
     }
 }

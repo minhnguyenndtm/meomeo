@@ -29,7 +29,7 @@ pub struct SpriteSheet {
 }
 
 #[inline]
-fn premultiply_rgba(px: [u8; 4]) -> [u8; 4] {
+pub(crate) fn premultiply_rgba(px: [u8; 4]) -> [u8; 4] {
     let a = px[3];
     if a == 0 {
         [0, 0, 0, 0]
@@ -100,97 +100,19 @@ pub fn roam_sheet() -> &'static SpriteSheet {
 /// Exact master-palette swap: desk props, pink ears/nose, and white highlights stay untouched.
 #[inline]
 pub(crate) fn swap_cat_pixel(px: [u8; 4], skin: SkinId, custom: Option<&CustomPalette>) -> [u8; 4] {
-    if px[3] == 0 {
+    if px[3] == 0 || (custom.is_none() && skin == SkinId::Black) {
         return px;
     }
+    let pal = palette_for_skin(skin, custom);
     let [r, g, b, a] = px;
-    if let Some(pal) = custom {
-        let mapped = match (r, g, b) {
-            (14, 15, 20) => pal.outline,
-            (30, 32, 42) => pal.fur_dark,
-            (46, 50, 62) => pal.fur_mid,
-            (66, 71, 86) => pal.fur_light,
-            (112, 58, 16) => pal.eye_dark,
-            (188, 108, 28) => pal.eye_mid,
-            (244, 188, 68) => pal.eye_bright,
-            _ => [r, g, b],
-        };
-        return [mapped[0], mapped[1], mapped[2], a];
-    }
-    if skin == SkinId::Black {
-        return px;
-    }
     let mapped = match (r, g, b) {
-        // CAT_OUTLINE (14, 15, 20)
-        (14, 15, 20) => match skin {
-            SkinId::Orange => [72, 34, 16],
-            SkinId::White => [76, 74, 92],
-            SkinId::Grey => [34, 38, 48],
-            SkinId::Tuxedo => [12, 13, 18],
-            SkinId::Siamese => [58, 38, 30],
-            SkinId::Calico => [52, 32, 24],
-            SkinId::Black => [r, g, b],
-        },
-        // CAT_FUR_DARK (30, 32, 42)
-        (30, 32, 42) => match skin {
-            SkinId::Orange => [194, 96, 36],
-            SkinId::White => [190, 192, 208],
-            SkinId::Grey => [94, 100, 118],
-            SkinId::Tuxedo => [18, 20, 28],
-            SkinId::Siamese => [98, 68, 52],
-            SkinId::Calico => [118, 72, 44],
-            SkinId::Black => [r, g, b],
-        },
-        // CAT_FUR_MID (46, 50, 62)
-        (46, 50, 62) => match skin {
-            SkinId::Orange => [238, 142, 62],
-            SkinId::White => [234, 235, 244],
-            SkinId::Grey => [144, 150, 168],
-            SkinId::Tuxedo => [32, 35, 46],
-            SkinId::Siamese => [228, 210, 184],
-            SkinId::Calico => [232, 148, 74],
-            SkinId::Black => [r, g, b],
-        },
-        // CAT_FUR_LIGHT (66, 71, 86)
-        (66, 71, 86) => match skin {
-            SkinId::Orange => [252, 194, 122],
-            SkinId::White => [254, 252, 255],
-            SkinId::Grey => [194, 200, 216],
-            SkinId::Tuxedo => [108, 116, 138],
-            SkinId::Siamese => [248, 238, 220],
-            SkinId::Calico => [250, 242, 226],
-            SkinId::Black => [r, g, b],
-        },
-        // CAT_EYE_DARK (112, 58, 16) -> deep pupil/shadow tone
-        (112, 58, 16) => match skin {
-            SkinId::Orange => [28, 48, 28],
-            SkinId::White => [26, 44, 72],
-            SkinId::Grey => [28, 52, 36],
-            SkinId::Tuxedo => [22, 56, 34],
-            SkinId::Siamese => [28, 58, 112],
-            SkinId::Calico => [68, 44, 18],
-            SkinId::Black => [r, g, b],
-        },
-        // CAT_EYE_MID (188, 108, 28)
-        (188, 108, 28) => match skin {
-            SkinId::Orange => [74, 178, 86],
-            SkinId::White => [78, 162, 240],
-            SkinId::Grey => [86, 188, 120],
-            SkinId::Tuxedo => [62, 186, 98],
-            SkinId::Siamese => [72, 148, 236],
-            SkinId::Calico => [156, 112, 42],
-            SkinId::Black => [r, g, b],
-        },
-        // CAT_EYE_BRIGHT (244, 188, 68)
-        (244, 188, 68) => match skin {
-            SkinId::Orange => [142, 232, 128],
-            SkinId::White => [146, 218, 255],
-            SkinId::Grey => [156, 234, 170],
-            SkinId::Tuxedo => [138, 238, 152],
-            SkinId::Siamese => [156, 216, 255],
-            SkinId::Calico => [226, 188, 88],
-            SkinId::Black => [r, g, b],
-        },
+        (14, 15, 20) => pal.outline,
+        (30, 32, 42) => pal.fur_dark,
+        (46, 50, 62) => pal.fur_mid,
+        (66, 71, 86) => pal.fur_light,
+        (112, 58, 16) => pal.eye_dark,
+        (188, 108, 28) => pal.eye_mid,
+        (244, 188, 68) => pal.eye_bright,
         // Leave DESK_*, PAD_*, KB_*, CAT_PINK_*, CAT_EYE_WHITE, CAT_EYE_BLUE untouched
         _ => [r, g, b],
     };
@@ -203,7 +125,7 @@ struct SkinKey {
     custom: Option<CustomPalette>,
 }
 
-pub use meomeo_core::skin_static_accent;
+pub use meomeo_core::{palette_for_skin, skin_static_accent};
 
 /// Dark recess color for the LED strip when `RgbLedMode::Off` is selected.
 pub const fn keyboard_off_strip_color(theme: KeyboardTheme) -> [u8; 3] {

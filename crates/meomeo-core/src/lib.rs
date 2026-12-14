@@ -13,10 +13,15 @@ pub use brain::{
     Rect, RoamAction,
 };
 pub use config::{
-    hash_display_topology, load_custom_skins_from_dir, skin_static_accent, AudioSyncMode,
-    BeatSensitivity, Config, CustomPalette, DeskIdleMode, DeskProp, HeadAccessory, HotkeyAction,
-    HotkeyBinding, HotkeyConfig, KeyboardTheme, MonitorGeometry, PomodoroDayRecord, RgbLedMode,
-    RoamZone, ScreenPos, SkinId, CONFIG_SCHEMA_VERSION,
+    builtin_palette, frame_pack_prompt_spec, hash_display_topology, is_safe_single_segment,
+    load_custom_skins_from_dir, palette_for_skin, skin_static_accent,
+    validate_and_slugify_pack_name, validate_custom_skin_name, AudioSyncMode, BeatSensitivity,
+    Config, CustomPalette, DeskIdleMode, DeskProp, FramePackAccessory, FramePackManifest,
+    FramePackMode, HeadAccessory, HotkeyAction, HotkeyBinding, HotkeyConfig, KeyboardTheme,
+    MonitorGeometry, PomodoroDayRecord, RgbLedMode, RoamZone, ScreenPos, SkinId, SkinNameError,
+    CONFIG_SCHEMA_VERSION, DESK_PACK_AWAY_CELL, DESK_PACK_CELLS, DESK_PACK_COLS, DESK_PACK_ROWS,
+    DESK_PACK_SMOOTH_CELLS, DESK_PACK_SMOOTH_ROWS, MAX_CUSTOM_SKINS, MAX_CUSTOM_SKIN_NAME_LEN,
+    MAX_FRAME_PACKS, MAX_PACK_ACCESSORIES, ROAM_PACK_CELLS, ROAM_PACK_COLS, ROAM_PACK_ROWS,
 };
 pub use i18n::{t, weekday_short, Key, Lang};
 pub use input::{

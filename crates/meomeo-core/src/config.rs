@@ -7,8 +7,88 @@ use crate::i18n::Lang;
 use crate::pomodoro::parse_ymd_to_days;
 
 pub const MAX_CUSTOM_SKINS: usize = 16;
+pub const MAX_CUSTOM_SKIN_NAME_LEN: usize = 32;
+pub const MAX_FRAME_PACKS: usize = 16;
+pub const MAX_PACK_ACCESSORIES: usize = 16;
+pub const DESK_PACK_COLS: u32 = 5;
+pub const DESK_PACK_ROWS: u32 = 3;
+pub const DESK_PACK_SMOOTH_ROWS: u32 = 4;
+pub const DESK_PACK_CELLS: usize = 15;
+pub const DESK_PACK_SMOOTH_CELLS: usize = 20;
+pub const DESK_PACK_AWAY_CELL: usize = 14;
+pub const ROAM_PACK_COLS: u32 = 6;
+pub const ROAM_PACK_ROWS: u32 = 4;
+pub const ROAM_PACK_CELLS: usize = 24;
 const MAX_CUSTOM_SKIN_BYTES: u64 = 32 * 1024;
 pub const CONFIG_SCHEMA_VERSION: u32 = 1;
+
+const BUILTIN_SKIN_NAMES: [&str; 7] = [
+    "black", "orange", "white", "grey", "tuxedo", "siamese", "calico",
+];
+
+const RESERVED_WIN_DEVICE_NAMES: [&str; 22] = [
+    "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
+    "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SkinNameError {
+    Empty,
+    TooLong,
+    StartsWithUnderscore,
+    PathTraversal,
+    InvalidChars,
+    ReservedDeviceName,
+    DuplicateName,
+    TooManySkins,
+}
+
+/// Validates a new custom skin name against Windows filename rules, built-in names, duplicates, and cap.
+pub fn validate_custom_skin_name(
+    raw: &str,
+    existing_names: &[String],
+) -> Result<String, SkinNameError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(SkinNameError::Empty);
+    }
+    if trimmed.chars().count() > MAX_CUSTOM_SKIN_NAME_LEN {
+        return Err(SkinNameError::TooLong);
+    }
+    if trimmed.starts_with('_') {
+        return Err(SkinNameError::StartsWithUnderscore);
+    }
+    if trimmed.contains("..") {
+        return Err(SkinNameError::PathTraversal);
+    }
+    if trimmed.ends_with('.')
+        || trimmed.chars().any(|c| {
+            matches!(c, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|') || c.is_control()
+        })
+    {
+        return Err(SkinNameError::InvalidChars);
+    }
+    let stem_part = trimmed.split('.').next().unwrap_or(trimmed);
+    if RESERVED_WIN_DEVICE_NAMES
+        .iter()
+        .any(|&dev| dev.eq_ignore_ascii_case(stem_part))
+    {
+        return Err(SkinNameError::ReservedDeviceName);
+    }
+    if BUILTIN_SKIN_NAMES
+        .iter()
+        .any(|&b| b.eq_ignore_ascii_case(trimmed))
+        || existing_names
+            .iter()
+            .any(|n| n.eq_ignore_ascii_case(trimmed))
+    {
+        return Err(SkinNameError::DuplicateName);
+    }
+    if existing_names.len() >= MAX_CUSTOM_SKINS {
+        return Err(SkinNameError::TooManySkins);
+    }
+    Ok(trimmed.to_string())
+}
 
 /// Tuple describing a monitor's full rect, work rect, and primary flag.
 pub type MonitorGeometry = (i32, i32, i32, i32, i32, i32, i32, i32, bool);
@@ -33,21 +113,87 @@ pub fn hash_display_topology(monitors: &[MonitorGeometry]) -> String {
     format!("{hash:016x}")
 }
 
+/// Returns the 7 master RGB colors for a built-in `SkinId`.
+pub const fn builtin_palette(skin: SkinId) -> CustomPalette {
+    match skin {
+        SkinId::Black => CustomPalette {
+            outline: [14, 15, 20],
+            fur_dark: [30, 32, 42],
+            fur_mid: [46, 50, 62],
+            fur_light: [66, 71, 86],
+            eye_dark: [112, 58, 16],
+            eye_mid: [188, 108, 28],
+            eye_bright: [244, 188, 68],
+        },
+        SkinId::Orange => CustomPalette {
+            outline: [72, 34, 16],
+            fur_dark: [194, 96, 36],
+            fur_mid: [238, 142, 62],
+            fur_light: [252, 194, 122],
+            eye_dark: [28, 48, 28],
+            eye_mid: [74, 178, 86],
+            eye_bright: [142, 232, 128],
+        },
+        SkinId::White => CustomPalette {
+            outline: [76, 74, 92],
+            fur_dark: [190, 192, 208],
+            fur_mid: [234, 235, 244],
+            fur_light: [254, 252, 255],
+            eye_dark: [26, 44, 72],
+            eye_mid: [78, 162, 240],
+            eye_bright: [146, 218, 255],
+        },
+        SkinId::Grey => CustomPalette {
+            outline: [34, 38, 48],
+            fur_dark: [94, 100, 118],
+            fur_mid: [144, 150, 168],
+            fur_light: [194, 200, 216],
+            eye_dark: [28, 52, 36],
+            eye_mid: [86, 188, 120],
+            eye_bright: [156, 234, 170],
+        },
+        SkinId::Tuxedo => CustomPalette {
+            outline: [12, 13, 18],
+            fur_dark: [18, 20, 28],
+            fur_mid: [32, 35, 46],
+            fur_light: [108, 116, 138],
+            eye_dark: [22, 56, 34],
+            eye_mid: [62, 186, 98],
+            eye_bright: [138, 238, 152],
+        },
+        SkinId::Siamese => CustomPalette {
+            outline: [58, 38, 30],
+            fur_dark: [98, 68, 52],
+            fur_mid: [228, 210, 184],
+            fur_light: [248, 238, 220],
+            eye_dark: [28, 58, 112],
+            eye_mid: [72, 148, 236],
+            eye_bright: [156, 216, 255],
+        },
+        SkinId::Calico => CustomPalette {
+            outline: [52, 32, 24],
+            fur_dark: [118, 72, 44],
+            fur_mid: [232, 148, 74],
+            fur_light: [250, 242, 226],
+            eye_dark: [68, 44, 18],
+            eye_mid: [156, 112, 42],
+            eye_bright: [226, 188, 88],
+        },
+    }
+}
+
+/// Returns the active 7-color master palette for any built-in `SkinId` or `CustomPalette`.
+pub const fn palette_for_skin(skin: SkinId, custom: Option<&CustomPalette>) -> CustomPalette {
+    if let Some(pal) = custom {
+        *pal
+    } else {
+        builtin_palette(skin)
+    }
+}
+
 /// Returns a bright accent RGB color from the active cat skin for `Static` / `Breathing` / `ReactiveFlash` LEDs.
 pub fn skin_static_accent(skin: SkinId, custom: Option<&CustomPalette>) -> [u8; 3] {
-    let c = if let Some(pal) = custom {
-        pal.eye_bright
-    } else {
-        match skin {
-            SkinId::Black => [244, 188, 68],
-            SkinId::Orange => [142, 232, 128],
-            SkinId::White => [146, 218, 255],
-            SkinId::Grey => [156, 234, 170],
-            SkinId::Tuxedo => [138, 238, 152],
-            SkinId::Siamese => [156, 216, 255],
-            SkinId::Calico => [226, 188, 88],
-        }
-    };
+    let c = palette_for_skin(skin, custom).eye_bright;
     let luma = 0.299 * c[0] as f32 + 0.587 * c[1] as f32 + 0.114 * c[2] as f32;
     if luma < 70.0 {
         [72, 212, 248]
@@ -352,6 +498,255 @@ impl HotkeyConfig {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FramePackMode {
+    Desk,
+    Roam,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FramePackAccessory {
+    pub id: String,
+    pub name: String,
+    pub file: String,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct FramePackManifest {
+    #[serde(skip)]
+    pub id: String,
+    pub name: String,
+    pub has_desk: bool,
+    pub has_roam: bool,
+    pub has_desk_away: bool,
+    pub desk_smooth: bool,
+    pub desk_accessories: Vec<FramePackAccessory>,
+    pub roam_accessories: Vec<FramePackAccessory>,
+}
+
+impl FramePackManifest {
+    pub fn desk_rows(&self) -> u32 {
+        if self.desk_smooth {
+            DESK_PACK_SMOOTH_ROWS
+        } else {
+            DESK_PACK_ROWS
+        }
+    }
+
+    pub fn desk_cells(&self) -> usize {
+        if self.desk_smooth {
+            DESK_PACK_SMOOTH_CELLS
+        } else {
+            DESK_PACK_CELLS
+        }
+    }
+    pub fn from_toml_str(id: String, s: &str) -> Result<Self, toml::de::Error> {
+        let mut m: Self = toml::from_str(s)?;
+        m.id = id;
+        if m.name.trim().is_empty() {
+            m.name = m.id.clone();
+        }
+        m.desk_accessories
+            .retain(|a| is_safe_single_segment(&a.id) && is_safe_single_segment(&a.file));
+        m.roam_accessories
+            .retain(|a| is_safe_single_segment(&a.id) && is_safe_single_segment(&a.file));
+        m.desk_accessories.truncate(MAX_PACK_ACCESSORIES);
+        m.roam_accessories.truncate(MAX_PACK_ACCESSORIES);
+        Ok(m)
+    }
+
+    pub fn to_toml_string(&self) -> Result<String, toml::ser::Error> {
+        toml::to_string_pretty(self)
+    }
+
+    pub fn accessories(&self, mode: FramePackMode) -> &[FramePackAccessory] {
+        match mode {
+            FramePackMode::Desk => &self.desk_accessories,
+            FramePackMode::Roam => &self.roam_accessories,
+        }
+    }
+
+    pub fn accessories_mut(&mut self, mode: FramePackMode) -> &mut Vec<FramePackAccessory> {
+        match mode {
+            FramePackMode::Desk => &mut self.desk_accessories,
+            FramePackMode::Roam => &mut self.roam_accessories,
+        }
+    }
+}
+
+pub fn is_safe_single_segment(s: &str) -> bool {
+    let t = s.trim();
+    !t.is_empty()
+        && !t.starts_with('_')
+        && !t.starts_with('.')
+        && !t.ends_with('.')
+        && !t.contains("..")
+        && !t.chars().any(|c| {
+            matches!(c, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|') || c.is_control()
+        })
+}
+
+/// Validates a Frame Pack display name and derives a unique safe directory ID.
+pub fn validate_and_slugify_pack_name(
+    raw: &str,
+    existing_ids: &[String],
+    existing_names: &[String],
+) -> Result<(String, String), SkinNameError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(SkinNameError::Empty);
+    }
+    if trimmed.chars().count() > MAX_CUSTOM_SKIN_NAME_LEN {
+        return Err(SkinNameError::TooLong);
+    }
+    if existing_names
+        .iter()
+        .any(|n| n.eq_ignore_ascii_case(trimmed))
+    {
+        return Err(SkinNameError::DuplicateName);
+    }
+    if existing_ids.len() >= MAX_FRAME_PACKS {
+        return Err(SkinNameError::TooManySkins);
+    }
+
+    let mut base: String = trimmed
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() {
+                c.to_ascii_lowercase()
+            } else if c == '-' || c == '_' || c.is_whitespace() {
+                '-'
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    base = base.trim_matches(['-', '_', '.']).to_string();
+    if base.is_empty()
+        || RESERVED_WIN_DEVICE_NAMES
+            .iter()
+            .any(|&d| d.eq_ignore_ascii_case(&base))
+    {
+        base = format!("pack-{}", existing_ids.len() + 1);
+    }
+    let mut candidate = base.clone();
+    let mut suffix = 2usize;
+    while existing_ids
+        .iter()
+        .any(|id| id.eq_ignore_ascii_case(&candidate))
+    {
+        candidate = format!("{base}-{suffix}");
+        suffix += 1;
+    }
+    Ok((candidate, trimmed.to_string()))
+}
+
+const PROMPT_HEADER: &str = "\
+[CHARACTER / STYLE]
+Character: <describe your character / pet / mascot here>
+Art style: <e.g. crisp 2D pixel art or chibi illustration, clean outline>
+";
+
+const PROMPT_LIMITS_AND_ACC: &str = "\
+[CUSTOM ACCESSORIES & FILE LIMITS]
+- Optional custom accessories: draw on a transparent PNG matching either 1 single cell (150x120 Desk / 84x96 Roam) or the full sheet grid. Leave character areas transparent.
+- PNG requirements: standard .png (RGBA/RGB with alpha background), max file size 8 MiB, max dimensions 4096x4096 px (<= 16,777,216 pixels).
+- Do NOT draw key popups, KPM text, bubbles (heart/Zzz/music notes), or Pomodoro bar — the app overlays those automatically.";
+
+fn desk_prompt_section(desk_smooth: bool) -> String {
+    let (rows, total_cells, sheet_h, smooth_note, smooth_cells) = if desk_smooth {
+        (
+            4,
+            20,
+            480,
+            "- SMOOTH MODE (5x4) ENABLED — IMPORTANT: Draw ALL 5 intermediate cells 15..19! Leaving any cell 15..19 blank makes that transition snap or stutter unevenly.\n",
+            "\n  Row 3 (15..19 — Smooth intermediate frames, ALL REQUIRED in 5x4):\n\
+  15 HALF-BLINK: Eyes half-closed transitioning into/out of blink, both paws raised.\n\
+  16 L-MID: Left paw hovering halfway down toward keys, right paw raised.\n\
+  17 R-MID: Right paw hovering halfway down toward keys, left paw raised.\n\
+  18 BOTH-MID: Both paws hovering halfway above keyboard.\n\
+  19 MUSIC-MID: Upright/center music pose between MUSIC-L and MUSIC-R.",
+        )
+    } else {
+        (
+            3,
+            15,
+            360,
+            "- Tip: Enable 'Smooth 5x4' if you want a 4th row (cells 15..19 = half-blink, mid-air paws, music-mid).\n",
+            "",
+        )
+    };
+    format!(
+        "\
+[DESK SPRITE SHEET — {cols}x{rows} GRID = {total_cells} CELLS]
+- Sheet size: 750x{sheet_h} px PNG, strictly divided into {cols} columns x {rows} rows (each cell = 150x120 px, transparent background, NO grid lines in final image).
+- Full-scene rule & proportions: Draw the character + desk + keyboard TOGETHER cleanly in every Desk cell — NEVER draw an extra floating keyboard or desk on top of the character.
+- Alignment per 150x120 cell: Character centered around X=75, head/upper body above Y=68, desk surface & horizontal keyboard anchored across the lower half (around Y=68..112) in the exact same position in every cell so there is zero jitter. Leave ~20 px headroom at top for HUD/bubbles.
+- Paws direction: Viewer-left paw rests above/strikes left side of keyboard; viewer-right paw rests above/strikes right side of keyboard. Keep front-facing view unless specified below.
+{smooth_note}- Cells (left-to-right, top-to-bottom):
+  Row 0 (00..04):
+  00 IDLE: Neutral alert eyes open, BOTH paws raised above keyboard.
+  01 BLINK: Eyes closed, BOTH paws raised above keyboard.
+  02 L-PAW: Left paw pressing down on left keys, right paw raised.
+  03 R-PAW: Right paw pressing down on right keys, left paw raised.
+  04 BOTH: BOTH paws pressing down on keyboard together.
+  Row 1 (05..09):
+  05 MUSIC-L: Wearing headphones/vibing, head tilted/bobbing slightly LEFT, paws raised/relaxed.
+  06 MUSIC-R: Wearing headphones/vibing, head tilted/bobbing slightly RIGHT, paws raised/relaxed.
+  07 DOZE: Sleepy/dozing head slumped lightly, eyes closed, paws resting/raised softly.
+  08 HUNT-L: Alert curious/hunting expression looking/turning toward LEFT.
+  09 HUNT-R: Alert curious/hunting expression looking/turning toward RIGHT.
+  Row 2 (10..14):
+  10 PET: Happy ^ ^ squinting eyes + rosy cheeks (being petted), paws raised.
+  11 STRETCH: Morning stretch, arms/paws stretched upward cleanly, happy expression.
+  12 YAWN: Wide yawn pose, mouth open, eyes squinted.
+  13 TURBO: Intense focused eyes + energetic typing motion (faster/sweat/sparkle vibe).
+  14 AWAY (Optional): Empty desk + keyboard ONLY, NO character (shown when pet leaves desk to roam; leave cell 14 fully transparent to auto-hide the desk window instead).{smooth_cells}",
+        cols = DESK_PACK_COLS
+    )
+}
+
+fn roam_prompt_section() -> &'static str {
+    "\
+[ROAM SPRITE SHEET — 6x4 GRID = 24 CELLS]
+- Sheet size: 504x384 px PNG, strictly divided into 6 columns x 4 rows (each cell = 84x96 px, transparent background, NO grid lines in final image).
+- Orientation & alignment: ALL 24 frames MUST face RIGHT (viewer's right) — the app mirrors left automatically. Keep feet/bottom resting consistently near Y=84, horizontally centered around X=42.
+- IMPORTANT: Do NOT draw a desk or keyboard in any Roam cell.
+- Cells (left-to-right, top-to-bottom):
+  00..05 WALK0..WALK5: 6-frame smooth walk cycle facing right.
+  06..09 GROOM0..GROOM3: 4-frame sitting & grooming/licking paw cycle facing right.
+  10..11 SIT0..SIT1: 2-frame sitting idle (subtle breathing/tail/ear motion).
+  12..13 LOAF0..LOAF1: 2-frame loaf/lying relaxed pose.
+  14..15 SLEEP0..SLEEP1: 2-frame curled up sleeping pose (eyes closed).
+  16..17 DRAG0..DRAG1: 2-frame dangling/picked-up pose (held by cursor).
+  18..20 JUMP0..JUMP2: 3-frame jump arc (takeoff, mid-air, landing).
+  21..23 POUNCE0..POUNCE2: 3-frame crouch-and-pounce pose toward right."
+}
+
+/// Generates a standardized technical English art prompt & spec for AI generators or artists.
+pub fn frame_pack_prompt_spec(mode: Option<FramePackMode>, desk_smooth: bool) -> String {
+    match mode {
+        Some(FramePackMode::Desk) => format!(
+            "{PROMPT_HEADER}\n{}\n\n{PROMPT_LIMITS_AND_ACC}",
+            desk_prompt_section(desk_smooth)
+        ),
+        Some(FramePackMode::Roam) => {
+            format!(
+                "{PROMPT_HEADER}\n{}\n\n{PROMPT_LIMITS_AND_ACC}",
+                roam_prompt_section()
+            )
+        }
+        None => format!(
+            "{PROMPT_HEADER}\n{}\n\n{}\n\n{PROMPT_LIMITS_AND_ACC}",
+            desk_prompt_section(desk_smooth),
+            roam_prompt_section()
+        ),
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CustomPalette {
     pub outline: [u8; 3],
@@ -366,6 +761,35 @@ pub struct CustomPalette {
 impl CustomPalette {
     pub fn from_toml_str(s: &str) -> Result<Self, toml::de::Error> {
         toml::from_str(s)
+    }
+
+    pub fn to_toml_string(&self) -> Result<String, toml::ser::Error> {
+        toml::to_string_pretty(self)
+    }
+
+    pub const fn as_rgb_array(&self) -> [[u8; 3]; 7] {
+        [
+            self.outline,
+            self.fur_dark,
+            self.fur_mid,
+            self.fur_light,
+            self.eye_dark,
+            self.eye_mid,
+            self.eye_bright,
+        ]
+    }
+
+    pub fn set_color_at(&mut self, idx: usize, rgb: [u8; 3]) {
+        match idx {
+            0 => self.outline = rgb,
+            1 => self.fur_dark = rgb,
+            2 => self.fur_mid = rgb,
+            3 => self.fur_light = rgb,
+            4 => self.eye_dark = rgb,
+            5 => self.eye_mid = rgb,
+            6 => self.eye_bright = rgb,
+            _ => {}
+        }
     }
 }
 
@@ -460,6 +884,8 @@ pub struct Config {
     #[serde(default)]
     pub pomodoro_last_streak_date: String,
     pub custom_skin: Option<String>,
+    #[serde(default)]
+    pub active_frame_pack: Option<String>,
     #[serde(default = "default_true")]
     pub roam_window_perching: bool,
     #[serde(default = "default_true")]
@@ -528,6 +954,7 @@ impl Default for Config {
             pomodoro_best_streak: 0,
             pomodoro_last_streak_date: String::new(),
             custom_skin: None,
+            active_frame_pack: None,
             roam_window_perching: true,
             petting_enabled: true,
             petting_sound_enabled: false,
@@ -625,6 +1052,14 @@ impl Config {
                 self.custom_skin = None;
             } else if trimmed.len() != name.len() {
                 *name = trimmed.to_string();
+            }
+        }
+        if let Some(pack) = self.active_frame_pack.as_mut() {
+            let trimmed = pack.trim();
+            if !is_safe_single_segment(trimmed) {
+                self.active_frame_pack = None;
+            } else if trimmed.len() != pack.len() {
+                *pack = trimmed.to_string();
             }
         }
     }
@@ -1378,5 +1813,127 @@ scale = 1.0
         };
         cfg.record_pomodoro_focus_complete("2026-12-13", 25);
         assert_eq!(cfg.turbo_typing_kpm_threshold, 42);
+    }
+
+    #[test]
+    fn validate_custom_skin_name_enforces_rules_and_limits() {
+        let existing = vec!["Sakura".to_string(), "Mint".to_string()];
+
+        assert_eq!(
+            validate_custom_skin_name("   ", &existing),
+            Err(SkinNameError::Empty)
+        );
+        assert_eq!(
+            validate_custom_skin_name("_template", &existing),
+            Err(SkinNameError::StartsWithUnderscore)
+        );
+        assert_eq!(
+            validate_custom_skin_name("../evil", &existing),
+            Err(SkinNameError::PathTraversal)
+        );
+        for bad in [
+            "a/b", "a\\b", "a:b", "a*b", "a?b", "a\"b", "a<b", "a>b", "a|b", "bad.",
+        ] {
+            assert_eq!(
+                validate_custom_skin_name(bad, &existing),
+                Err(SkinNameError::InvalidChars),
+                "expected InvalidChars for {bad}"
+            );
+        }
+        for dev in ["CON", "nul", "com1", "Lpt9.toml"] {
+            assert_eq!(
+                validate_custom_skin_name(dev, &existing),
+                Err(SkinNameError::ReservedDeviceName),
+                "expected ReservedDeviceName for {dev}"
+            );
+        }
+        assert_eq!(
+            validate_custom_skin_name("sakura", &existing),
+            Err(SkinNameError::DuplicateName)
+        );
+        assert_eq!(
+            validate_custom_skin_name("Calico", &existing),
+            Err(SkinNameError::DuplicateName)
+        );
+        assert_eq!(
+            validate_custom_skin_name(&"a".repeat(33), &existing),
+            Err(SkinNameError::TooLong)
+        );
+
+        let full: Vec<String> = (0..MAX_CUSTOM_SKINS).map(|i| format!("skin_{i}")).collect();
+        assert_eq!(
+            validate_custom_skin_name("brand_new", &full),
+            Err(SkinNameError::TooManySkins)
+        );
+
+        assert_eq!(
+            validate_custom_skin_name("  mocha_cat  ", &existing),
+            Ok("mocha_cat".to_string())
+        );
+    }
+
+    #[test]
+    fn custom_palette_rgb_array_and_toml_roundtrip() {
+        let mut pal = palette_for_skin(SkinId::Orange, None);
+        assert_eq!(pal.as_rgb_array()[1], [194, 96, 36]);
+        assert_eq!(pal.as_rgb_array()[6], [142, 232, 128]);
+        pal.set_color_at(0, [1, 2, 3]);
+        pal.set_color_at(6, [4, 5, 6]);
+        pal.set_color_at(99, [9, 9, 9]);
+        let toml_str = pal.to_toml_string().expect("serialize palette");
+        let parsed = CustomPalette::from_toml_str(&toml_str).expect("roundtrip palette");
+        assert_eq!(parsed, pal);
+        assert_eq!(
+            palette_for_skin(SkinId::Black, Some(&parsed)).eye_bright,
+            [4, 5, 6]
+        );
+    }
+
+    #[test]
+    fn frame_pack_manifest_and_config_backward_compat() {
+        let old_toml = r#"
+lang = "en"
+skin = "calico"
+"#;
+        let cfg = Config::from_toml_str(old_toml).expect("parse v1.1.0 config");
+        assert_eq!(cfg.active_frame_pack, None);
+
+        let manifest = FramePackManifest {
+            id: "my_pack".to_string(),
+            name: "My Pack".to_string(),
+            has_desk: true,
+            has_roam: false,
+            has_desk_away: true,
+            desk_smooth: false,
+            desk_accessories: vec![FramePackAccessory {
+                id: "glasses".to_string(),
+                name: "Glasses".to_string(),
+                file: "acc_glasses.png".to_string(),
+                enabled: true,
+            }],
+            roam_accessories: Vec::new(),
+        };
+        assert_eq!(manifest.desk_rows(), DESK_PACK_ROWS);
+        assert_eq!(manifest.desk_cells(), DESK_PACK_CELLS);
+        let toml_str = manifest.to_toml_string().expect("serialize manifest");
+        let parsed =
+            FramePackManifest::from_toml_str("my_pack".to_string(), &toml_str).expect("roundtrip");
+        assert_eq!(parsed, manifest);
+
+        let prompt_std = frame_pack_prompt_spec(Some(FramePackMode::Desk), false);
+        assert!(prompt_std.contains("750x360"));
+        assert!(!prompt_std.contains("15 HALF-BLINK"));
+        let prompt_smooth = frame_pack_prompt_spec(Some(FramePackMode::Desk), true);
+        assert!(prompt_smooth.contains("750x480"));
+        assert!(prompt_smooth.contains("15 HALF-BLINK"));
+        assert!(prompt_smooth.contains("19 MUSIC-MID"));
+        let prompt_all = frame_pack_prompt_spec(None, true);
+        assert!(prompt_all.contains("504x384"));
+        assert!(prompt_all.contains("750x480"));
+
+        let (id, name) = validate_and_slugify_pack_name("Mèo Mướp!", &[], &[]).expect("slugify");
+        assert!(!id.is_empty());
+        assert!(is_safe_single_segment(&id));
+        assert_eq!(name, "Mèo Mướp!");
     }
 }

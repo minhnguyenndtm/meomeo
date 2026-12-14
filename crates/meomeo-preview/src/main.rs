@@ -118,6 +118,7 @@ fn run_bench() {
             progress: 0.65,
             label: "08:45 #1/4".to_string(),
         }),
+        frame_pack_hash: 0,
     };
 
     let mut roam_pose = Pose {

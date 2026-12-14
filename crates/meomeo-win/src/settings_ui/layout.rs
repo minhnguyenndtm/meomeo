@@ -1,13 +1,16 @@
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    GetMonitorInfoW, MapWindowPoints, MonitorFromRect, MonitorFromWindow, HFONT, MONITORINFO,
-    MONITOR_DEFAULTTONEAREST,
+    GetMonitorInfoW, MapWindowPoints, MonitorFromRect, MonitorFromWindow, RedrawWindow, HFONT,
+    MONITORINFO, MONITOR_DEFAULTTONEAREST, RDW_ALLCHILDREN, RDW_ERASE, RDW_INVALIDATE,
+    RDW_UPDATENOW,
 };
+use windows::Win32::UI::Controls::SetScrollInfo;
 use windows::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForWindow};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetWindowRect, IsWindow, MoveWindow, SendMessageW, SetWindowPos, SWP_NOACTIVATE, SWP_NOMOVE,
-    SWP_NOZORDER, WINDOW_STYLE, WM_GETFONT, WM_SETFONT, WS_CAPTION, WS_CLIPCHILDREN,
-    WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU,
+    BeginDeferWindowPos, DeferWindowPos, EndDeferWindowPos, GetWindowRect, IsWindow, MoveWindow,
+    SendMessageW, SetWindowPos, SB_VERT, SCROLLINFO, SIF_PAGE, SIF_POS, SIF_RANGE, SWP_NOACTIVATE,
+    SWP_NOMOVE, SWP_NOREDRAW, SWP_NOSIZE, SWP_NOZORDER, WINDOW_STYLE, WM_GETFONT, WM_SETFONT,
+    WS_CAPTION, WS_CLIPCHILDREN, WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU,
 };
 
 use super::theme::{scale_px, FontSlot, ThemeGdi, CLIENT_H_DIP, CLIENT_W_DIP};
@@ -26,6 +29,7 @@ pub(super) struct LayoutItem {
     pub(super) font: Option<FontSlot>,
     pub(super) is_combo: bool,
     pub(super) buddy_ed: Option<HWND>,
+    pub(super) is_pack_scroll: bool,
 }
 
 pub(super) struct InitialWindowGeometry {
@@ -228,8 +232,83 @@ pub(super) unsafe fn capture_layout_item(
             font: theme.slot_for(f),
             is_combo,
             buddy_ed,
+            is_pack_scroll: false,
         });
     }
+}
+
+pub(super) unsafe fn apply_pack_scroll(
+    viewport: HWND,
+    dpi: u32,
+    items: &[LayoutItem],
+    scroll_dip: i32,
+    content_h_dip: i32,
+    view_h_dip: i32,
+) {
+    if viewport.0.is_null() || !IsWindow(viewport).as_bool() {
+        return;
+    }
+    let si = SCROLLINFO {
+        cbSize: std::mem::size_of::<SCROLLINFO>() as u32,
+        fMask: SIF_RANGE | SIF_PAGE | SIF_POS,
+        nMin: 0,
+        nMax: (content_h_dip - 1).max(0),
+        nPage: view_h_dip.max(1) as u32,
+        nPos: scroll_dip.max(0),
+        nTrackPos: 0,
+    };
+    let _ = SetScrollInfo(viewport, SB_VERT, &si, true);
+
+    let factor = dpi as f32 / 96.0;
+    let scroll_items: Vec<&LayoutItem> = items
+        .iter()
+        .filter(|i| i.is_pack_scroll && i.buddy_ed.is_none())
+        .collect();
+    if let Ok(mut hdwp) = BeginDeferWindowPos(scroll_items.len() as i32) {
+        let mut ok = true;
+        for item in &scroll_items {
+            let x = (item.x_dip * factor).round() as i32;
+            let y = ((item.y_dip - scroll_dip as f32) * factor).round() as i32;
+            if let Ok(next) = DeferWindowPos(
+                hdwp,
+                item.hwnd,
+                HWND::default(),
+                x,
+                y,
+                0,
+                0,
+                SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW,
+            ) {
+                hdwp = next;
+            } else {
+                ok = false;
+                break;
+            }
+        }
+        if ok {
+            let _ = EndDeferWindowPos(hdwp);
+        } else {
+            for item in &scroll_items {
+                let x = (item.x_dip * factor).round() as i32;
+                let y = ((item.y_dip - scroll_dip as f32) * factor).round() as i32;
+                let _ = SetWindowPos(
+                    item.hwnd,
+                    HWND::default(),
+                    x,
+                    y,
+                    0,
+                    0,
+                    SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW,
+                );
+            }
+        }
+    }
+    let _ = RedrawWindow(
+        viewport,
+        None,
+        None,
+        RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW,
+    );
 }
 
 pub(super) unsafe fn compute_dpi_change_geometry(
@@ -306,6 +385,7 @@ pub(super) unsafe fn apply_dpi_relayout(
     geom: &DpiChangeGeometry,
     layout_items: &[LayoutItem],
     new_theme: &ThemeGdi,
+    pack_scroll_dip: i32,
 ) {
     let _ = SetWindowPos(
         hwnd,
@@ -322,8 +402,13 @@ pub(super) unsafe fn apply_dpi_relayout(
             SendMessageW(item.hwnd, 0x0469, WPARAM(ed.0 as usize), LPARAM(0));
             continue;
         }
+        let scroll_off = if item.is_pack_scroll {
+            pack_scroll_dip as f32
+        } else {
+            0.0
+        };
         let x = (item.x_dip * factor).round() as i32;
-        let y = (item.y_dip * factor).round() as i32;
+        let y = ((item.y_dip - scroll_off) * factor).round() as i32;
         let w = (item.w_dip * factor).round().max(1.0) as i32;
         let h = if item.is_combo {
             scale_px(180, geom.eff_dpi)

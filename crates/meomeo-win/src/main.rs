@@ -37,11 +37,11 @@ mod win_app {
     use meomeo_core::pose::{RoamSubPose, ViewMode};
     use meomeo_core::{
         t, ActiveWindow, AudioSyncMode, AudioTelemetry, BubbleKind, CatBrain, Config,
-        CustomPalette, DeskSubPose, Env, Facing, HeadAccessory, HotkeyAction, HotkeyConfig, Key,
-        KeyPopup, KeyboardState, Lang, PhysicalKey, PomodoroEvent, PomodoroPhase, PomodoroTimer,
-        Pose, Rect, RgbLedMode, Rng, ScreenPos, SkinId,
+        CustomPalette, DeskSubPose, Env, Facing, FramePackManifest, HeadAccessory, HotkeyAction,
+        HotkeyConfig, Key, KeyPopup, KeyboardState, Lang, PhysicalKey, PomodoroEvent,
+        PomodoroPhase, PomodoroTimer, Pose, Rect, RgbLedMode, Rng, ScreenPos, SkinId,
     };
-    use meomeo_render::{DeskRenderOpts, DeskVisualKey, Renderer};
+    use meomeo_render::{DeskRenderOpts, DeskVisualKey, LoadedFramePack, Renderer};
     use windows::core::{w, PCWSTR};
     use windows::Win32::Foundation::{
         CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HINSTANCE, HWND, LPARAM, LRESULT, POINT,
@@ -69,9 +69,12 @@ mod win_app {
     use crate::audio_sync::{spawn_audio_monitor, AudioMonitorHandle};
     use crate::chime::{play_chime_async, ChimeKind};
     use crate::config_io::{
-        cleanup_old_exe, crash_log_path, create_skin_template, data_paths, init_data_paths,
-        load_config_with_status, load_custom_skins, local_date_and_hour, local_date_yyyy_mm_dd,
-        open_skins_folder, save_config, set_launch_at_login,
+        cleanup_old_exe, crash_log_path, create_frame_pack, create_skin_template, data_paths,
+        delete_custom_skin, delete_frame_pack, delete_pack_accessory, import_pack_accessory,
+        import_pack_sheet, import_pack_single_cell, init_data_paths, list_frame_packs,
+        load_config_with_status, load_custom_skins, load_frame_pack_assets, local_date_and_hour,
+        local_date_yyyy_mm_dd, open_skins_folder, save_config, save_custom_skin,
+        set_frame_pack_desk_smooth, set_launch_at_login, toggle_pack_accessory,
     };
     use crate::display::compute_display_topology_hash;
     use crate::hotkeys;
@@ -151,6 +154,9 @@ mod win_app {
         audio_monitor: AudioMonitorHandle,
         pomodoro: PomodoroTimer,
         custom_skins: Vec<(String, CustomPalette)>,
+        frame_packs: Vec<FramePackManifest>,
+        active_frame_pack: Option<LoadedFramePack>,
+        desk_hidden_for_roam_pack: bool,
 
         // Drag tracking
         dragging_desk: bool,
@@ -178,6 +184,7 @@ mod win_app {
         bubble_step: i32,
         petted_q: u8,
         pounce_q: u8,
+        frame_pack_hash: u64,
     }
 
     impl RoamVisualKey {
@@ -192,6 +199,7 @@ mod win_app {
             head_accessory: HeadAccessory,
             bubble: BubbleKind,
             bubble_phase: f32,
+            frame_pack_hash: u64,
         ) -> Self {
             let (col, row) = meomeo_render::roam_sprite_cell(pose);
             let roam_sub = pose.roam_sub as u8;
@@ -225,6 +233,7 @@ mod win_app {
                 bubble_step,
                 petted_q,
                 pounce_q,
+                frame_pack_hash,
             }
         }
     }
@@ -305,6 +314,7 @@ mod win_app {
         open_skins_folder: bool,
         balloon: Option<(HWND, &'static str, &'static str)>,
         invalidate_atlas: bool,
+        update_frame_pack: Option<Option<LoadedFramePack>>,
         laser_toggle: Option<(bool, HINSTANCE, HWND, i32, i32)>,
         apply_hotkeys: Option<(HWND, HotkeyConfig)>,
         suspend_hotkeys: Option<HWND>,
@@ -368,6 +378,8 @@ mod win_app {
             cfg,
             custom_skin_names: app.custom_skins.iter().map(|(n, _)| n.clone()).collect(),
             active_custom_palette: active_custom_palette(app),
+            frame_packs: app.frame_packs.clone(),
+            active_frame_pack: app.active_frame_pack.clone(),
             is_portable: dp.is_portable,
             portable_fallback_used: dp.portable_fallback_used,
             today_ymd: local_date_yyyy_mm_dd(),
@@ -375,6 +387,21 @@ mod win_app {
             pomodoro_paused: app.pomodoro.is_paused(),
             update_check_in_progress: updater::is_update_check_in_progress(),
         }
+    }
+
+    fn reload_frame_packs_in_app(app: &mut AppState) -> Option<LoadedFramePack> {
+        let paths = data_paths();
+        app.frame_packs = list_frame_packs(paths);
+        let loaded = app
+            .cfg
+            .active_frame_pack
+            .as_deref()
+            .and_then(|id| load_frame_pack_assets(paths, id));
+        if loaded.is_none() && app.cfg.active_frame_pack.is_some() {
+            app.cfg.active_frame_pack = None;
+        }
+        app.active_frame_pack = loaded.clone();
+        loaded
     }
 
     unsafe fn build_render_batch(app: &mut AppState, mut force_render: bool) -> RenderBatch {
@@ -635,6 +662,7 @@ mod win_app {
             }
             app.rgb_phase = (app.rgb_phase + dt * rgb_speed).rem_euclid(4.0);
         }
+        let frame_pack_hash = app.active_frame_pack.as_ref().map_or(0, |p| p.state_hash);
         let desk_opts = DeskRenderOpts {
             show_key_popups: app.cfg.show_key_popups,
             show_kpm_badge: app.cfg.show_kpm_badge,
@@ -647,40 +675,60 @@ mod win_app {
             desk_prop: app.cfg.desk_prop,
             custom_palette,
             pomodoro_hud: app.pomodoro.hud(),
+            frame_pack_hash,
         };
         let alpha = (app.cfg.opacity * 255.0).round().clamp(102.0, 255.0) as u8;
 
+        let should_hide_for_roam = app
+            .active_frame_pack
+            .as_ref()
+            .is_some_and(|p| p.desk.is_some() && !p.has_desk_away)
+            && frame.active_window != ActiveWindow::Desk;
+        if should_hide_for_roam != app.desk_hidden_for_roam_pack {
+            app.desk_hidden_for_roam_pack = should_hide_for_roam;
+            desk_show = Some(!should_hide_for_roam);
+            if !should_hide_for_roam {
+                force_render = true;
+            }
+        } else if should_hide_for_roam && desk_show == Some(true) {
+            desk_show = None;
+        }
+
         let draw_cat_on_desk = frame.active_window == ActiveWindow::Desk;
         let desk_pos = (app.desk_x, app.desk_y);
-        let desk_key = DeskVisualKey::from_state(
-            desk_pos,
-            alpha,
-            pscale,
-            draw_cat_on_desk,
-            &frame.pose,
-            app.cfg.skin,
-            frame.bubble,
-            frame.bubble_phase,
-            &desk_opts,
-            app.kb.popups.is_empty(),
-        );
-        let popups = if desk_opts.show_key_popups && !app.kb.popups.is_empty() {
-            app.kb.popups.clone()
+        let desk_job = if should_hide_for_roam {
+            None
         } else {
-            Vec::new()
+            let desk_key = DeskVisualKey::from_state(
+                desk_pos,
+                alpha,
+                pscale,
+                draw_cat_on_desk,
+                &frame.pose,
+                app.cfg.skin,
+                frame.bubble,
+                frame.bubble_phase,
+                &desk_opts,
+                app.kb.popups.is_empty(),
+            );
+            let popups = if desk_opts.show_key_popups && !app.kb.popups.is_empty() {
+                app.kb.popups.clone()
+            } else {
+                Vec::new()
+            };
+            Some(DeskRenderJob {
+                pos: desk_pos,
+                pose: frame.pose,
+                popups,
+                skin: app.cfg.skin,
+                draw_cat: draw_cat_on_desk,
+                bubble: frame.bubble,
+                bubble_phase: frame.bubble_phase,
+                pscale,
+                opts: desk_opts,
+                key: desk_key,
+            })
         };
-        let desk_job = Some(DeskRenderJob {
-            pos: desk_pos,
-            pose: frame.pose,
-            popups,
-            skin: app.cfg.skin,
-            draw_cat: draw_cat_on_desk,
-            bubble: frame.bubble,
-            bubble_phase: frame.bubble_phase,
-            pscale,
-            opts: desk_opts,
-            key: desk_key,
-        });
 
         let mut roam_job = None;
         let mut roam_show = None;
@@ -697,6 +745,7 @@ mod win_app {
                 app.cfg.head_accessory,
                 frame.bubble,
                 frame.bubble_phase,
+                frame_pack_hash,
             );
             roam_job = Some(RoamRenderJob {
                 pos: (rx, ry),
@@ -932,6 +981,7 @@ mod win_app {
             open_skins_folder: false,
             balloon: None,
             invalidate_atlas: false,
+            update_frame_pack: None,
             laser_toggle: None,
             apply_hotkeys: None,
             suspend_hotkeys: None,
@@ -945,6 +995,8 @@ mod win_app {
         match cmd {
             AppCommand::OpenSettings => {
                 app.custom_skins = load_custom_skins();
+                let loaded = reload_frame_packs_in_app(app);
+                eff.update_frame_pack = Some(loaded);
                 let today = local_date_yyyy_mm_dd();
                 let _ = app.cfg.sync_pomodoro_stats_date(&today);
                 eff.open_settings = Some((app.hinst, app.desk_hwnd, build_settings_snapshot(app)));
@@ -1129,11 +1181,150 @@ mod win_app {
             AppCommand::SetSkin(skin) => {
                 app.cfg.skin = skin;
                 app.cfg.custom_skin = None;
+                app.cfg.active_frame_pack = None;
+                app.active_frame_pack = None;
+                eff.update_frame_pack = Some(None);
             }
-            AppCommand::ClearCustomSkin => app.cfg.custom_skin = None,
+            AppCommand::ClearCustomSkin => {
+                app.cfg.custom_skin = None;
+                app.cfg.active_frame_pack = None;
+                app.active_frame_pack = None;
+                eff.update_frame_pack = Some(None);
+            }
             AppCommand::SelectCustomSkin(idx) => {
                 if let Some((name, _)) = app.custom_skins.get(idx) {
                     app.cfg.custom_skin = Some(name.clone());
+                    app.cfg.active_frame_pack = None;
+                    app.active_frame_pack = None;
+                    eff.update_frame_pack = Some(None);
+                }
+            }
+            AppCommand::SaveCustomSkin(name, palette) => {
+                match save_custom_skin(data_paths(), &name, &palette) {
+                    Ok(_) => {
+                        app.custom_skins = load_custom_skins();
+                        let clean = name.trim();
+                        if let Some((saved_name, _)) = app
+                            .custom_skins
+                            .iter()
+                            .find(|(n, _)| n.eq_ignore_ascii_case(clean))
+                        {
+                            app.cfg.custom_skin = Some(saved_name.clone());
+                        }
+                        app.cfg.active_frame_pack = None;
+                        app.active_frame_pack = None;
+                        eff.update_frame_pack = Some(None);
+                        eff.invalidate_atlas = true;
+                    }
+                    Err(_) => {
+                        eff.need_render = false;
+                        skip_save = true;
+                    }
+                }
+            }
+            AppCommand::DeleteCustomSkin(name) => {
+                if delete_custom_skin(data_paths(), &name).is_ok() {
+                    app.custom_skins = load_custom_skins();
+                    if app.cfg.custom_skin.as_deref() == Some(name.as_str()) {
+                        app.cfg.custom_skin = None;
+                        app.cfg.skin = SkinId::Black;
+                    }
+                    eff.invalidate_atlas = true;
+                } else {
+                    eff.need_render = false;
+                    skip_save = true;
+                }
+            }
+            AppCommand::SelectFramePack(pack_id) => {
+                app.cfg.active_frame_pack = pack_id;
+                let loaded = reload_frame_packs_in_app(app);
+                eff.update_frame_pack = Some(loaded);
+            }
+            AppCommand::SelectFramePackIndex(idx) => {
+                if let Some(pack) = app.frame_packs.get(idx) {
+                    app.cfg.active_frame_pack = Some(pack.id.clone());
+                    let loaded = reload_frame_packs_in_app(app);
+                    eff.update_frame_pack = Some(loaded);
+                }
+            }
+            AppCommand::CreateFramePack(name) => {
+                if let Ok(created) = create_frame_pack(data_paths(), &name) {
+                    app.cfg.active_frame_pack = Some(created.id);
+                    let loaded = reload_frame_packs_in_app(app);
+                    eff.update_frame_pack = Some(loaded);
+                } else {
+                    eff.need_render = false;
+                    skip_save = true;
+                }
+            }
+            AppCommand::DeleteFramePack(pack_id) => {
+                if delete_frame_pack(data_paths(), &pack_id).is_ok() {
+                    if app.cfg.active_frame_pack.as_deref() == Some(pack_id.as_str()) {
+                        app.cfg.active_frame_pack = None;
+                    }
+                    let loaded = reload_frame_packs_in_app(app);
+                    eff.update_frame_pack = Some(loaded);
+                } else {
+                    eff.need_render = false;
+                    skip_save = true;
+                }
+            }
+            AppCommand::ReloadFramePacks => {
+                let loaded = reload_frame_packs_in_app(app);
+                eff.update_frame_pack = Some(loaded);
+            }
+            AppCommand::ImportFramePackSheet(pack_id, mode, bytes) => {
+                if import_pack_sheet(data_paths(), &pack_id, mode, &bytes).is_ok() {
+                    let loaded = reload_frame_packs_in_app(app);
+                    eff.update_frame_pack = Some(loaded);
+                } else {
+                    eff.need_render = false;
+                    skip_save = true;
+                }
+            }
+            AppCommand::ImportFramePackCell(pack_id, mode, cell_idx, bytes) => {
+                if import_pack_single_cell(data_paths(), &pack_id, mode, cell_idx, &bytes).is_ok() {
+                    let loaded = reload_frame_packs_in_app(app);
+                    eff.update_frame_pack = Some(loaded);
+                } else {
+                    eff.need_render = false;
+                    skip_save = true;
+                }
+            }
+            AppCommand::ImportFramePackAccessory(pack_id, mode, name, bytes) => {
+                if import_pack_accessory(data_paths(), &pack_id, mode, &name, &bytes).is_ok() {
+                    let loaded = reload_frame_packs_in_app(app);
+                    eff.update_frame_pack = Some(loaded);
+                } else {
+                    eff.need_render = false;
+                    skip_save = true;
+                }
+            }
+            AppCommand::ToggleFramePackAccessory(pack_id, mode, acc_id) => {
+                if toggle_pack_accessory(data_paths(), &pack_id, mode, &acc_id).is_ok() {
+                    let loaded = reload_frame_packs_in_app(app);
+                    eff.update_frame_pack = Some(loaded);
+                } else {
+                    eff.need_render = false;
+                    skip_save = true;
+                }
+            }
+            AppCommand::SetFramePackDeskSmooth(pack_id, smooth) => {
+                if set_frame_pack_desk_smooth(data_paths(), &pack_id, smooth).is_ok() {
+                    let loaded = reload_frame_packs_in_app(app);
+                    eff.update_frame_pack = Some(loaded);
+                } else {
+                    eff.need_render = false;
+                    skip_save = true;
+                }
+            }
+            AppCommand::DeleteFramePackAccessory(pack_id, mode, acc_id) => {
+                if delete_pack_accessory(data_paths(), &pack_id, mode, &acc_id).is_ok() {
+                    let loaded = reload_frame_packs_in_app(app);
+                    eff.update_frame_pack = Some(loaded);
+                } else {
+                    eff.need_render = false;
+                    skip_save = true;
                 }
             }
             AppCommand::SetHeadAccessory(acc) => app.cfg.head_accessory = acc,
@@ -1314,6 +1505,16 @@ mod win_app {
                 }
             });
         }
+        if let Some(pack_opt) = effects.update_frame_pack {
+            RENDER_CTX.with(|cell| {
+                if let Ok(mut guard) = cell.try_borrow_mut() {
+                    let ctx = guard.get_or_insert_with(RenderContext::new);
+                    ctx.renderer.set_frame_pack(pack_opt);
+                    ctx.last_desk_key = None;
+                    ctx.last_roam_key = None;
+                }
+            });
+        }
         if let Some((desk, roam, ct)) = effects.click_through {
             set_click_through(desk, ct);
             set_click_through(roam, ct);
@@ -1425,6 +1626,7 @@ mod win_app {
         false
     }
 
+    #[allow(clippy::too_many_arguments)]
     unsafe fn open_context_menu(
         owner_hwnd: HWND,
         cfg: &Config,
@@ -1433,8 +1635,18 @@ mod win_app {
         laser_active: bool,
         pomo: &PomodoroMenuState,
         cskins: &[(String, CustomPalette)],
+        packs: &[FramePackManifest],
     ) {
-        show_context_menu(owner_hwnd, cfg, roaming, music, laser_active, pomo, cskins);
+        show_context_menu(
+            owner_hwnd,
+            cfg,
+            roaming,
+            music,
+            laser_active,
+            pomo,
+            cskins,
+            packs,
+        );
         let _ = try_with_app(|app| {
             app.kb.wake_action = false;
             app.brain.suppress_roam_wake(0.25);
@@ -1463,6 +1675,7 @@ mod win_app {
                     app.brain.is_laser_active(),
                     pomo,
                     app.custom_skins.clone(),
+                    app.frame_packs.clone(),
                     build_settings_snapshot(app),
                 )
             });
@@ -1475,6 +1688,7 @@ mod win_app {
                 laser_active,
                 pomo,
                 cskins,
+                packs,
                 snap,
             )) = menu_info
             {
@@ -1483,7 +1697,16 @@ mod win_app {
                 if settings_ui::active_hwnd().is_some() {
                     settings_ui::sync_from_snapshot(&snap);
                 }
-                open_context_menu(hwnd, &cfg, roaming, music, laser_active, &pomo, &cskins);
+                open_context_menu(
+                    hwnd,
+                    &cfg,
+                    roaming,
+                    music,
+                    laser_active,
+                    &pomo,
+                    &cskins,
+                    &packs,
+                );
             }
             return LRESULT(0);
         }
@@ -1555,6 +1778,7 @@ mod win_app {
                                 app.brain.is_laser_active(),
                                 pomo,
                                 app.custom_skins.clone(),
+                                app.frame_packs.clone(),
                                 build_settings_snapshot(app),
                             )
                         });
@@ -1568,6 +1792,7 @@ mod win_app {
                             laser_active,
                             pomo,
                             cskins,
+                            packs,
                             snap,
                         )) = menu_info
                         {
@@ -1585,6 +1810,7 @@ mod win_app {
                                     laser_active,
                                     &pomo,
                                     &cskins,
+                                    &packs,
                                 );
                             }
                         }
@@ -1607,6 +1833,7 @@ mod win_app {
                 if mouse_msg == WM_RBUTTONUP || mouse_msg == WM_LBUTTONUP {
                     let menu_info = try_with_app(|app| {
                         app.custom_skins = load_custom_skins();
+                        app.frame_packs = list_frame_packs(data_paths());
                         let pomo = build_pomo_menu_state(app);
                         (
                             app.cfg.clone(),
@@ -1615,10 +1842,22 @@ mod win_app {
                             app.brain.is_laser_active(),
                             pomo,
                             app.custom_skins.clone(),
+                            app.frame_packs.clone(),
                         )
                     });
-                    if let Some((cfg, roaming, music, laser_active, pomo, cskins)) = menu_info {
-                        open_context_menu(hwnd, &cfg, roaming, music, laser_active, &pomo, &cskins);
+                    if let Some((cfg, roaming, music, laser_active, pomo, cskins, packs)) =
+                        menu_info
+                    {
+                        open_context_menu(
+                            hwnd,
+                            &cfg,
+                            roaming,
+                            music,
+                            laser_active,
+                            &pomo,
+                            &cskins,
+                            &packs,
+                        );
                     }
                 }
                 LRESULT(0)
@@ -1795,6 +2034,7 @@ mod win_app {
             WM_RBUTTONUP => {
                 let menu_info = try_with_app(|app| {
                     app.custom_skins = load_custom_skins();
+                    app.frame_packs = list_frame_packs(data_paths());
                     let pomo = build_pomo_menu_state(app);
                     (
                         app.cfg.clone(),
@@ -1803,10 +2043,20 @@ mod win_app {
                         app.brain.is_laser_active(),
                         pomo,
                         app.custom_skins.clone(),
+                        app.frame_packs.clone(),
                     )
                 });
-                if let Some((cfg, roaming, music, laser_active, pomo, cskins)) = menu_info {
-                    open_context_menu(hwnd, &cfg, roaming, music, laser_active, &pomo, &cskins);
+                if let Some((cfg, roaming, music, laser_active, pomo, cskins, packs)) = menu_info {
+                    open_context_menu(
+                        hwnd,
+                        &cfg,
+                        roaming,
+                        music,
+                        laser_active,
+                        &pomo,
+                        &cskins,
+                        &packs,
+                    );
                 }
                 LRESULT(0)
             }
@@ -2018,6 +2268,7 @@ mod win_app {
             WM_RBUTTONUP => {
                 let menu_info = try_with_app(|app| {
                     app.custom_skins = load_custom_skins();
+                    app.frame_packs = list_frame_packs(data_paths());
                     let pomo = build_pomo_menu_state(app);
                     (
                         app.desk_hwnd,
@@ -2027,9 +2278,10 @@ mod win_app {
                         app.brain.is_laser_active(),
                         pomo,
                         app.custom_skins.clone(),
+                        app.frame_packs.clone(),
                     )
                 });
-                if let Some((desk_hwnd, cfg, roaming, music, laser_active, pomo, cskins)) =
+                if let Some((desk_hwnd, cfg, roaming, music, laser_active, pomo, cskins, packs)) =
                     menu_info
                 {
                     open_context_menu(
@@ -2040,6 +2292,7 @@ mod win_app {
                         laser_active,
                         &pomo,
                         &cskins,
+                        &packs,
                     );
                 }
                 LRESULT(0)
@@ -2208,6 +2461,21 @@ mod win_app {
             let mut pomodoro = PomodoroTimer::default();
             pomodoro.sync_config(&cfg);
             let custom_skins = load_custom_skins();
+            let frame_packs = list_frame_packs(data_paths());
+            let active_frame_pack = cfg
+                .active_frame_pack
+                .as_deref()
+                .and_then(|id| load_frame_pack_assets(data_paths(), id));
+            if active_frame_pack.is_none() && cfg.active_frame_pack.is_some() {
+                cfg.active_frame_pack = None;
+                save_config(&cfg);
+            }
+            RENDER_CTX.with(|cell| {
+                if let Ok(mut guard) = cell.try_borrow_mut() {
+                    let ctx = guard.get_or_insert_with(RenderContext::new);
+                    ctx.renderer.set_frame_pack(active_frame_pack.clone());
+                }
+            });
             let mut brain = CatBrain::new();
             brain.set_local_date_and_hour(&local_today, local_hour);
             let initial_battery_saver = is_battery_saver_active();
@@ -2242,6 +2510,9 @@ mod win_app {
                     audio_monitor,
                     pomodoro,
                     custom_skins,
+                    frame_packs,
+                    active_frame_pack,
+                    desk_hidden_for_roam_pack: false,
                     dragging_desk: false,
                     desk_drag_moved: false,
                     desk_drag_start_cursor: (0, 0),

@@ -25,18 +25,23 @@ pub(super) struct PreviewVisualKey {
     keyboard_theme: KeyboardTheme,
     rgb_led_mode: RgbLedMode,
     desk_flip_horizontal: bool,
+    frame_pack_hash: u64,
 }
 
 impl PreviewVisualKey {
-    pub(super) fn from_snap(snap: &SettingsSnapshot) -> Self {
+    pub(super) fn from_snap_with_palette(
+        snap: &SettingsSnapshot,
+        palette_override: Option<CustomPalette>,
+    ) -> Self {
         Self {
             skin: snap.cfg.skin,
-            custom_palette: snap.active_custom_palette,
+            custom_palette: palette_override.or(snap.active_custom_palette),
             head_accessory: snap.cfg.head_accessory,
             desk_prop: snap.cfg.desk_prop,
             keyboard_theme: snap.cfg.keyboard_theme,
             rgb_led_mode: snap.cfg.rgb_led_mode,
             desk_flip_horizontal: snap.cfg.desk_flip_horizontal,
+            frame_pack_hash: snap.active_frame_pack.as_ref().map_or(0, |p| p.state_hash),
         }
     }
 }
@@ -44,7 +49,10 @@ impl PreviewVisualKey {
 pub(super) fn render_cat_preview_bgra(
     renderer: &mut Renderer,
     snap: &SettingsSnapshot,
+    palette_override: Option<CustomPalette>,
 ) -> (Vec<u8>, u32, u32) {
+    renderer.set_frame_pack(snap.active_frame_pack.clone());
+    let frame_pack_hash = snap.active_frame_pack.as_ref().map_or(0, |p| p.state_hash);
     let pose = Pose {
         eye_open: 1.0,
         ..Default::default()
@@ -59,8 +67,9 @@ pub(super) fn render_cat_preview_bgra(
         desk_flip_horizontal: snap.cfg.desk_flip_horizontal,
         head_accessory: snap.cfg.head_accessory,
         desk_prop: snap.cfg.desk_prop,
-        custom_palette: snap.active_custom_palette,
+        custom_palette: palette_override.or(snap.active_custom_palette),
         pomodoro_hud: None,
+        frame_pack_hash,
     };
     let Some(pm) = renderer.render_desk_with_popups(
         &pose,
@@ -240,7 +249,15 @@ pub(super) unsafe fn paint_spec_sheet(mem_dc: HDC, s: &SettingsWindowState, w: i
     draw_thick_border(mem_dc, pv_rc, theme.br_ink, bw);
 
     // Spec Ledger Table
-    let skin_val = if let Some(ref custom) = s.cfg.custom_skin {
+    let base_skin_val = if let Some(ref pack_id) = s.cfg.active_frame_pack {
+        let pack_name = s
+            .frame_packs
+            .iter()
+            .find(|p| &p.id == pack_id)
+            .map(|p| p.name.as_str())
+            .unwrap_or(pack_id.as_str());
+        format!("[Pack] {pack_name}")
+    } else if let Some(ref custom) = s.cfg.custom_skin {
         custom.clone()
     } else {
         let k = BUILTIN_SKINS
@@ -249,6 +266,11 @@ pub(super) unsafe fn paint_spec_sheet(mem_dc: HDC, s: &SettingsWindowState, w: i
             .map(|(_, k)| *k)
             .unwrap_or(Key::SkinBlack);
         t(s.cfg.lang, k).to_string()
+    };
+    let skin_val = if s.draft_palette.is_some() {
+        format!("{base_skin_val} *")
+    } else {
+        base_skin_val
     };
     let acc_val = t(
         s.cfg.lang,

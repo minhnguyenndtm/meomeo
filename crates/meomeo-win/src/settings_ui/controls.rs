@@ -1,10 +1,16 @@
-use meomeo_core::{t, weekday_short, AudioSyncMode, Config, HotkeyAction, Key, PomodoroPhase};
+use meomeo_core::{
+    palette_for_skin, t, weekday_short, AudioSyncMode, Config, FramePackMode, HotkeyAction, Key,
+    Lang, PomodoroPhase, DESK_PACK_AWAY_CELL, DESK_PACK_COLS, DESK_PACK_ROWS,
+    DESK_PACK_SMOOTH_ROWS, MAX_PACK_ACCESSORIES, ROAM_PACK_COLS, ROAM_PACK_ROWS,
+};
+use meomeo_render::cell_has_visible_pixels;
+use meomeo_render::sprites::{DESK_CELL_H, DESK_CELL_W, ROAM_CELL_H, ROAM_CELL_W};
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreatePen, DeleteDC,
-    DeleteObject, EndPaint, FillRect, InvalidateRect, LineTo, MoveToEx, SelectObject, SetBkMode,
-    SetTextColor, StretchDIBits, BACKGROUND_MODE, BITMAPINFO, BITMAPINFOHEADER, BI_RGB,
+    BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreatePen, CreateSolidBrush,
+    DeleteDC, DeleteObject, EndPaint, FillRect, InvalidateRect, LineTo, MoveToEx, SelectObject,
+    SetBkMode, SetTextColor, StretchDIBits, BACKGROUND_MODE, BITMAPINFO, BITMAPINFOHEADER, BI_RGB,
     DIB_RGB_COLORS, DT_BOTTOM, DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_SINGLELINE, DT_VCENTER, HDC,
     HFONT, PAINTSTRUCT, PS_SOLID, SRCCOPY, TRANSPARENT,
 };
@@ -24,21 +30,26 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use super::layout::set_font;
 use super::theme::{
-    draw_neo_box, draw_text_str, draw_thick_border, scale_px, COL_INK, COL_MUTED, COL_RED,
+    draw_neo_box, draw_text_str, draw_thick_border, rgb, scale_px, COL_INK, COL_MUTED, COL_RED,
     COL_WHITE,
 };
 use super::{
     set_syncing_ui, with_settings, with_settings_mut, SettingsControls, SettingsSnapshot,
-    BUILTIN_SKINS, ID_BTN_CHECK_UPDATES, ID_BTN_CLOSE, ID_BTN_CREATE_TEMPLATE, ID_BTN_HK_CLR_BASE,
-    ID_BTN_HK_REC_BASE, ID_BTN_HK_RESET, ID_BTN_OPEN_SKINS, ID_BTN_POMO_SKIP,
-    ID_BTN_POMO_START_PAUSE, ID_BTN_POMO_STOP, ID_BTN_RELOAD_SKINS, ID_CHK_AUTOHIDE,
-    ID_CHK_AUTO_UPDATE, ID_CHK_BEAT_VISUALS, ID_CHK_CLICKTHROUGH, ID_CHK_DAILY_RHYTHM,
-    ID_CHK_DESK_FLIP, ID_CHK_GENTLE_NUDGE, ID_CHK_KEY_POPUPS, ID_CHK_KPM_BADGE,
-    ID_CHK_LAUNCH_LOGIN, ID_CHK_MUTE_ALL_SOUNDS, ID_CHK_PETTING, ID_CHK_PETTING_SOUND,
-    ID_CHK_POMO_AUTOREPEAT, ID_CHK_POMO_SOUND, ID_CHK_TURBO_TYPING, ID_CHK_WINDOW_PERCH,
-    ID_ED_GENTLE_NUDGE_MINS, ID_ED_POMO_FOCUS, ID_ED_POMO_LONG, ID_ED_POMO_SESSIONS,
-    ID_ED_POMO_SHORT, ID_ED_TURBO_KPM, ID_NAV_BASE, ID_RAD_AUDIO_ANY, ID_RAD_AUDIO_MEDIA,
-    ID_RAD_AUDIO_OFF, ID_TB_SCALE,
+    BUILTIN_SKINS, ID_BTN_APP_SUB_PACK, ID_BTN_APP_SUB_SKIN, ID_BTN_CHECK_UPDATES, ID_BTN_CLOSE,
+    ID_BTN_CREATE_TEMPLATE, ID_BTN_HK_CLR_BASE, ID_BTN_HK_REC_BASE, ID_BTN_HK_RESET,
+    ID_BTN_OPEN_SKINS, ID_BTN_PACK_ADD_ACC, ID_BTN_PACK_COPY_ALL, ID_BTN_PACK_COPY_GUIDE,
+    ID_BTN_PACK_CREATE, ID_BTN_PACK_DELETE, ID_BTN_PACK_DEL_ACC, ID_BTN_PACK_GRID,
+    ID_BTN_PACK_IMPORT_SHEET, ID_BTN_PACK_MODE_DESK, ID_BTN_PACK_MODE_ROAM, ID_BTN_PACK_RELOAD,
+    ID_BTN_PACK_TEMPLATE, ID_BTN_POMO_SKIP, ID_BTN_POMO_START_PAUSE, ID_BTN_POMO_STOP,
+    ID_BTN_RELOAD_SKINS, ID_BTN_SKIN_DELETE, ID_BTN_SKIN_RESET, ID_BTN_SKIN_SAVE_NEW,
+    ID_CHK_AUTOHIDE, ID_CHK_AUTO_UPDATE, ID_CHK_BEAT_VISUALS, ID_CHK_CLICKTHROUGH,
+    ID_CHK_DAILY_RHYTHM, ID_CHK_DESK_FLIP, ID_CHK_GENTLE_NUDGE, ID_CHK_KEY_POPUPS,
+    ID_CHK_KPM_BADGE, ID_CHK_LAUNCH_LOGIN, ID_CHK_MUTE_ALL_SOUNDS, ID_CHK_PACK_ACC_BASE,
+    ID_CHK_PACK_SMOOTH, ID_CHK_PETTING, ID_CHK_PETTING_SOUND, ID_CHK_POMO_AUTOREPEAT,
+    ID_CHK_POMO_SOUND, ID_CHK_TURBO_TYPING, ID_CHK_WINDOW_PERCH, ID_ED_GENTLE_NUDGE_MINS,
+    ID_ED_POMO_FOCUS, ID_ED_POMO_LONG, ID_ED_POMO_SESSIONS, ID_ED_POMO_SHORT, ID_ED_TURBO_KPM,
+    ID_NAV_BASE, ID_RAD_AUDIO_ANY, ID_RAD_AUDIO_MEDIA, ID_RAD_AUDIO_OFF, ID_SWATCH_BASE,
+    ID_TB_SCALE,
 };
 use crate::tray::AppCommand;
 
@@ -229,9 +240,33 @@ pub(super) unsafe fn clamp_numeric_edit_on_killfocus(
 pub(super) unsafe fn sync_dependent_controls_enabled(
     c: &SettingsControls,
     snap: &SettingsSnapshot,
+    has_draft_palette: bool,
+    pack_edit_mode: FramePackMode,
 ) {
     let cfg = &snap.cfg;
     let _ = EnableWindow(c.btn_check_updates, !snap.update_check_in_progress);
+    let _ = EnableWindow(c.btn_skin_reset, has_draft_palette);
+    let _ = EnableWindow(c.btn_skin_delete, cfg.custom_skin.is_some());
+    let has_pack = cfg.active_frame_pack.is_some();
+    let acc_len = cfg
+        .active_frame_pack
+        .as_deref()
+        .and_then(|id| snap.frame_packs.iter().find(|p| p.id == id))
+        .map(|p| p.accessories(pack_edit_mode).len())
+        .unwrap_or(0);
+    let _ = EnableWindow(c.btn_pack_delete, has_pack);
+    let _ = EnableWindow(c.btn_pack_import_sheet, has_pack);
+    let _ = EnableWindow(
+        c.chk_pack_smooth,
+        has_pack && pack_edit_mode == FramePackMode::Desk,
+    );
+    let _ = EnableWindow(c.btn_pack_grid, has_pack);
+    let _ = EnableWindow(
+        c.btn_pack_add_acc,
+        has_pack && acc_len < MAX_PACK_ACCESSORIES,
+    );
+    let _ = EnableWindow(c.cb_pack_acc, has_pack && acc_len > 0);
+    let _ = EnableWindow(c.btn_pack_del_acc, has_pack && acc_len > 0);
     let pomo_active = snap.pomodoro_phase != PomodoroPhase::Off;
     let _ = EnableWindow(c.btn_pomo_skip, pomo_active);
     let _ = EnableWindow(c.btn_pomo_stop, pomo_active);
@@ -282,6 +317,62 @@ pub(super) fn is_radio_selected(cfg: &Config, id: i32) -> bool {
             | (ID_RAD_AUDIO_MEDIA, AudioSyncMode::MediaOnly)
             | (ID_RAD_AUDIO_ANY, AudioSyncMode::AnyAudio)
     )
+}
+
+pub(super) fn owner_button_label(
+    lang: Lang,
+    id: i32,
+    update_in_progress: bool,
+    pomodoro_phase: PomodoroPhase,
+    pomodoro_paused: bool,
+    is_rec: bool,
+) -> &'static str {
+    match id {
+        ID_BTN_CLOSE => t(lang, Key::SettingsClose),
+        ID_BTN_CHECK_UPDATES => {
+            if update_in_progress {
+                t(lang, Key::SettingsCheckingUpdates)
+            } else {
+                t(lang, Key::CheckForUpdates)
+            }
+        }
+        ID_BTN_OPEN_SKINS => t(lang, Key::OpenSkinsFolder),
+        ID_BTN_CREATE_TEMPLATE => t(lang, Key::CreateSkinTemplate),
+        ID_BTN_RELOAD_SKINS => t(lang, Key::ReloadSkins),
+        ID_BTN_SKIN_SAVE_NEW => t(lang, Key::SkinSaveNew),
+        ID_BTN_SKIN_RESET => t(lang, Key::SkinReset),
+        ID_BTN_SKIN_DELETE => t(lang, Key::SkinDelete),
+        ID_BTN_APP_SUB_SKIN => t(lang, Key::AppearanceSubSkin),
+        ID_BTN_APP_SUB_PACK => t(lang, Key::AppearanceSubFramePack),
+        ID_BTN_PACK_DELETE => t(lang, Key::PackDeleteBtn),
+        ID_BTN_PACK_TEMPLATE => t(lang, Key::PackExportTemplateBtn),
+        ID_BTN_PACK_CREATE => t(lang, Key::PackCreateBtn),
+        ID_BTN_PACK_RELOAD => t(lang, Key::PackReloadBtn),
+        ID_BTN_PACK_MODE_DESK => t(lang, Key::PackModeDesk),
+        ID_BTN_PACK_MODE_ROAM => t(lang, Key::PackModeRoam),
+        ID_BTN_PACK_IMPORT_SHEET => t(lang, Key::PackImportSheetBtn),
+        ID_BTN_PACK_ADD_ACC => t(lang, Key::PackAddAccessoryBtn),
+        ID_BTN_PACK_DEL_ACC => t(lang, Key::PackDeleteAccessoryBtn),
+        ID_BTN_PACK_COPY_GUIDE => t(lang, Key::PackCopyGuideBtn),
+        ID_BTN_PACK_COPY_ALL => t(lang, Key::PackCopyAllBtn),
+        ID_BTN_POMO_START_PAUSE => match pomodoro_phase {
+            PomodoroPhase::Off => t(lang, Key::SettingsPomoStart),
+            _ if pomodoro_paused => t(lang, Key::PomodoroResume),
+            _ => t(lang, Key::PomodoroPause),
+        },
+        ID_BTN_POMO_SKIP => t(lang, Key::SettingsPomoSkip),
+        ID_BTN_POMO_STOP => t(lang, Key::SettingsPomoStop),
+        ID_BTN_HK_RESET => t(lang, Key::HotkeyResetDefaults),
+        x if (ID_BTN_HK_REC_BASE..ID_BTN_HK_REC_BASE + 4).contains(&x) => {
+            if is_rec {
+                t(lang, Key::HotkeyPressKeys)
+            } else {
+                t(lang, Key::HotkeyRecord)
+            }
+        }
+        x if (ID_BTN_HK_CLR_BASE..ID_BTN_HK_CLR_BASE + 4).contains(&x) => t(lang, Key::HotkeyClear),
+        _ => "",
+    }
 }
 
 pub(super) unsafe fn draw_owner_item(dis: &DRAWITEMSTRUCT) {
@@ -411,11 +502,244 @@ pub(super) unsafe fn draw_owner_item(dis: &DRAWITEMSTRUCT) {
                 DT_LEFT.0 | DT_VCENTER.0 | DT_SINGLELINE.0 | DT_END_ELLIPSIS.0,
             );
             let _ = SelectObject(mem_dc, prev_f);
+        } else if (ID_SWATCH_BASE..ID_SWATCH_BASE + 7).contains(&id) {
+            const SWATCH_KEYS: [Key; 7] = [
+                Key::SkinColorOutline,
+                Key::SkinColorFurDark,
+                Key::SkinColorFurMid,
+                Key::SkinColorFurLight,
+                Key::SkinColorEyeDark,
+                Key::SkinColorEyeMid,
+                Key::SkinColorEyeBright,
+            ];
+            let idx = (id - ID_SWATCH_BASE) as usize;
+            let pal = s
+                .draft_palette
+                .unwrap_or_else(|| palette_for_skin(s.cfg.skin, s.active_custom_palette.as_ref()));
+            let c = pal.as_rgb_array()[idx];
+            let _ = FillRect(mem_dc, &local_rc, theme.br_white);
+
+            let off = if pressed { sd(1) } else { 0 };
+            let bw = sd(2).max(2);
+            let card_rc = RECT {
+                left: off,
+                top: off,
+                right: w - sd(1) + off,
+                bottom: h - sd(1) + off,
+            };
+            let tag_h = sd(13);
+            let color_rc = RECT {
+                left: card_rc.left + bw,
+                top: card_rc.top + bw,
+                right: card_rc.right - bw,
+                bottom: (card_rc.bottom - tag_h - bw).max(card_rc.top + bw + 4),
+            };
+            let br = CreateSolidBrush(rgb(c[0], c[1], c[2]));
+            let _ = FillRect(mem_dc, &color_rc, br);
+            let _ = DeleteObject(br);
+
+            let tag_rc = RECT {
+                left: card_rc.left + bw,
+                top: color_rc.bottom,
+                right: card_rc.right - bw,
+                bottom: card_rc.bottom - bw,
+            };
+            let _ = FillRect(mem_dc, &tag_rc, theme.br_white);
+            let sep_rc = RECT {
+                left: card_rc.left,
+                top: color_rc.bottom,
+                right: card_rc.right,
+                bottom: color_rc.bottom + 1,
+            };
+            let _ = FillRect(mem_dc, &sep_rc, theme.br_ink);
+            draw_thick_border(mem_dc, card_rc, theme.br_ink, bw);
+
+            let prev_f = SelectObject(mem_dc, theme.font_tag);
+            SetBkMode(mem_dc, TRANSPARENT);
+            SetTextColor(mem_dc, COL_INK);
+            let mut tr = tag_rc;
+            draw_text_str(
+                mem_dc,
+                t(s.cfg.lang, SWATCH_KEYS[idx]),
+                &mut tr,
+                DT_CENTER.0 | DT_VCENTER.0 | DT_SINGLELINE.0 | DT_END_ELLIPSIS.0,
+            );
+            let _ = SelectObject(mem_dc, prev_f);
+        } else if id == ID_BTN_PACK_GRID {
+            let disabled = (dis.itemState.0 & ODS_DISABLED.0) != 0;
+            let _ = FillRect(mem_dc, &local_rc, theme.br_white);
+            let desk_smooth = s
+                .cfg
+                .active_frame_pack
+                .as_deref()
+                .and_then(|pid| s.frame_packs.iter().find(|p| p.id == pid))
+                .is_some_and(|p| p.desk_smooth);
+            let (cols, rows, cw, ch, layer_opt) = match s.pack_edit_mode {
+                FramePackMode::Desk => (
+                    DESK_PACK_COLS,
+                    if desk_smooth {
+                        DESK_PACK_SMOOTH_ROWS
+                    } else {
+                        DESK_PACK_ROWS
+                    },
+                    DESK_CELL_W,
+                    DESK_CELL_H,
+                    s.active_frame_pack.as_ref().and_then(|p| p.desk.as_ref()),
+                ),
+                FramePackMode::Roam => (
+                    ROAM_PACK_COLS,
+                    ROAM_PACK_ROWS,
+                    ROAM_CELL_W,
+                    ROAM_CELL_H,
+                    s.active_frame_pack.as_ref().and_then(|p| p.roam.as_ref()),
+                ),
+            };
+            let gap = sd(2).max(2);
+            let cell_w_px = ((w - gap * (cols as i32 - 1)) / cols as i32).max(8);
+            let cell_h_px = ((h - gap * (rows as i32 - 1)) / rows as i32).max(8);
+            let prev_f = SelectObject(mem_dc, theme.font_tag);
+            SetBkMode(mem_dc, TRANSPARENT);
+
+            for r in 0..rows {
+                for c in 0..cols {
+                    let idx = (r * cols + c) as usize;
+                    let cx = c as i32 * (cell_w_px + gap);
+                    let cy = r as i32 * (cell_h_px + gap);
+                    let cell_rc = RECT {
+                        left: cx,
+                        top: cy,
+                        right: cx + cell_w_px,
+                        bottom: cy + cell_h_px,
+                    };
+                    let fill_br = if disabled {
+                        theme.br_hover
+                    } else if (r + c) % 2 == 0 {
+                        theme.br_white
+                    } else {
+                        theme.br_hover
+                    };
+                    let _ = FillRect(mem_dc, &cell_rc, fill_br);
+
+                    if let Some(layer) = layer_opt {
+                        if (r + 1) * ch <= layer.height
+                            && cell_has_visible_pixels(
+                                &layer.premul_rgba,
+                                layer.width,
+                                c,
+                                r,
+                                cw,
+                                ch,
+                            )
+                        {
+                            let mut bgra = vec![0u8; (cw as usize) * (ch as usize) * 4];
+                            let ox = c * cw;
+                            let oy = r * ch;
+                            let (bg_r, bg_g, bg_b) = if (r + c) % 2 == 0 {
+                                (0xFFu32, 0xFFu32, 0xFFu32)
+                            } else {
+                                (0xEDu32, 0xF6u32, 0xEEu32)
+                            };
+                            for py in 0..ch {
+                                for px in 0..cw {
+                                    let si = (((oy + py) * layer.width + (ox + px)) * 4) as usize;
+                                    let di = ((py * cw + px) * 4) as usize;
+                                    let sp = &layer.premul_rgba[si..si + 4];
+                                    let a = sp[3] as u32;
+                                    let inv = 255 - a;
+                                    bgra[di] =
+                                        ((sp[2] as u32 + (bg_b * inv + 127) / 255).min(255)) as u8;
+                                    bgra[di + 1] =
+                                        ((sp[1] as u32 + (bg_g * inv + 127) / 255).min(255)) as u8;
+                                    bgra[di + 2] =
+                                        ((sp[0] as u32 + (bg_r * inv + 127) / 255).min(255)) as u8;
+                                    bgra[di + 3] = 255;
+                                }
+                            }
+                            let bmi = BITMAPINFO {
+                                bmiHeader: BITMAPINFOHEADER {
+                                    biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                                    biWidth: cw as i32,
+                                    biHeight: -(ch as i32),
+                                    biPlanes: 1,
+                                    biBitCount: 32,
+                                    biCompression: BI_RGB.0,
+                                    ..Default::default()
+                                },
+                                ..Default::default()
+                            };
+                            let inner_w = (cell_w_px - 4).max(4);
+                            let inner_h = (cell_h_px - 4).max(4);
+                            let fit = (inner_w as f32 / cw as f32).min(inner_h as f32 / ch as f32);
+                            let dw = (cw as f32 * fit).round().max(1.0) as i32;
+                            let dh = (ch as f32 * fit).round().max(1.0) as i32;
+                            let dx = cell_rc.left + (cell_w_px - dw) / 2;
+                            let dy = cell_rc.top + (cell_h_px - dh) / 2;
+                            let _ = StretchDIBits(
+                                mem_dc,
+                                dx,
+                                dy,
+                                dw,
+                                dh,
+                                0,
+                                0,
+                                cw as i32,
+                                ch as i32,
+                                Some(bgra.as_ptr().cast()),
+                                &bmi,
+                                DIB_RGB_COLORS,
+                                SRCCOPY,
+                            );
+                        }
+                    }
+
+                    draw_thick_border(
+                        mem_dc,
+                        cell_rc,
+                        if disabled {
+                            theme.br_muted
+                        } else {
+                            theme.br_ink
+                        },
+                        1,
+                    );
+                    SetTextColor(mem_dc, if disabled { COL_MUTED } else { COL_INK });
+                    let tag =
+                        if s.pack_edit_mode == FramePackMode::Desk && idx == DESK_PACK_AWAY_CELL {
+                            "14*".to_string()
+                        } else {
+                            format!("{idx:02}")
+                        };
+                    let mut tr = RECT {
+                        left: cell_rc.left + 2,
+                        top: cell_rc.top + 1,
+                        right: cell_rc.right - 2,
+                        bottom: cell_rc.bottom - 1,
+                    };
+                    draw_text_str(mem_dc, &tag, &mut tr, DT_LEFT.0 | DT_SINGLELINE.0);
+                }
+            }
+            let _ = SelectObject(mem_dc, prev_f);
         } else if id == ID_BTN_CLOSE
             || id == ID_BTN_CHECK_UPDATES
             || id == ID_BTN_OPEN_SKINS
             || id == ID_BTN_CREATE_TEMPLATE
             || id == ID_BTN_RELOAD_SKINS
+            || id == ID_BTN_SKIN_SAVE_NEW
+            || id == ID_BTN_SKIN_RESET
+            || id == ID_BTN_SKIN_DELETE
+            || id == ID_BTN_APP_SUB_SKIN
+            || id == ID_BTN_APP_SUB_PACK
+            || id == ID_BTN_PACK_DELETE
+            || id == ID_BTN_PACK_TEMPLATE
+            || id == ID_BTN_PACK_CREATE
+            || id == ID_BTN_PACK_RELOAD
+            || id == ID_BTN_PACK_MODE_DESK
+            || id == ID_BTN_PACK_MODE_ROAM
+            || id == ID_BTN_PACK_IMPORT_SHEET
+            || id == ID_BTN_PACK_ADD_ACC
+            || id == ID_BTN_PACK_DEL_ACC
+            || id == ID_BTN_PACK_COPY_GUIDE
+            || id == ID_BTN_PACK_COPY_ALL
             || id == ID_BTN_POMO_START_PAUSE
             || id == ID_BTN_POMO_SKIP
             || id == ID_BTN_POMO_STOP
@@ -424,7 +748,11 @@ pub(super) unsafe fn draw_owner_item(dis: &DRAWITEMSTRUCT) {
             || (ID_BTN_HK_CLR_BASE..ID_BTN_HK_CLR_BASE + 4).contains(&id)
         {
             let disabled = (dis.itemState.0 & ODS_DISABLED.0) != 0;
-            let bg_outer = if id == ID_BTN_CLOSE || id == ID_BTN_CHECK_UPDATES {
+            let bg_outer = if id == ID_BTN_CLOSE
+                || id == ID_BTN_CHECK_UPDATES
+                || id == ID_BTN_APP_SUB_SKIN
+                || id == ID_BTN_APP_SUB_PACK
+            {
                 theme.br_mint
             } else {
                 theme.br_white
@@ -435,11 +763,31 @@ pub(super) unsafe fn draw_owner_item(dis: &DRAWITEMSTRUCT) {
                 && s.recording_action
                     == Some(HotkeyAction::ALL[(id - ID_BTN_HK_REC_BASE) as usize]);
             let is_clr = (ID_BTN_HK_CLR_BASE..ID_BTN_HK_CLR_BASE + 4).contains(&id);
+            let sub_active = (id == ID_BTN_APP_SUB_SKIN && s.appearance_sub_tab == 0)
+                || (id == ID_BTN_APP_SUB_PACK && s.appearance_sub_tab == 1);
+            let mode_active = (id == ID_BTN_PACK_MODE_DESK
+                && s.pack_edit_mode == FramePackMode::Desk)
+                || (id == ID_BTN_PACK_MODE_ROAM && s.pack_edit_mode == FramePackMode::Roam);
 
             let (fill, border_br, txt_col) = if disabled {
                 (theme.br_hover, theme.br_muted, COL_MUTED)
             } else if id == ID_BTN_CLOSE {
                 (theme.br_ink, theme.br_ink, COL_WHITE)
+            } else if sub_active {
+                (theme.br_amber, theme.br_ink, COL_INK)
+            } else if mode_active {
+                (theme.br_tag_mint, theme.br_ink, COL_INK)
+            } else if id == ID_BTN_SKIN_SAVE_NEW
+                || id == ID_BTN_PACK_CREATE
+                || id == ID_BTN_PACK_ADD_ACC
+                || id == ID_BTN_PACK_COPY_GUIDE
+            {
+                (theme.br_green, theme.br_ink, COL_WHITE)
+            } else if id == ID_BTN_SKIN_DELETE
+                || id == ID_BTN_PACK_DELETE
+                || id == ID_BTN_PACK_DEL_ACC
+            {
+                (theme.br_red, theme.br_ink, COL_WHITE)
             } else if id == ID_BTN_POMO_START_PAUSE && s.pomodoro_phase != PomodoroPhase::Off {
                 if s.pomodoro_paused {
                     (theme.br_amber, theme.br_ink, COL_INK)
@@ -455,7 +803,11 @@ pub(super) unsafe fn draw_owner_item(dis: &DRAWITEMSTRUCT) {
             };
 
             let off = if pressed && !disabled { sd(2) } else { 0 };
-            let sh = if pressed || disabled { 0 } else { sd(2).max(2) };
+            let sh = if pressed || disabled || sub_active {
+                0
+            } else {
+                sd(2).max(2)
+            };
             let box_rc = RECT {
                 left: off,
                 top: off,
@@ -464,35 +816,14 @@ pub(super) unsafe fn draw_owner_item(dis: &DRAWITEMSTRUCT) {
             };
             draw_neo_box(mem_dc, box_rc, fill, border_br, sd(2).max(2), sh);
 
-            let text = match id {
-                ID_BTN_CLOSE => t(s.cfg.lang, Key::SettingsClose),
-                ID_BTN_CHECK_UPDATES => {
-                    if s.update_check_in_progress {
-                        t(s.cfg.lang, Key::SettingsCheckingUpdates)
-                    } else {
-                        t(s.cfg.lang, Key::CheckForUpdates)
-                    }
-                }
-                ID_BTN_OPEN_SKINS => t(s.cfg.lang, Key::OpenSkinsFolder),
-                ID_BTN_CREATE_TEMPLATE => t(s.cfg.lang, Key::CreateSkinTemplate),
-                ID_BTN_RELOAD_SKINS => t(s.cfg.lang, Key::ReloadSkins),
-                ID_BTN_POMO_START_PAUSE => match s.pomodoro_phase {
-                    PomodoroPhase::Off => t(s.cfg.lang, Key::SettingsPomoStart),
-                    _ if s.pomodoro_paused => t(s.cfg.lang, Key::PomodoroResume),
-                    _ => t(s.cfg.lang, Key::PomodoroPause),
-                },
-                ID_BTN_POMO_SKIP => t(s.cfg.lang, Key::SettingsPomoSkip),
-                ID_BTN_POMO_STOP => t(s.cfg.lang, Key::SettingsPomoStop),
-                ID_BTN_HK_RESET => t(s.cfg.lang, Key::HotkeyResetDefaults),
-                x if (ID_BTN_HK_REC_BASE..ID_BTN_HK_REC_BASE + 4).contains(&x) => {
-                    if is_rec {
-                        t(s.cfg.lang, Key::HotkeyPressKeys)
-                    } else {
-                        t(s.cfg.lang, Key::HotkeyRecord)
-                    }
-                }
-                _ => t(s.cfg.lang, Key::HotkeyClear),
-            };
+            let text = owner_button_label(
+                s.cfg.lang,
+                id,
+                s.update_check_in_progress,
+                s.pomodoro_phase,
+                s.pomodoro_paused,
+                is_rec,
+            );
             let prev_f = SelectObject(mem_dc, theme.font_ui_bold);
             SetBkMode(mem_dc, TRANSPARENT);
             SetTextColor(mem_dc, txt_col);
@@ -574,7 +905,27 @@ pub(super) unsafe fn draw_owner_item(dis: &DRAWITEMSTRUCT) {
             let _ = SelectObject(mem_dc, prev_f);
         } else {
             // Checkbox owner-draw
-            let checked = is_checkbox_checked(&s.cfg, id);
+            let pack_acc_opt = if (ID_CHK_PACK_ACC_BASE..ID_CHK_PACK_ACC_BASE + 4).contains(&id) {
+                let acc_idx = (id - ID_CHK_PACK_ACC_BASE) as usize;
+                s.cfg
+                    .active_frame_pack
+                    .as_deref()
+                    .and_then(|pid| s.frame_packs.iter().find(|p| p.id == pid))
+                    .and_then(|p| p.accessories(s.pack_edit_mode).get(acc_idx))
+            } else {
+                None
+            };
+            let checked = if id == ID_CHK_PACK_SMOOTH {
+                s.cfg
+                    .active_frame_pack
+                    .as_deref()
+                    .and_then(|pid| s.frame_packs.iter().find(|p| p.id == pid))
+                    .is_some_and(|p| p.desk_smooth)
+            } else if let Some(acc) = pack_acc_opt {
+                acc.enabled
+            } else {
+                is_checkbox_checked(&s.cfg, id)
+            };
             let disabled = (dis.itemState.0 & ODS_DISABLED.0) != 0;
             let is_mute = id == ID_CHK_MUTE_ALL_SOUNDS;
             let _ = FillRect(mem_dc, &local_rc, theme.br_white);
@@ -661,11 +1012,15 @@ pub(super) unsafe fn draw_owner_item(dis: &DRAWITEMSTRUCT) {
                 ID_CHK_TURBO_TYPING => Some(Key::TurboTyping),
                 ID_CHK_BEAT_VISUALS => Some(Key::AudioReactiveVisuals),
                 ID_CHK_MUTE_ALL_SOUNDS => Some(Key::MuteAllSounds),
+                ID_CHK_PACK_SMOOTH => Some(Key::PackSmoothToggle),
                 ID_CHK_POMO_AUTOREPEAT => Some(Key::PomodoroAutoRepeat),
                 ID_CHK_POMO_SOUND => Some(Key::PomodoroSoundEnabled),
                 _ => None,
             };
-            if let Some(k) = label_key {
+            if let Some(label_str) = pack_acc_opt
+                .map(|acc| acc.name.as_str())
+                .or_else(|| label_key.map(|k| t(s.cfg.lang, k)))
+            {
                 let prev_f = SelectObject(
                     mem_dc,
                     if is_mute && checked {
@@ -693,7 +1048,7 @@ pub(super) unsafe fn draw_owner_item(dis: &DRAWITEMSTRUCT) {
                 };
                 draw_text_str(
                     mem_dc,
-                    t(s.cfg.lang, k),
+                    label_str,
                     &mut tr,
                     DT_LEFT.0 | DT_VCENTER.0 | DT_SINGLELINE.0 | DT_END_ELLIPSIS.0,
                 );

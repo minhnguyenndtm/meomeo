@@ -1,7 +1,7 @@
 use meomeo_core::{
     t, AudioSyncMode, BeatSensitivity, Config, CustomPalette, DeskIdleMode, DeskProp,
-    HeadAccessory, HotkeyAction, HotkeyBinding, Key, KeyboardTheme, Lang, PomodoroPhase,
-    PomodoroPreset, RgbLedMode, RoamZone, SkinId,
+    FramePackManifest, FramePackMode, HeadAccessory, HotkeyAction, HotkeyBinding, Key,
+    KeyboardTheme, Lang, PomodoroPhase, PomodoroPreset, RgbLedMode, RoamZone, SkinId,
 };
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{HINSTANCE, HWND, POINT};
@@ -57,6 +57,8 @@ pub const CMD_BEAT_SENS_HIGH: u16 = 1097;
 pub const CMD_CUSTOM_SKIN_NONE: u16 = 1100;
 pub const CMD_CUSTOM_SKIN_BASE: u16 = 1101;
 pub const CMD_OPEN_SKINS_FOLDER: u16 = 1120;
+pub const CMD_FRAME_PACK_NONE: u16 = 1130;
+pub const CMD_FRAME_PACK_BASE: u16 = 1131;
 pub const CMD_QUIT: u16 = 1099;
 
 #[derive(Debug, Clone)]
@@ -67,7 +69,7 @@ pub struct PomodoroMenuState {
 }
 
 /// Unified application command decoupled from Win32 menu IDs for reuse by Settings UI.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum AppCommand {
     OpenSettings,
     ToggleRoam,
@@ -102,6 +104,19 @@ pub enum AppCommand {
     SetSkin(SkinId),
     ClearCustomSkin,
     SelectCustomSkin(usize),
+    SaveCustomSkin(String, CustomPalette),
+    DeleteCustomSkin(String),
+    SelectFramePack(Option<String>),
+    SelectFramePackIndex(usize),
+    CreateFramePack(String),
+    DeleteFramePack(String),
+    ReloadFramePacks,
+    ImportFramePackSheet(String, FramePackMode, Vec<u8>),
+    ImportFramePackCell(String, FramePackMode, usize, Vec<u8>),
+    ImportFramePackAccessory(String, FramePackMode, String, Vec<u8>),
+    ToggleFramePackAccessory(String, FramePackMode, String),
+    DeleteFramePackAccessory(String, FramePackMode, String),
+    SetFramePackDeskSmooth(String, bool),
     SetHeadAccessory(HeadAccessory),
     SetDeskProp(DeskProp),
     SetRoamZone(RoamZone),
@@ -164,6 +179,10 @@ impl AppCommand {
             x if (CMD_CUSTOM_SKIN_BASE..CMD_CUSTOM_SKIN_BASE + 16).contains(&x) => {
                 Some(Self::SelectCustomSkin((x - CMD_CUSTOM_SKIN_BASE) as usize))
             }
+            CMD_FRAME_PACK_NONE => Some(Self::SelectFramePack(None)),
+            x if (CMD_FRAME_PACK_BASE..CMD_FRAME_PACK_BASE + 16).contains(&x) => Some(
+                Self::SelectFramePackIndex((x - CMD_FRAME_PACK_BASE) as usize),
+            ),
             CMD_OPEN_SKINS_FOLDER => Some(Self::OpenSkinsFolder),
             CMD_ACC_NONE => Some(Self::SetHeadAccessory(HeadAccessory::None)),
             CMD_ACC_GLASSES => Some(Self::SetHeadAccessory(HeadAccessory::Glasses)),
@@ -280,6 +299,7 @@ unsafe fn add_submenu(parent: HMENU, sub: HMENU, label: &str) {
     let _ = AppendMenuW(parent, MF_POPUP, sub.0 as usize, PCWSTR(w.as_ptr()));
 }
 
+#[allow(clippy::too_many_arguments)]
 pub unsafe fn show_context_menu(
     hwnd: HWND,
     cfg: &Config,
@@ -288,6 +308,7 @@ pub unsafe fn show_context_menu(
     is_laser_active: bool,
     pomo: &PomodoroMenuState,
     custom_skins: &[(String, CustomPalette)],
+    frame_packs: &[FramePackManifest],
 ) {
     if hwnd.0.is_null() || !IsWindow(hwnd).as_bool() {
         return;
@@ -453,7 +474,7 @@ pub unsafe fn show_context_menu(
                 sub_skin,
                 id,
                 t(lang, k),
-                cfg.custom_skin.is_none() && cfg.skin == sk,
+                cfg.active_frame_pack.is_none() && cfg.custom_skin.is_none() && cfg.skin == sk,
             );
         }
         if !custom_skins.is_empty() {
@@ -463,7 +484,7 @@ pub unsafe fn show_context_menu(
                     sub_custom,
                     CMD_CUSTOM_SKIN_NONE,
                     t(lang, Key::CustomSkinNone),
-                    cfg.custom_skin.is_none(),
+                    cfg.active_frame_pack.is_none() && cfg.custom_skin.is_none(),
                 );
                 for (idx, (name, _)) in custom_skins.iter().take(16).enumerate() {
                     let id = CMD_CUSTOM_SKIN_BASE + idx as u16;
@@ -471,10 +492,32 @@ pub unsafe fn show_context_menu(
                         sub_custom,
                         id,
                         name,
-                        cfg.custom_skin.as_deref() == Some(name.as_str()),
+                        cfg.active_frame_pack.is_none()
+                            && cfg.custom_skin.as_deref() == Some(name.as_str()),
                     );
                 }
                 add_submenu(sub_skin, sub_custom, t(lang, Key::CustomSkins));
+            }
+        }
+        if !frame_packs.is_empty() {
+            let _ = AppendMenuW(sub_skin, MF_SEPARATOR, 0, None);
+            if let Ok(sub_packs) = CreatePopupMenu() {
+                add_item(
+                    sub_packs,
+                    CMD_FRAME_PACK_NONE,
+                    t(lang, Key::PackNoneOption),
+                    cfg.active_frame_pack.is_none(),
+                );
+                for (idx, pack) in frame_packs.iter().take(16).enumerate() {
+                    let id = CMD_FRAME_PACK_BASE + idx as u16;
+                    add_item(
+                        sub_packs,
+                        id,
+                        &pack.name,
+                        cfg.active_frame_pack.as_deref() == Some(pack.id.as_str()),
+                    );
+                }
+                add_submenu(sub_skin, sub_packs, t(lang, Key::AppearanceSubFramePack));
             }
         }
         let _ = AppendMenuW(sub_skin, MF_SEPARATOR, 0, None);

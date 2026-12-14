@@ -1,7 +1,7 @@
 use meomeo_core::{
-    build_pomodoro_7day_bars, format_streak, t, AudioSyncMode, BeatSensitivity, DeskIdleMode,
-    DeskProp, HeadAccessory, HotkeyAction, Key, KeyboardTheme, Lang, PomodoroChartBar,
-    PomodoroPhase, PomodoroPreset, RgbLedMode, RoamZone,
+    build_pomodoro_7day_bars, format_streak, frame_pack_prompt_spec, t, AudioSyncMode,
+    BeatSensitivity, DeskIdleMode, DeskProp, FramePackMode, HeadAccessory, HotkeyAction, Key,
+    KeyboardTheme, Lang, PomodoroChartBar, PomodoroPhase, PomodoroPreset, RgbLedMode, RoamZone,
 };
 use meomeo_render::PomodoroChartLayout;
 use windows::core::{w, PCWSTR};
@@ -17,9 +17,10 @@ use windows::Win32::UI::Controls::{
 use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, GetClientRect, GetWindowRect, IsWindow, SendMessageW, ShowWindow, BN_CLICKED,
-    BS_OWNERDRAW, CBN_SELCHANGE, CBS_DROPDOWNLIST, EN_CHANGE, EN_KILLFOCUS, ES_NUMBER, ES_READONLY,
-    HMENU, SW_HIDE, SW_SHOW, WINDOW_STYLE, WS_BORDER, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS,
-    WS_EX_CONTROLPARENT, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
+    BS_OWNERDRAW, CBN_SELCHANGE, CBS_DROPDOWNLIST, EN_CHANGE, EN_KILLFOCUS, ES_AUTOVSCROLL,
+    ES_MULTILINE, ES_NUMBER, ES_READONLY, HMENU, SW_HIDE, SW_SHOW, WINDOW_STYLE, WS_BORDER,
+    WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_EX_CONTROLPARENT, WS_TABSTOP, WS_VISIBLE,
+    WS_VSCROLL,
 };
 
 use super::controls::{
@@ -33,20 +34,31 @@ use super::theme::{
 };
 use super::{
     with_settings, SettingsControls, SettingsSnapshot, BUILTIN_SKINS, IDLE_OPTIONS,
-    ID_BTN_CHECK_UPDATES, ID_BTN_CLOSE, ID_BTN_CREATE_TEMPLATE, ID_BTN_HK_CLR_BASE,
-    ID_BTN_HK_REC_BASE, ID_BTN_HK_RESET, ID_BTN_OPEN_SKINS, ID_BTN_POMO_SKIP,
-    ID_BTN_POMO_START_PAUSE, ID_BTN_POMO_STOP, ID_BTN_RELOAD_SKINS, ID_CB_ACCESSORY,
-    ID_CB_BEAT_SENS, ID_CB_IDLE, ID_CB_IDLE_MODE, ID_CB_KB_THEME, ID_CB_LANG, ID_CB_POMO_PRESET,
-    ID_CB_PROP, ID_CB_RGB_LED, ID_CB_ROAM_ZONE, ID_CB_SKIN, ID_CHK_AUTOHIDE, ID_CHK_AUTO_UPDATE,
-    ID_CHK_BEAT_VISUALS, ID_CHK_CLICKTHROUGH, ID_CHK_DAILY_RHYTHM, ID_CHK_DESK_FLIP,
-    ID_CHK_GENTLE_NUDGE, ID_CHK_KEY_POPUPS, ID_CHK_KPM_BADGE, ID_CHK_LAUNCH_LOGIN,
-    ID_CHK_MUTE_ALL_SOUNDS, ID_CHK_PETTING, ID_CHK_PETTING_SOUND, ID_CHK_POMO_AUTOREPEAT,
-    ID_CHK_POMO_SOUND, ID_CHK_TURBO_TYPING, ID_CHK_WINDOW_PERCH, ID_ED_GENTLE_NUDGE_MINS,
-    ID_ED_POMO_FOCUS, ID_ED_POMO_LONG, ID_ED_POMO_SESSIONS, ID_ED_POMO_SHORT, ID_ED_TURBO_KPM,
-    ID_NAV_BASE, ID_POMO_CHART, ID_RAD_AUDIO_ANY, ID_RAD_AUDIO_MEDIA, ID_RAD_AUDIO_OFF,
+    ID_BTN_APP_SUB_PACK, ID_BTN_APP_SUB_SKIN, ID_BTN_CHECK_UPDATES, ID_BTN_CLOSE,
+    ID_BTN_CREATE_TEMPLATE, ID_BTN_HK_CLR_BASE, ID_BTN_HK_REC_BASE, ID_BTN_HK_RESET,
+    ID_BTN_OPEN_SKINS, ID_BTN_PACK_ADD_ACC, ID_BTN_PACK_COPY_ALL, ID_BTN_PACK_COPY_GUIDE,
+    ID_BTN_PACK_CREATE, ID_BTN_PACK_DELETE, ID_BTN_PACK_DEL_ACC, ID_BTN_PACK_GRID,
+    ID_BTN_PACK_IMPORT_SHEET, ID_BTN_PACK_MODE_DESK, ID_BTN_PACK_MODE_ROAM, ID_BTN_PACK_RELOAD,
+    ID_BTN_PACK_TEMPLATE, ID_BTN_POMO_SKIP, ID_BTN_POMO_START_PAUSE, ID_BTN_POMO_STOP,
+    ID_BTN_RELOAD_SKINS, ID_BTN_SKIN_DELETE, ID_BTN_SKIN_RESET, ID_BTN_SKIN_SAVE_NEW,
+    ID_CB_ACCESSORY, ID_CB_BEAT_SENS, ID_CB_IDLE, ID_CB_IDLE_MODE, ID_CB_KB_THEME, ID_CB_LANG,
+    ID_CB_PACK_ACC, ID_CB_PACK_SELECT, ID_CB_POMO_PRESET, ID_CB_PROP, ID_CB_RGB_LED,
+    ID_CB_ROAM_ZONE, ID_CB_SKIN, ID_CHK_AUTOHIDE, ID_CHK_AUTO_UPDATE, ID_CHK_BEAT_VISUALS,
+    ID_CHK_CLICKTHROUGH, ID_CHK_DAILY_RHYTHM, ID_CHK_DESK_FLIP, ID_CHK_GENTLE_NUDGE,
+    ID_CHK_KEY_POPUPS, ID_CHK_KPM_BADGE, ID_CHK_LAUNCH_LOGIN, ID_CHK_MUTE_ALL_SOUNDS,
+    ID_CHK_PACK_ACC_BASE, ID_CHK_PACK_SMOOTH, ID_CHK_PETTING, ID_CHK_PETTING_SOUND,
+    ID_CHK_POMO_AUTOREPEAT, ID_CHK_POMO_SOUND, ID_CHK_TURBO_TYPING, ID_CHK_WINDOW_PERCH,
+    ID_ED_GENTLE_NUDGE_MINS, ID_ED_PACK_GUIDE, ID_ED_PACK_NAME, ID_ED_POMO_FOCUS, ID_ED_POMO_LONG,
+    ID_ED_POMO_SESSIONS, ID_ED_POMO_SHORT, ID_ED_SKIN_NAME, ID_ED_TURBO_KPM, ID_NAV_BASE,
+    ID_POMO_CHART, ID_RAD_AUDIO_ANY, ID_RAD_AUDIO_MEDIA, ID_RAD_AUDIO_OFF, ID_SWATCH_BASE,
     ID_TB_OPACITY, ID_TB_SCALE, ID_UD_GENTLE_NUDGE_MINS, ID_UD_POMO_FOCUS, ID_UD_POMO_LONG,
     ID_UD_POMO_SESSIONS, ID_UD_POMO_SHORT, ID_UD_TURBO_KPM, PAGE_CLASS,
 };
+
+pub(super) const PACK_VIEWPORT_Y_DIP: i32 = 40;
+pub(super) const PACK_VIEWPORT_H_DIP: i32 = 506;
+pub(super) const PACK_SUBTAB_CONTENT_H_DIP: i32 = 822;
+pub(super) const PACK_MAX_SCROLL_DIP: i32 = PACK_SUBTAB_CONTENT_H_DIP - PACK_VIEWPORT_H_DIP;
 use crate::tray::AppCommand;
 
 pub(super) unsafe fn create_pages_and_controls(
@@ -560,10 +572,39 @@ pub(super) unsafe fn create_pages_and_controls(
         s(28),
     );
 
-    // --- Page 1: Appearance ---
+    // --- Page 1: Appearance (2 sub-tabs: Skin & Palette | Custom Frame Pack) ---
     let p1 = pages[1];
-    // Card 1: CAT & DESK (y=14, h=174)
-    let mut y1 = s(28);
+    let btn_app_sub_skin = create_ctrl(
+        p1,
+        hinst,
+        theme.font_ui_bold,
+        w!("BUTTON"),
+        "",
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | WINDOW_STYLE(BS_OWNERDRAW as u32),
+        Default::default(),
+        ID_BTN_APP_SUB_SKIN,
+        card_x,
+        s(8),
+        s(194),
+        s(26),
+    );
+    let btn_app_sub_pack = create_ctrl(
+        p1,
+        hinst,
+        theme.font_ui_bold,
+        w!("BUTTON"),
+        "",
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | WINDOW_STYLE(BS_OWNERDRAW as u32),
+        Default::default(),
+        ID_BTN_APP_SUB_PACK,
+        card_x + s(200),
+        s(8),
+        s(194),
+        s(26),
+    );
+
+    // Sub-tab 0: Card 1 CAT & DESK (y=44, h=146)
+    let mut y1 = s(55);
     let lbl_skin = create_ctrl(
         p1,
         hinst,
@@ -592,7 +633,7 @@ pub(super) unsafe fn create_pages_and_controls(
         ctrl_w,
         cb_drop_h,
     );
-    y1 += s(30);
+    y1 += s(25);
 
     let lbl_acc = create_ctrl(
         p1,
@@ -622,7 +663,7 @@ pub(super) unsafe fn create_pages_and_controls(
         ctrl_w,
         cb_drop_h,
     );
-    y1 += s(30);
+    y1 += s(25);
 
     let lbl_prop = create_ctrl(
         p1,
@@ -652,7 +693,7 @@ pub(super) unsafe fn create_pages_and_controls(
         ctrl_w,
         cb_drop_h,
     );
-    y1 += s(30);
+    y1 += s(25);
 
     let lbl_kb_theme = create_ctrl(
         p1,
@@ -682,7 +723,7 @@ pub(super) unsafe fn create_pages_and_controls(
         ctrl_w,
         cb_drop_h,
     );
-    y1 += s(30);
+    y1 += s(25);
 
     let lbl_rgb_led = create_ctrl(
         p1,
@@ -713,8 +754,8 @@ pub(super) unsafe fn create_pages_and_controls(
         cb_drop_h,
     );
 
-    // Card 2: EFFECTS & TURBO (y=202, h=174)
-    y1 = s(218);
+    // Sub-tab 0: Card 2 EFFECTS & TURBO (y=202, h=146)
+    y1 = s(215);
     let chk_key_popups = create_ctrl(
         p1,
         hinst,
@@ -727,9 +768,9 @@ pub(super) unsafe fn create_pages_and_controls(
         lbl_x,
         y1,
         full_chk_w,
-        s(24),
+        s(21),
     );
-    y1 += s(26);
+    y1 += s(23);
     let chk_kpm_badge = create_ctrl(
         p1,
         hinst,
@@ -742,9 +783,9 @@ pub(super) unsafe fn create_pages_and_controls(
         lbl_x,
         y1,
         full_chk_w,
-        s(24),
+        s(21),
     );
-    y1 += s(26);
+    y1 += s(23);
     let chk_desk_flip = create_ctrl(
         p1,
         hinst,
@@ -757,9 +798,9 @@ pub(super) unsafe fn create_pages_and_controls(
         lbl_x,
         y1,
         full_chk_w,
-        s(24),
+        s(21),
     );
-    y1 += s(26);
+    y1 += s(23);
     let chk_turbo_typing = create_ctrl(
         p1,
         hinst,
@@ -772,9 +813,9 @@ pub(super) unsafe fn create_pages_and_controls(
         lbl_x,
         y1,
         full_chk_w,
-        s(24),
+        s(21),
     );
-    y1 += s(30);
+    y1 += s(26);
     let ud_w_tab1 = s(92);
     let lbl_turbo_kpm = create_ctrl(
         p1,
@@ -826,8 +867,108 @@ pub(super) unsafe fn create_pages_and_controls(
     );
     SendMessageW(ud_turbo_kpm, UDM_SETRANGE32, WPARAM(100), LPARAM(500));
 
-    // Card 3: CUSTOM SKINS (y=390, h=78)
-    let btn_y1 = s(414);
+    // Sub-tab 0: Card 3 CUSTOM SKINS (y=360, h=176 -> bottom 536 < 546 DIP)
+    let sw_w = s(50);
+    let sw_gap = s(7);
+    let sw_y = s(374);
+    let sw_h = s(36);
+    let mut btn_swatches = [HWND::default(); 7];
+    for (i, slot) in btn_swatches.iter_mut().enumerate() {
+        *slot = create_ctrl(
+            p1,
+            hinst,
+            theme.font_tag,
+            w!("BUTTON"),
+            "",
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | WINDOW_STYLE(BS_OWNERDRAW as u32),
+            Default::default(),
+            ID_SWATCH_BASE + i as i32,
+            lbl_x + (i as i32) * (sw_w + sw_gap),
+            sw_y,
+            sw_w,
+            sw_h,
+        );
+    }
+
+    let act_y = s(418);
+    let ed_name_w = s(138);
+    let ed_skin_name = create_ctrl(
+        p1,
+        hinst,
+        font_mono,
+        w!("EDIT"),
+        "",
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_BORDER | WINDOW_STYLE(0x0080),
+        Default::default(),
+        ID_ED_SKIN_NAME,
+        lbl_x,
+        act_y,
+        ed_name_w,
+        s(24),
+    );
+    SendMessageW(ed_skin_name, 0x00C5, WPARAM(32), LPARAM(0));
+
+    let save_w = s(88);
+    let reset_w = s(72);
+    let del_w = s(76);
+    let btn_skin_save_new = create_ctrl(
+        p1,
+        hinst,
+        theme.font_ui_bold,
+        w!("BUTTON"),
+        "",
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | WINDOW_STYLE(BS_OWNERDRAW as u32),
+        Default::default(),
+        ID_BTN_SKIN_SAVE_NEW,
+        lbl_x + ed_name_w + s(6),
+        act_y,
+        save_w,
+        s(24),
+    );
+    let btn_skin_reset = create_ctrl(
+        p1,
+        hinst,
+        theme.font_ui_bold,
+        w!("BUTTON"),
+        "",
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | WINDOW_STYLE(BS_OWNERDRAW as u32),
+        Default::default(),
+        ID_BTN_SKIN_RESET,
+        lbl_x + ed_name_w + s(6) + save_w + s(6),
+        act_y,
+        reset_w,
+        s(24),
+    );
+    let btn_skin_delete = create_ctrl(
+        p1,
+        hinst,
+        theme.font_ui_bold,
+        w!("BUTTON"),
+        "",
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | WINDOW_STYLE(BS_OWNERDRAW as u32),
+        Default::default(),
+        ID_BTN_SKIN_DELETE,
+        lbl_x + ed_name_w + s(6) + save_w + s(6) + reset_w + s(6),
+        act_y,
+        del_w,
+        s(24),
+    );
+    let lbl_skin_status = create_ctrl(
+        p1,
+        hinst,
+        theme.font_tag,
+        w!("STATIC"),
+        "",
+        WS_CHILD | WS_VISIBLE,
+        Default::default(),
+        0,
+        lbl_x,
+        s(446),
+        full_chk_w,
+        s(16),
+    );
+
+    let btn_y1 = s(468);
     let btn_w = (card_w - s(44)) / 3;
     let btn_open_skins = create_ctrl(
         p1,
@@ -841,7 +982,7 @@ pub(super) unsafe fn create_pages_and_controls(
         lbl_x,
         btn_y1,
         btn_w,
-        s(34),
+        s(30),
     );
     let btn_create_template = create_ctrl(
         p1,
@@ -855,7 +996,7 @@ pub(super) unsafe fn create_pages_and_controls(
         lbl_x + btn_w + s(8),
         btn_y1,
         btn_w,
-        s(34),
+        s(30),
     );
     let btn_reload_skins = create_ctrl(
         p1,
@@ -869,7 +1010,334 @@ pub(super) unsafe fn create_pages_and_controls(
         lbl_x + (btn_w + s(8)) * 2,
         btn_y1,
         btn_w,
-        s(34),
+        s(30),
+    );
+
+    // Sub-tab 1: Clipped scrollable viewport below sub-tab bar (initially hidden)
+    let pack_viewport = CreateWindowExW(
+        WS_EX_CONTROLPARENT,
+        PAGE_CLASS,
+        PCWSTR::null(),
+        WS_CHILD | WS_CLIPCHILDREN | WS_CLIPSIBLINGS | WS_VSCROLL,
+        0,
+        s(PACK_VIEWPORT_Y_DIP),
+        pw,
+        ph - s(PACK_VIEWPORT_Y_DIP),
+        p1,
+        HMENU::default(),
+        hinst,
+        None,
+    )
+    .unwrap_or_default();
+    let pack_w = s(374);
+    let cb_pack_select = create_ctrl(
+        pack_viewport,
+        hinst,
+        font_ui,
+        w!("COMBOBOX"),
+        "",
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL | WINDOW_STYLE(CBS_DROPDOWNLIST as u32),
+        Default::default(),
+        ID_CB_PACK_SELECT,
+        lbl_x,
+        s(28),
+        s(228),
+        cb_drop_h,
+    );
+    let btn_pack_delete = create_ctrl(
+        pack_viewport,
+        hinst,
+        theme.font_ui_bold,
+        w!("BUTTON"),
+        "",
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | WINDOW_STYLE(BS_OWNERDRAW as u32),
+        Default::default(),
+        ID_BTN_PACK_DELETE,
+        lbl_x + s(234),
+        s(28),
+        s(66),
+        s(22),
+    );
+    let btn_pack_template = create_ctrl(
+        pack_viewport,
+        hinst,
+        theme.font_ui_bold,
+        w!("BUTTON"),
+        "",
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | WINDOW_STYLE(BS_OWNERDRAW as u32),
+        Default::default(),
+        ID_BTN_PACK_TEMPLATE,
+        lbl_x + s(306),
+        s(28),
+        s(68),
+        s(22),
+    );
+    let ed_pack_name = create_ctrl(
+        pack_viewport,
+        hinst,
+        font_mono,
+        w!("EDIT"),
+        "",
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_BORDER | WINDOW_STYLE(0x0080),
+        Default::default(),
+        ID_ED_PACK_NAME,
+        lbl_x,
+        s(56),
+        s(164),
+        s(22),
+    );
+    SendMessageW(ed_pack_name, 0x00C5, WPARAM(32), LPARAM(0));
+    let btn_pack_create = create_ctrl(
+        pack_viewport,
+        hinst,
+        theme.font_ui_bold,
+        w!("BUTTON"),
+        "",
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | WINDOW_STYLE(BS_OWNERDRAW as u32),
+        Default::default(),
+        ID_BTN_PACK_CREATE,
+        lbl_x + s(170),
+        s(56),
+        s(96),
+        s(22),
+    );
+    let btn_pack_reload = create_ctrl(
+        pack_viewport,
+        hinst,
+        theme.font_ui_bold,
+        w!("BUTTON"),
+        "",
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | WINDOW_STYLE(BS_OWNERDRAW as u32),
+        Default::default(),
+        ID_BTN_PACK_RELOAD,
+        lbl_x + s(272),
+        s(56),
+        s(102),
+        s(22),
+    );
+    let lbl_pack_hint = create_ctrl(
+        pack_viewport,
+        hinst,
+        theme.font_tag,
+        w!("STATIC"),
+        "",
+        WS_CHILD | WS_VISIBLE,
+        Default::default(),
+        0,
+        lbl_x,
+        s(84),
+        pack_w,
+        s(28),
+    );
+
+    // Card B: FRAME GRID & IMPORT (y=130, h=282)
+    let btn_pack_mode_desk = create_ctrl(
+        pack_viewport,
+        hinst,
+        theme.font_ui_bold,
+        w!("BUTTON"),
+        "",
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | WINDOW_STYLE(BS_OWNERDRAW as u32),
+        Default::default(),
+        ID_BTN_PACK_MODE_DESK,
+        lbl_x,
+        s(144),
+        s(84),
+        s(22),
+    );
+    let btn_pack_mode_roam = create_ctrl(
+        pack_viewport,
+        hinst,
+        theme.font_ui_bold,
+        w!("BUTTON"),
+        "",
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | WINDOW_STYLE(BS_OWNERDRAW as u32),
+        Default::default(),
+        ID_BTN_PACK_MODE_ROAM,
+        lbl_x + s(90),
+        s(144),
+        s(84),
+        s(22),
+    );
+    let btn_pack_import_sheet = create_ctrl(
+        pack_viewport,
+        hinst,
+        theme.font_ui_bold,
+        w!("BUTTON"),
+        "",
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | WINDOW_STYLE(BS_OWNERDRAW as u32),
+        Default::default(),
+        ID_BTN_PACK_IMPORT_SHEET,
+        lbl_x + s(182),
+        s(144),
+        s(192),
+        s(22),
+    );
+    let chk_pack_smooth = create_ctrl(
+        pack_viewport,
+        hinst,
+        font_ui,
+        w!("BUTTON"),
+        "",
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | WINDOW_STYLE(BS_OWNERDRAW as u32),
+        Default::default(),
+        ID_CHK_PACK_SMOOTH,
+        lbl_x,
+        s(170),
+        pack_w,
+        s(20),
+    );
+    let btn_pack_grid = create_ctrl(
+        pack_viewport,
+        hinst,
+        theme.font_tag,
+        w!("BUTTON"),
+        "",
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | WINDOW_STYLE(BS_OWNERDRAW as u32),
+        Default::default(),
+        ID_BTN_PACK_GRID,
+        lbl_x,
+        s(194),
+        pack_w,
+        s(180),
+    );
+    let lbl_pack_smooth_warn = create_ctrl(
+        pack_viewport,
+        hinst,
+        theme.font_tag,
+        w!("STATIC"),
+        "",
+        WS_CHILD | WS_VISIBLE,
+        Default::default(),
+        0,
+        lbl_x,
+        s(378),
+        pack_w,
+        s(28),
+    );
+
+    // Card C: CUSTOM ACCESSORIES (y=424, h=142)
+    let btn_pack_add_acc = create_ctrl(
+        pack_viewport,
+        hinst,
+        theme.font_ui_bold,
+        w!("BUTTON"),
+        "",
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | WINDOW_STYLE(BS_OWNERDRAW as u32),
+        Default::default(),
+        ID_BTN_PACK_ADD_ACC,
+        lbl_x,
+        s(438),
+        s(146),
+        s(24),
+    );
+    let cb_pack_acc = create_ctrl(
+        pack_viewport,
+        hinst,
+        font_ui,
+        w!("COMBOBOX"),
+        "",
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL | WINDOW_STYLE(CBS_DROPDOWNLIST as u32),
+        Default::default(),
+        ID_CB_PACK_ACC,
+        lbl_x + s(152),
+        s(438),
+        s(150),
+        cb_drop_h,
+    );
+    let btn_pack_del_acc = create_ctrl(
+        pack_viewport,
+        hinst,
+        theme.font_ui_bold,
+        w!("BUTTON"),
+        "",
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | WINDOW_STYLE(BS_OWNERDRAW as u32),
+        Default::default(),
+        ID_BTN_PACK_DEL_ACC,
+        lbl_x + s(308),
+        s(438),
+        s(66),
+        s(24),
+    );
+    let mut chk_pack_acc = [HWND::default(); 4];
+    for (i, slot) in chk_pack_acc.iter_mut().enumerate() {
+        *slot = create_ctrl(
+            pack_viewport,
+            hinst,
+            font_ui,
+            w!("BUTTON"),
+            "",
+            WS_CHILD | WS_TABSTOP | WINDOW_STYLE(BS_OWNERDRAW as u32),
+            Default::default(),
+            ID_CHK_PACK_ACC_BASE + i as i32,
+            lbl_x,
+            s(468) + (i as i32) * s(22),
+            pack_w,
+            s(21),
+        );
+    }
+    let lbl_pack_acc_empty = create_ctrl(
+        pack_viewport,
+        hinst,
+        theme.font_tag,
+        w!("STATIC"),
+        "",
+        WS_CHILD,
+        Default::default(),
+        0,
+        lbl_x,
+        s(474),
+        pack_w,
+        s(18),
+    );
+
+    // Card D: ART PROMPT & SPEC GUIDE (y=578, h=228)
+    let ed_pack_guide = create_ctrl(
+        pack_viewport,
+        hinst,
+        font_mono,
+        w!("EDIT"),
+        "",
+        WS_CHILD
+            | WS_VISIBLE
+            | WS_TABSTOP
+            | WS_BORDER
+            | WS_VSCROLL
+            | WINDOW_STYLE((ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL) as u32),
+        Default::default(),
+        ID_ED_PACK_GUIDE,
+        lbl_x,
+        s(594),
+        pack_w,
+        s(164),
+    );
+    let btn_pack_copy_guide = create_ctrl(
+        pack_viewport,
+        hinst,
+        theme.font_ui_bold,
+        w!("BUTTON"),
+        "",
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | WINDOW_STYLE(BS_OWNERDRAW as u32),
+        Default::default(),
+        ID_BTN_PACK_COPY_GUIDE,
+        lbl_x,
+        s(766),
+        s(178),
+        s(26),
+    );
+    let btn_pack_copy_all = create_ctrl(
+        pack_viewport,
+        hinst,
+        theme.font_ui_bold,
+        w!("BUTTON"),
+        "",
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | WINDOW_STYLE(BS_OWNERDRAW as u32),
+        Default::default(),
+        ID_BTN_PACK_COPY_ALL,
+        lbl_x + s(186),
+        s(766),
+        s(188),
+        s(26),
     );
 
     // --- Page 2: Audio Sync ---
@@ -1381,6 +1849,36 @@ pub(super) unsafe fn create_pages_and_controls(
         btn_open_skins,
         btn_create_template,
         btn_reload_skins,
+        btn_swatches,
+        ed_skin_name,
+        btn_skin_save_new,
+        btn_skin_reset,
+        btn_skin_delete,
+        lbl_skin_status,
+        btn_app_sub_skin,
+        btn_app_sub_pack,
+        pack_viewport,
+        cb_pack_select,
+        btn_pack_delete,
+        btn_pack_template,
+        ed_pack_name,
+        btn_pack_create,
+        btn_pack_reload,
+        lbl_pack_hint,
+        btn_pack_mode_desk,
+        btn_pack_mode_roam,
+        btn_pack_import_sheet,
+        chk_pack_smooth,
+        btn_pack_grid,
+        lbl_pack_smooth_warn,
+        btn_pack_add_acc,
+        cb_pack_acc,
+        btn_pack_del_acc,
+        chk_pack_acc,
+        lbl_pack_acc_empty,
+        ed_pack_guide,
+        btn_pack_copy_guide,
+        btn_pack_copy_all,
         rad_audio_off,
         rad_audio_media,
         rad_audio_any,
@@ -1494,8 +1992,46 @@ pub(super) unsafe fn create_pages_and_controls(
         (controls.btn_open_skins, false, None),
         (controls.btn_create_template, false, None),
         (controls.btn_reload_skins, false, None),
+        (controls.ed_skin_name, false, None),
+        (controls.btn_skin_save_new, false, None),
+        (controls.btn_skin_reset, false, None),
+        (controls.btn_skin_delete, false, None),
+        (controls.lbl_skin_status, false, None),
+        (controls.btn_app_sub_skin, false, None),
+        (controls.btn_app_sub_pack, false, None),
+        (controls.pack_viewport, false, None),
     ] {
         capture(ctrl, pages[1], is_combo, buddy_ed);
+    }
+    for (ctrl, is_combo, buddy_ed) in [
+        (controls.cb_pack_select, true, None),
+        (controls.btn_pack_delete, false, None),
+        (controls.btn_pack_template, false, None),
+        (controls.ed_pack_name, false, None),
+        (controls.btn_pack_create, false, None),
+        (controls.btn_pack_reload, false, None),
+        (controls.lbl_pack_hint, false, None),
+        (controls.btn_pack_mode_desk, false, None),
+        (controls.btn_pack_mode_roam, false, None),
+        (controls.btn_pack_import_sheet, false, None),
+        (controls.chk_pack_smooth, false, None),
+        (controls.btn_pack_grid, false, None),
+        (controls.lbl_pack_smooth_warn, false, None),
+        (controls.btn_pack_add_acc, false, None),
+        (controls.cb_pack_acc, true, None),
+        (controls.btn_pack_del_acc, false, None),
+        (controls.lbl_pack_acc_empty, false, None),
+        (controls.ed_pack_guide, false, None),
+        (controls.btn_pack_copy_guide, false, None),
+        (controls.btn_pack_copy_all, false, None),
+    ] {
+        capture(ctrl, controls.pack_viewport, is_combo, buddy_ed);
+    }
+    for sw in controls.btn_swatches {
+        capture(sw, pages[1], false, None);
+    }
+    for chk in controls.chk_pack_acc {
+        capture(chk, controls.pack_viewport, false, None);
     }
     for (ctrl, is_combo) in [
         (controls.rad_audio_off, false),
@@ -1547,15 +2083,108 @@ pub(super) unsafe fn create_pages_and_controls(
     }
     capture(controls.btn_hk_reset, pages[4], false, None);
     capture(controls.lbl_hk_status, pages[4], false, None);
+    drop(capture);
+
+    for item in &mut layout_items {
+        item.is_pack_scroll = [
+            controls.cb_pack_select,
+            controls.btn_pack_delete,
+            controls.btn_pack_template,
+            controls.ed_pack_name,
+            controls.btn_pack_create,
+            controls.btn_pack_reload,
+            controls.lbl_pack_hint,
+            controls.btn_pack_mode_desk,
+            controls.btn_pack_mode_roam,
+            controls.btn_pack_import_sheet,
+            controls.chk_pack_smooth,
+            controls.btn_pack_grid,
+            controls.lbl_pack_smooth_warn,
+            controls.btn_pack_add_acc,
+            controls.cb_pack_acc,
+            controls.btn_pack_del_acc,
+            controls.lbl_pack_acc_empty,
+            controls.ed_pack_guide,
+            controls.btn_pack_copy_guide,
+            controls.btn_pack_copy_all,
+        ]
+        .contains(&item.hwnd)
+            || controls.chk_pack_acc.contains(&item.hwnd);
+    }
 
     (controls, layout_items)
 }
 
+pub(super) unsafe fn sync_appearance_subtab_visibility(
+    c: &SettingsControls,
+    sub_tab: usize,
+    active_acc_count: usize,
+) {
+    let show_skin = if sub_tab == 0 { SW_SHOW } else { SW_HIDE };
+    let show_pack = if sub_tab == 1 { SW_SHOW } else { SW_HIDE };
+    for h in [
+        c.lbl_skin,
+        c.cb_skin,
+        c.lbl_acc,
+        c.cb_acc,
+        c.lbl_prop,
+        c.cb_prop,
+        c.lbl_kb_theme,
+        c.cb_kb_theme,
+        c.lbl_rgb_led,
+        c.cb_rgb_led,
+        c.chk_key_popups,
+        c.chk_kpm_badge,
+        c.chk_desk_flip,
+        c.chk_turbo_typing,
+        c.lbl_turbo_kpm,
+        c.ed_turbo_kpm,
+        c.ud_turbo_kpm,
+        c.btn_open_skins,
+        c.btn_create_template,
+        c.btn_reload_skins,
+        c.ed_skin_name,
+        c.btn_skin_save_new,
+        c.btn_skin_reset,
+        c.btn_skin_delete,
+        c.lbl_skin_status,
+    ] {
+        let _ = ShowWindow(h, show_skin);
+    }
+    for sw in c.btn_swatches {
+        let _ = ShowWindow(sw, show_skin);
+    }
+    let _ = ShowWindow(c.pack_viewport, show_pack);
+    for (i, chk) in c.chk_pack_acc.into_iter().enumerate() {
+        let cmd = if sub_tab == 1 && i < active_acc_count {
+            SW_SHOW
+        } else {
+            SW_HIDE
+        };
+        let _ = ShowWindow(chk, cmd);
+    }
+    let _ = ShowWindow(
+        c.lbl_pack_acc_empty,
+        if sub_tab == 1 && active_acc_count == 0 {
+            SW_SHOW
+        } else {
+            SW_HIDE
+        },
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(super) unsafe fn sync_pages_from_snapshot(
     c: &SettingsControls,
     snap: &SettingsSnapshot,
     recording_action: Option<HotkeyAction>,
     hk_status_key: Option<Key>,
+    has_draft_palette: bool,
+    skin_status_key: Option<(Key, bool)>,
+    _appearance_sub_tab: usize,
+    pack_edit_mode: FramePackMode,
+    pack_status_key: Option<(Key, bool)>,
+    guide_changed: bool,
     pomo_ui_changed: bool,
     update_ui_changed: bool,
 ) -> Option<(Vec<u8>, PomodoroChartLayout, [PomodoroChartBar; 7])> {
@@ -1775,6 +2404,86 @@ pub(super) unsafe fn sync_pages_from_snapshot(
     set_text(c.btn_open_skins, t(lang, Key::OpenSkinsFolder));
     set_text(c.btn_create_template, t(lang, Key::CreateSkinTemplate));
     set_text(c.btn_reload_skins, t(lang, Key::ReloadSkins));
+    set_text(c.btn_skin_save_new, t(lang, Key::SkinSaveNew));
+    set_text(c.btn_skin_reset, t(lang, Key::SkinReset));
+    set_text(c.btn_skin_delete, t(lang, Key::SkinDelete));
+    let skin_status_txt = skin_status_key.map(|(k, _)| t(lang, k)).unwrap_or("");
+    set_text(c.lbl_skin_status, skin_status_txt);
+
+    // Page 1 — Sub-tab 1: Custom Frame Pack
+    set_text(c.btn_app_sub_skin, t(lang, Key::AppearanceSubSkin));
+    set_text(c.btn_app_sub_pack, t(lang, Key::AppearanceSubFramePack));
+    let mut pack_labels: Vec<String> = vec![t(lang, Key::PackNoneOption).to_string()];
+    for p in &snap.frame_packs {
+        let tag = match (p.has_desk, p.has_roam) {
+            (true, true) => "Desk+Roam",
+            (true, false) => "Desk",
+            (false, true) => "Roam",
+            (false, false) => "Empty",
+        };
+        pack_labels.push(format!("{} [{tag}]", p.name));
+    }
+    let pack_refs: Vec<&str> = pack_labels.iter().map(String::as_str).collect();
+    let pack_sel = cfg
+        .active_frame_pack
+        .as_deref()
+        .and_then(|id| snap.frame_packs.iter().position(|p| p.id == id))
+        .map(|i| i + 1)
+        .unwrap_or(0);
+    populate_combo(c.cb_pack_select, &pack_refs, pack_sel);
+    set_text(c.btn_pack_delete, t(lang, Key::PackDeleteBtn));
+    set_text(c.btn_pack_template, t(lang, Key::PackExportTemplateBtn));
+    set_text(c.btn_pack_create, t(lang, Key::PackCreateBtn));
+    set_text(c.btn_pack_reload, t(lang, Key::PackReloadBtn));
+    let pack_hint_txt = pack_status_key.map(|(k, _)| t(lang, k)).unwrap_or_else(|| {
+        if cfg.active_frame_pack.is_none() {
+            t(lang, Key::PackNoPackSelected)
+        } else {
+            t(lang, Key::PackSizeReminder)
+        }
+    });
+    set_text(c.lbl_pack_hint, pack_hint_txt);
+    set_text(c.btn_pack_mode_desk, t(lang, Key::PackModeDesk));
+    set_text(c.btn_pack_mode_roam, t(lang, Key::PackModeRoam));
+    set_text(c.btn_pack_import_sheet, t(lang, Key::PackImportSheetBtn));
+    set_text(c.chk_pack_smooth, t(lang, Key::PackSmoothToggle));
+    let active_desk_smooth = cfg
+        .active_frame_pack
+        .as_deref()
+        .and_then(|id| snap.frame_packs.iter().find(|p| p.id == id))
+        .is_some_and(|p| p.desk_smooth);
+    set_text(
+        c.lbl_pack_smooth_warn,
+        if pack_edit_mode == FramePackMode::Desk {
+            t(lang, Key::PackSmoothWarning)
+        } else {
+            ""
+        },
+    );
+    set_text(c.btn_pack_add_acc, t(lang, Key::PackAddAccessoryBtn));
+    set_text(c.btn_pack_del_acc, t(lang, Key::PackDeleteAccessoryBtn));
+    set_text(c.lbl_pack_acc_empty, t(lang, Key::PackAccEmptyHint));
+    set_text(c.btn_pack_copy_guide, t(lang, Key::PackCopyGuideBtn));
+    set_text(c.btn_pack_copy_all, t(lang, Key::PackCopyAllBtn));
+    if guide_changed {
+        let prompt_crlf =
+            frame_pack_prompt_spec(Some(pack_edit_mode), active_desk_smooth).replace('\n', "\r\n");
+        set_text(c.ed_pack_guide, &prompt_crlf);
+    }
+
+    let acc_names: Vec<&str> = cfg
+        .active_frame_pack
+        .as_deref()
+        .and_then(|id| snap.frame_packs.iter().find(|p| p.id == id))
+        .map(|p| {
+            p.accessories(pack_edit_mode)
+                .iter()
+                .map(|a| a.name.as_str())
+                .collect()
+        })
+        .unwrap_or_default();
+    let cur_acc_sel = combo_sel(c.cb_pack_acc).min(acc_names.len().saturating_sub(1));
+    populate_combo(c.cb_pack_acc, &acc_names, cur_acc_sel);
 
     // Page 2 — Audio Sync
     set_text(c.rad_audio_off, t(lang, Key::AudioSyncOff));
@@ -1900,7 +2609,7 @@ pub(super) unsafe fn sync_pages_from_snapshot(
     set_text(c.lbl_hk_status, status_txt);
 
     // Enable/disable dependent controls according to parent toggles
-    sync_dependent_controls_enabled(c, snap);
+    sync_dependent_controls_enabled(c, snap, has_draft_palette, pack_edit_mode);
 
     // Repaint owner-draw controls and main spec sheet
     for owner_btn in [
@@ -1921,6 +2630,24 @@ pub(super) unsafe fn sync_pages_from_snapshot(
         c.btn_open_skins,
         c.btn_create_template,
         c.btn_reload_skins,
+        c.btn_skin_save_new,
+        c.btn_skin_reset,
+        c.btn_skin_delete,
+        c.btn_app_sub_skin,
+        c.btn_app_sub_pack,
+        c.btn_pack_delete,
+        c.btn_pack_template,
+        c.btn_pack_create,
+        c.btn_pack_reload,
+        c.btn_pack_mode_desk,
+        c.btn_pack_mode_roam,
+        c.btn_pack_import_sheet,
+        c.chk_pack_smooth,
+        c.btn_pack_grid,
+        c.btn_pack_add_acc,
+        c.btn_pack_del_acc,
+        c.btn_pack_copy_guide,
+        c.btn_pack_copy_all,
         c.rad_audio_off,
         c.rad_audio_media,
         c.rad_audio_any,
@@ -1931,6 +2658,12 @@ pub(super) unsafe fn sync_pages_from_snapshot(
         c.btn_hk_reset,
     ] {
         let _ = InvalidateRect(owner_btn, None, false);
+    }
+    for chk in c.chk_pack_acc {
+        let _ = InvalidateRect(chk, None, false);
+    }
+    for sw in c.btn_swatches {
+        let _ = InvalidateRect(sw, None, false);
     }
     for i in 0..4 {
         let _ = InvalidateRect(c.btn_hk_rec[i], None, false);
@@ -2232,7 +2965,11 @@ pub(super) unsafe fn paint_page(hwnd: HWND, hdc: HDC) {
         let dpi = s.controls.dpi;
         let sd = |d: i32| scale_px(d, dpi);
         let c = s.controls;
-        let page_idx = c.pages.iter().position(|&p| p == hwnd).unwrap_or(0);
+        let page_idx = if hwnd == c.pack_viewport {
+            usize::MAX
+        } else {
+            c.pages.iter().position(|&p| p == hwnd).unwrap_or(0)
+        };
         let lang = s.cfg.lang;
 
         let _ = FillRect(mem_dc, &rc, theme.br_mint);
@@ -2246,135 +2983,192 @@ pub(super) unsafe fn paint_page(hwnd: HWND, hdc: HDC) {
             bottom: sd(top + height),
         };
 
-        match page_idx {
-            0 => {
-                draw_card_with_tab(
-                    mem_dc,
-                    dpi,
-                    theme,
-                    mk_rc(14, 110),
-                    t(lang, Key::SettingsCardDisplay),
-                    theme.br_amber,
-                    COL_INK,
-                );
-                draw_card_with_tab(
-                    mem_dc,
-                    dpi,
-                    theme,
-                    mk_rc(138, 162),
-                    t(lang, Key::SettingsCardIdleSystem),
-                    theme.br_tag_mint,
-                    COL_INK,
-                );
-                draw_card_with_tab(
-                    mem_dc,
-                    dpi,
-                    theme,
-                    mk_rc(314, 180),
-                    t(lang, Key::SettingsCardLivingPet),
-                    theme.br_green,
-                    COL_WHITE,
-                );
-                for cb in [c.cb_lang, c.cb_idle, c.cb_idle_mode, c.cb_roam_zone] {
-                    frame_child_control(mem_dc, hwnd, cb, dpi, theme, 0);
+        if hwnd == c.pack_viewport {
+            let top_off = s.pack_scroll_dip;
+            let mk_pack_rc = |top: i32, height: i32| RECT {
+                left: card_x,
+                top: sd(top - top_off),
+                right: card_r,
+                bottom: sd(top - top_off + height),
+            };
+            draw_card_with_tab(
+                mem_dc,
+                dpi,
+                theme,
+                mk_pack_rc(14, 104),
+                t(lang, Key::PackCardPacks),
+                theme.br_amber,
+                COL_INK,
+            );
+            draw_card_with_tab(
+                mem_dc,
+                dpi,
+                theme,
+                mk_pack_rc(130, 282),
+                t(lang, Key::PackCardGrid),
+                theme.br_tag_mint,
+                COL_INK,
+            );
+            draw_card_with_tab(
+                mem_dc,
+                dpi,
+                theme,
+                mk_pack_rc(424, 142),
+                t(lang, Key::PackCardAccessories),
+                theme.br_green,
+                COL_WHITE,
+            );
+            draw_card_with_tab(
+                mem_dc,
+                dpi,
+                theme,
+                mk_pack_rc(578, 228),
+                t(lang, Key::PackCardGuide),
+                theme.br_amber,
+                COL_INK,
+            );
+            for ctrl in [
+                c.cb_pack_select,
+                c.ed_pack_name,
+                c.cb_pack_acc,
+                c.ed_pack_guide,
+            ] {
+                frame_child_control(mem_dc, hwnd, ctrl, dpi, theme, 0);
+            }
+        } else {
+            match page_idx {
+                0 => {
+                    draw_card_with_tab(
+                        mem_dc,
+                        dpi,
+                        theme,
+                        mk_rc(14, 110),
+                        t(lang, Key::SettingsCardDisplay),
+                        theme.br_amber,
+                        COL_INK,
+                    );
+                    draw_card_with_tab(
+                        mem_dc,
+                        dpi,
+                        theme,
+                        mk_rc(138, 162),
+                        t(lang, Key::SettingsCardIdleSystem),
+                        theme.br_tag_mint,
+                        COL_INK,
+                    );
+                    draw_card_with_tab(
+                        mem_dc,
+                        dpi,
+                        theme,
+                        mk_rc(314, 180),
+                        t(lang, Key::SettingsCardLivingPet),
+                        theme.br_green,
+                        COL_WHITE,
+                    );
+                    for cb in [c.cb_lang, c.cb_idle, c.cb_idle_mode, c.cb_roam_zone] {
+                        frame_child_control(mem_dc, hwnd, cb, dpi, theme, 0);
+                    }
+                    frame_child_control(mem_dc, hwnd, c.ed_gentle_nudge_mins, dpi, theme, sd(18));
                 }
-                frame_child_control(mem_dc, hwnd, c.ed_gentle_nudge_mins, dpi, theme, sd(18));
-            }
-            1 => {
-                draw_card_with_tab(
-                    mem_dc,
-                    dpi,
-                    theme,
-                    mk_rc(14, 174),
-                    t(lang, Key::SettingsCardCatDesk),
-                    theme.br_amber,
-                    COL_INK,
-                );
-                draw_card_with_tab(
-                    mem_dc,
-                    dpi,
-                    theme,
-                    mk_rc(202, 174),
-                    t(lang, Key::SettingsCardEffectsTurbo),
-                    theme.br_tag_mint,
-                    COL_INK,
-                );
-                draw_card_with_tab(
-                    mem_dc,
-                    dpi,
-                    theme,
-                    mk_rc(390, 78),
-                    t(lang, Key::SettingsCardCustomSkins),
-                    theme.br_green,
-                    COL_WHITE,
-                );
-                for cb in [c.cb_skin, c.cb_acc, c.cb_prop, c.cb_kb_theme, c.cb_rgb_led] {
-                    frame_child_control(mem_dc, hwnd, cb, dpi, theme, 0);
+                1 => {
+                    if s.appearance_sub_tab == 0 {
+                        draw_card_with_tab(
+                            mem_dc,
+                            dpi,
+                            theme,
+                            mk_rc(44, 146),
+                            t(lang, Key::SettingsCardCatDesk),
+                            theme.br_amber,
+                            COL_INK,
+                        );
+                        draw_card_with_tab(
+                            mem_dc,
+                            dpi,
+                            theme,
+                            mk_rc(202, 146),
+                            t(lang, Key::SettingsCardEffectsTurbo),
+                            theme.br_tag_mint,
+                            COL_INK,
+                        );
+                        draw_card_with_tab(
+                            mem_dc,
+                            dpi,
+                            theme,
+                            mk_rc(360, 176),
+                            t(lang, Key::SettingsCardCustomSkins),
+                            theme.br_green,
+                            COL_WHITE,
+                        );
+                        for cb in [c.cb_skin, c.cb_acc, c.cb_prop, c.cb_kb_theme, c.cb_rgb_led] {
+                            frame_child_control(mem_dc, hwnd, cb, dpi, theme, 0);
+                        }
+                        frame_child_control(mem_dc, hwnd, c.ed_turbo_kpm, dpi, theme, sd(18));
+                        frame_child_control(mem_dc, hwnd, c.ed_skin_name, dpi, theme, 0);
+                    }
                 }
-                frame_child_control(mem_dc, hwnd, c.ed_turbo_kpm, dpi, theme, sd(18));
-            }
-            2 => {
-                draw_card_with_tab(
-                    mem_dc,
-                    dpi,
-                    theme,
-                    mk_rc(14, 136),
-                    t(lang, Key::SettingsCardSyncMode),
-                    theme.br_amber,
-                    COL_INK,
-                );
-                draw_card_with_tab(
-                    mem_dc,
-                    dpi,
-                    theme,
-                    mk_rc(164, 150),
-                    t(lang, Key::SettingsCardBeatSound),
-                    theme.br_tag_mint,
-                    COL_INK,
-                );
-                frame_child_control(mem_dc, hwnd, c.cb_beat_sens, dpi, theme, 0);
-            }
-            3 => {
-                draw_card_with_tab(
-                    mem_dc,
-                    dpi,
-                    theme,
-                    mk_rc(14, 226),
-                    t(lang, Key::SettingsCardTimerConfig),
-                    theme.br_amber,
-                    COL_INK,
-                );
-                draw_card_with_tab(
-                    mem_dc,
-                    dpi,
-                    theme,
-                    mk_rc(254, 274),
-                    t(lang, Key::SettingsCardLedger7Day),
-                    theme.br_green,
-                    COL_WHITE,
-                );
-                frame_child_control(mem_dc, hwnd, c.cb_pomo_preset, dpi, theme, 0);
-                for ed in [
-                    c.ed_pomo_focus,
-                    c.ed_pomo_short,
-                    c.ed_pomo_long,
-                    c.ed_pomo_sessions,
-                ] {
-                    frame_child_control(mem_dc, hwnd, ed, dpi, theme, sd(18));
+                2 => {
+                    draw_card_with_tab(
+                        mem_dc,
+                        dpi,
+                        theme,
+                        mk_rc(14, 136),
+                        t(lang, Key::SettingsCardSyncMode),
+                        theme.br_amber,
+                        COL_INK,
+                    );
+                    draw_card_with_tab(
+                        mem_dc,
+                        dpi,
+                        theme,
+                        mk_rc(164, 150),
+                        t(lang, Key::SettingsCardBeatSound),
+                        theme.br_tag_mint,
+                        COL_INK,
+                    );
+                    frame_child_control(mem_dc, hwnd, c.cb_beat_sens, dpi, theme, 0);
                 }
-            }
-            _ => {
-                draw_card_with_tab(
-                    mem_dc,
-                    dpi,
-                    theme,
-                    mk_rc(14, 312),
-                    t(lang, Key::SettingsCardGlobalShortcuts),
-                    theme.br_amber,
-                    COL_INK,
-                );
-                for ed in c.ed_hk {
-                    frame_child_control(mem_dc, hwnd, ed, dpi, theme, 0);
+                3 => {
+                    draw_card_with_tab(
+                        mem_dc,
+                        dpi,
+                        theme,
+                        mk_rc(14, 226),
+                        t(lang, Key::SettingsCardTimerConfig),
+                        theme.br_amber,
+                        COL_INK,
+                    );
+                    draw_card_with_tab(
+                        mem_dc,
+                        dpi,
+                        theme,
+                        mk_rc(254, 274),
+                        t(lang, Key::SettingsCardLedger7Day),
+                        theme.br_green,
+                        COL_WHITE,
+                    );
+                    frame_child_control(mem_dc, hwnd, c.cb_pomo_preset, dpi, theme, 0);
+                    for ed in [
+                        c.ed_pomo_focus,
+                        c.ed_pomo_short,
+                        c.ed_pomo_long,
+                        c.ed_pomo_sessions,
+                    ] {
+                        frame_child_control(mem_dc, hwnd, ed, dpi, theme, sd(18));
+                    }
+                }
+                _ => {
+                    draw_card_with_tab(
+                        mem_dc,
+                        dpi,
+                        theme,
+                        mk_rc(14, 312),
+                        t(lang, Key::SettingsCardGlobalShortcuts),
+                        theme.br_amber,
+                        COL_INK,
+                    );
+                    for ed in c.ed_hk {
+                        frame_child_control(mem_dc, hwnd, ed, dpi, theme, 0);
+                    }
                 }
             }
         }

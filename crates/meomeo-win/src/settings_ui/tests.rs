@@ -2,22 +2,28 @@ use meomeo_core::{t, AudioSyncMode, Config, Key, Lang, PomodoroDayRecord, Pomodo
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetBkMode,
-    GetCurrentObject, GetDC, GetTextColor, MapWindowPoints, ReleaseDC, SelectObject, SetBkMode,
-    SetTextColor, OBJ_FONT, OPAQUE,
+    GetCurrentObject, GetDC, GetDIBits, GetTextColor, MapWindowPoints, ReleaseDC, SelectObject,
+    SetBkMode, SetTextColor, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, OBJ_FONT,
+    OPAQUE,
 };
 use windows::Win32::UI::Controls::{DRAWITEMSTRUCT, ODT_STATIC};
 use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
 use windows::Win32::UI::WindowsAndMessaging::{
     GetClientRect, GetWindowRect, GetWindowTextW, SendMessageW, BN_CLICKED, EN_KILLFOCUS, MSG,
-    WM_COMMAND, WM_DPICHANGED, WM_DRAWITEM,
+    SB_BOTTOM, WM_COMMAND, WM_DPICHANGED, WM_DRAWITEM, WM_MOUSEWHEEL, WM_VSCROLL,
 };
 
-use super::controls::{read_edit_clamped, set_text, slider_val_from_x, slider_x_from_val};
-use super::theme::{rgb, scale_px, CLIENT_H_DIP, COL_MINT_BG};
+use super::controls::{
+    owner_button_label, read_edit_clamped, set_text, slider_val_from_x, slider_x_from_val,
+};
+use super::theme::{rgb, scale_px, CLIENT_H_DIP, COL_MINT_BG, HEADER_H_DIP, SIDEBAR_W_DIP};
 use super::{
     active_hwnd, close_if_open, compute_effective_dpi, open_or_focus, switch_page,
-    sync_from_snapshot, SettingsSnapshot, ID_BTN_CHECK_UPDATES, ID_BTN_POMO_SKIP,
-    ID_BTN_POMO_START_PAUSE, ID_BTN_POMO_STOP, ID_ED_GENTLE_NUDGE_MINS, ID_POMO_CHART, SETTINGS,
+    sync_from_snapshot, SettingsSnapshot, ID_BTN_APP_SUB_PACK, ID_BTN_CHECK_UPDATES,
+    ID_BTN_HK_CLR_BASE, ID_BTN_PACK_COPY_ALL, ID_BTN_PACK_COPY_GUIDE, ID_BTN_PACK_DELETE,
+    ID_BTN_PACK_DEL_ACC, ID_BTN_PACK_GRID, ID_BTN_POMO_SKIP, ID_BTN_POMO_START_PAUSE,
+    ID_BTN_POMO_STOP, ID_BTN_SKIN_DELETE, ID_CHK_PACK_ACC_BASE, ID_ED_GENTLE_NUDGE_MINS,
+    ID_POMO_CHART, ID_SWATCH_BASE, SETTINGS,
 };
 use crate::tray::AppCommand;
 
@@ -55,6 +61,8 @@ fn make_test_snapshot() -> SettingsSnapshot {
         cfg: Config::default(),
         custom_skin_names: vec![],
         active_custom_palette: None,
+        frame_packs: vec![],
+        active_frame_pack: None,
         is_portable: true,
         portable_fallback_used: false,
         today_ymd: "2026-12-12".to_string(),
@@ -515,6 +523,529 @@ fn test_settings_pomo_chart_gdi_draw_and_restore() {
         let _ = DeleteObject(bmp);
         let _ = DeleteDC(mem_dc);
         let _ = ReleaseDC(HWND::default(), screen_dc);
+
+        close_if_open();
+        pump_test_msgs();
+    }
+}
+
+#[test]
+fn test_settings_appearance_swatches_bounds_and_delete_state() {
+    let _lock = TEST_WIN_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    use windows::Win32::System::Threading::{GetCurrentProcess, GetGuiResources, GR_GDIOBJECTS};
+    use windows::Win32::UI::Controls::ODT_BUTTON;
+
+    unsafe {
+        let hinst = test_hinst();
+        let mut snap = make_test_snapshot();
+        open_or_focus(hinst, HWND::default(), &snap, dummy_cmd);
+        switch_page(1);
+        pump_test_msgs();
+
+        let (shwnd, p1, swatches, btn_save, btn_reset, btn_del, btn_reload) =
+            SETTINGS.with(|cell| {
+                let g = cell.borrow();
+                let c = &g.as_ref().unwrap().controls;
+                (
+                    c.hwnd,
+                    c.pages[1],
+                    c.btn_swatches,
+                    c.btn_skin_save_new,
+                    c.btn_skin_reset,
+                    c.btn_skin_delete,
+                    c.btn_reload_skins,
+                )
+            });
+
+        // Built-in skin: Delete & Reset disabled, Save New enabled
+        assert!(IsWindowEnabled(btn_save).as_bool());
+        assert!(!IsWindowEnabled(btn_reset).as_bool());
+        assert!(!IsWindowEnabled(btn_del).as_bool());
+
+        // Custom skin active: Delete enabled
+        snap.custom_skin_names = vec!["sakura".to_string()];
+        snap.cfg.custom_skin = Some("sakura".to_string());
+        snap.active_custom_palette = Some(meomeo_core::palette_for_skin(
+            meomeo_core::SkinId::Orange,
+            None,
+        ));
+        sync_from_snapshot(&snap);
+        assert!(IsWindowEnabled(btn_del).as_bool());
+
+        // Verify bounds within pages[1] client rect
+        let mut rc_p1 = RECT::default();
+        GetClientRect(p1, &mut rc_p1).unwrap();
+        for ctrl in swatches
+            .into_iter()
+            .chain([btn_save, btn_reset, btn_del, btn_reload])
+        {
+            let mut r = RECT::default();
+            GetWindowRect(ctrl, &mut r).unwrap();
+            let mut pts = [
+                POINT {
+                    x: r.left,
+                    y: r.top,
+                },
+                POINT {
+                    x: r.right,
+                    y: r.bottom,
+                },
+            ];
+            let _ = MapWindowPoints(HWND::default(), p1, &mut pts);
+            assert!(pts[0].x >= 0 && pts[0].y >= 0);
+            assert!(pts[1].x <= rc_p1.right && pts[1].y <= rc_p1.bottom);
+        }
+
+        // Draw all 7 swatches across repeated WM_DRAWITEM and verify 0 GDI leak
+        let screen_dc = GetDC(HWND::default());
+        let mem_dc = CreateCompatibleDC(screen_dc);
+        let bmp = CreateCompatibleBitmap(screen_dc, 64, 48);
+        let old_bmp = SelectObject(mem_dc, bmp);
+        let proc_handle = GetCurrentProcess();
+        let gdi_before = GetGuiResources(proc_handle, GR_GDIOBJECTS);
+
+        for _ in 0..5 {
+            for (i, sw) in swatches.into_iter().enumerate() {
+                let mut dis = DRAWITEMSTRUCT {
+                    CtlType: ODT_BUTTON,
+                    CtlID: (ID_SWATCH_BASE + i as i32) as u32,
+                    hwndItem: sw,
+                    hDC: mem_dc,
+                    rcItem: RECT {
+                        left: 0,
+                        top: 0,
+                        right: 50,
+                        bottom: 38,
+                    },
+                    ..Default::default()
+                };
+                let res = SendMessageW(
+                    shwnd,
+                    WM_DRAWITEM,
+                    WPARAM((ID_SWATCH_BASE + i as i32) as usize),
+                    LPARAM(&mut dis as *mut DRAWITEMSTRUCT as isize),
+                );
+                assert_eq!(res.0, 1);
+            }
+        }
+        let gdi_after = GetGuiResources(proc_handle, GR_GDIOBJECTS);
+        assert_eq!(gdi_before, gdi_after, "swatch draw leaked GDI objects");
+
+        let _ = SelectObject(mem_dc, old_bmp);
+        let _ = DeleteObject(bmp);
+        let _ = DeleteDC(mem_dc);
+        let _ = ReleaseDC(HWND::default(), screen_dc);
+
+        close_if_open();
+        pump_test_msgs();
+    }
+}
+
+#[test]
+fn test_settings_frame_pack_subtab_bounds_and_zero_gdi_leak() {
+    let _lock = TEST_WIN_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    use meomeo_core::{FramePackAccessory, FramePackManifest};
+    use meomeo_render::{premultiply_layer, LoadedFramePack};
+    use windows::Win32::System::Threading::{GetCurrentProcess, GetGuiResources, GR_GDIOBJECTS};
+    use windows::Win32::UI::Controls::ODT_BUTTON;
+
+    unsafe {
+        let hinst = test_hinst();
+        let mut snap = make_test_snapshot();
+        open_or_focus(hinst, HWND::default(), &snap, dummy_cmd);
+        switch_page(1);
+        pump_test_msgs();
+
+        let (
+            shwnd,
+            p1,
+            viewport,
+            btn_sub_skin,
+            btn_sub_pack,
+            btn_del,
+            btn_import,
+            chk_smooth,
+            btn_grid,
+            btn_add_acc,
+            chk0,
+            ed_guide,
+            btn_copy_guide,
+            btn_copy_all,
+        ) = SETTINGS.with(|cell| {
+            let g = cell.borrow();
+            let c = &g.as_ref().unwrap().controls;
+            (
+                c.hwnd,
+                c.pages[1],
+                c.pack_viewport,
+                c.btn_app_sub_skin,
+                c.btn_app_sub_pack,
+                c.btn_pack_delete,
+                c.btn_pack_import_sheet,
+                c.chk_pack_smooth,
+                c.btn_pack_grid,
+                c.btn_pack_add_acc,
+                c.chk_pack_acc[0],
+                c.ed_pack_guide,
+                c.btn_pack_copy_guide,
+                c.btn_pack_copy_all,
+            )
+        });
+
+        // Switch to Frame Pack sub-tab
+        let _ = SendMessageW(
+            shwnd,
+            WM_COMMAND,
+            WPARAM(((BN_CLICKED as usize) << 16) | (ID_BTN_APP_SUB_PACK as usize)),
+            LPARAM(btn_sub_pack.0 as isize),
+        );
+        pump_test_msgs();
+
+        // No pack active: delete/import/smooth/grid/add_acc disabled, but guide & copy enabled
+        assert!(!IsWindowEnabled(btn_del).as_bool());
+        assert!(!IsWindowEnabled(btn_import).as_bool());
+        assert!(!IsWindowEnabled(chk_smooth).as_bool());
+        assert!(!IsWindowEnabled(btn_grid).as_bool());
+        assert!(!IsWindowEnabled(btn_add_acc).as_bool());
+        assert!(IsWindowEnabled(btn_copy_guide).as_bool());
+        assert!(IsWindowEnabled(btn_copy_all).as_bool());
+
+        // Activate a pack with 1 desk cell, smooth 5x4, and 1 accessory
+        let sheet_rgba = vec![200u8; 150 * 5 * 120 * 4 * 4];
+        let desk_layer = premultiply_layer(&sheet_rgba, 750, 480);
+        snap.frame_packs = vec![FramePackManifest {
+            id: "pack1".to_string(),
+            name: "Pack One".to_string(),
+            has_desk: true,
+            has_roam: false,
+            has_desk_away: true,
+            desk_smooth: true,
+            desk_accessories: vec![FramePackAccessory {
+                id: "hat".to_string(),
+                name: "Party Hat".to_string(),
+                file: "acc_desk_hat.png".to_string(),
+                enabled: true,
+            }],
+            roam_accessories: vec![],
+        }];
+        snap.cfg.active_frame_pack = Some("pack1".to_string());
+        snap.active_frame_pack = Some(LoadedFramePack {
+            id: "pack1".to_string(),
+            desk: Some(desk_layer),
+            has_desk_away: true,
+            desk_smooth: true,
+            roam: None,
+            desk_accessories: vec![],
+            roam_accessories: vec![],
+            state_hash: 42,
+        });
+        sync_from_snapshot(&snap);
+        pump_test_msgs();
+
+        assert!(IsWindowEnabled(btn_del).as_bool());
+        assert!(IsWindowEnabled(btn_import).as_bool());
+        assert!(IsWindowEnabled(chk_smooth).as_bool());
+        assert!(IsWindowEnabled(btn_grid).as_bool());
+        assert!(IsWindowEnabled(btn_add_acc).as_bool());
+
+        let mut guide_buf = vec![0u16; 4096];
+        let guide_len = GetWindowTextW(ed_guide, &mut guide_buf).max(0) as usize;
+        let guide_txt = String::from_utf16_lossy(&guide_buf[..guide_len]);
+        assert!(guide_txt.contains("750x480"));
+        assert!(guide_txt.contains("15 HALF-BLINK"));
+
+        // Verify pack_viewport sits strictly below pinned sub-tab buttons
+        let mut rc_p1 = RECT::default();
+        let mut rc_vp = RECT::default();
+        GetClientRect(p1, &mut rc_p1).unwrap();
+        GetClientRect(viewport, &mut rc_vp).unwrap();
+        let mut sub_rc = RECT::default();
+        GetWindowRect(btn_sub_pack, &mut sub_rc).unwrap();
+        let mut vp_rc_scr = RECT::default();
+        GetWindowRect(viewport, &mut vp_rc_scr).unwrap();
+        assert!(vp_rc_scr.top >= sub_rc.bottom);
+
+        let mut sub_skin_rect_before = RECT::default();
+        let mut sub_pack_rect_before = RECT::default();
+        GetWindowRect(btn_sub_skin, &mut sub_skin_rect_before).unwrap();
+        GetWindowRect(btn_sub_pack, &mut sub_pack_rect_before).unwrap();
+
+        for ctrl in [btn_del, btn_import, chk_smooth, btn_grid, btn_add_acc, chk0] {
+            let mut r = RECT::default();
+            GetWindowRect(ctrl, &mut r).unwrap();
+            let mut pts = [
+                POINT {
+                    x: r.left,
+                    y: r.top,
+                },
+                POINT {
+                    x: r.right,
+                    y: r.bottom,
+                },
+            ];
+            let _ = MapWindowPoints(HWND::default(), viewport, &mut pts);
+            assert!(pts[0].x >= 0 && pts[0].y >= 0);
+            assert!(pts[1].x <= rc_vp.right && pts[1].y <= rc_vp.bottom);
+        }
+
+        // Helper to capture full settings client area via WM_PRINT
+        let mut rc_win = RECT::default();
+        GetClientRect(shwnd, &mut rc_win).unwrap();
+        let cap_w = rc_win.right.max(1);
+        let cap_h = rc_win.bottom.max(1);
+        let capture_win = |hdc_mem: windows::Win32::Graphics::Gdi::HDC| -> Vec<u8> {
+            let _ = SendMessageW(
+                shwnd,
+                0x0317,
+                WPARAM(hdc_mem.0 as usize),
+                LPARAM(0x04 | 0x08 | 0x10),
+            );
+            let bmi = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER {
+                    biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                    biWidth: cap_w,
+                    biHeight: -cap_h,
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    biCompression: BI_RGB.0,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let mut buf = vec![0u8; (cap_w * cap_h * 4) as usize];
+            let _ = GetDIBits(
+                hdc_mem,
+                windows::Win32::Graphics::Gdi::HBITMAP(
+                    GetCurrentObject(hdc_mem, windows::Win32::Graphics::Gdi::OBJ_BITMAP).0,
+                ),
+                0,
+                cap_h as u32,
+                Some(buf.as_mut_ptr().cast()),
+                &mut { bmi },
+                DIB_RGB_COLORS,
+            );
+            buf
+        };
+
+        let screen_dc = GetDC(HWND::default());
+        let win_dc = CreateCompatibleDC(screen_dc);
+        let win_bmp = CreateCompatibleBitmap(screen_dc, cap_w, cap_h);
+        let old_win_bmp = SelectObject(win_dc, win_bmp);
+
+        let shot_top = capture_win(win_dc);
+
+        // Scroll mid via WM_MOUSEWHEEL over viewport
+        let vcx = (vp_rc_scr.left + vp_rc_scr.right) / 2;
+        let vcy = (vp_rc_scr.top + vp_rc_scr.bottom) / 2;
+        let wheel_lp = LPARAM((((vcy & 0xFFFF) << 16) | (vcx & 0xFFFF)) as isize);
+        let wheel_wp = WPARAM(((-120i16 as u16) as usize) << 16);
+        for _ in 0..4 {
+            let _ = SendMessageW(viewport, WM_MOUSEWHEEL, wheel_wp, wheel_lp);
+        }
+        pump_test_msgs();
+        let shot_mid = capture_win(win_dc);
+        assert_ne!(
+            shot_top, shot_mid,
+            "WM_MOUSEWHEEL must scroll pack_viewport"
+        );
+
+        // Scroll to bottom via WM_VSCROLL SB_BOTTOM and verify Card D guide + copy buttons sit inside viewport
+        let _ = SendMessageW(
+            viewport,
+            WM_VSCROLL,
+            WPARAM(SB_BOTTOM.0 as usize),
+            LPARAM(0),
+        );
+        pump_test_msgs();
+        let shot_bot = capture_win(win_dc);
+        assert_ne!(
+            shot_mid, shot_bot,
+            "SB_BOTTOM must reach bottom of pack_viewport"
+        );
+
+        // Sub-tab pills must remain pinned and pixel-identical across all 3 scroll positions
+        let mut sub_skin_rect_after = RECT::default();
+        let mut sub_pack_rect_after = RECT::default();
+        GetWindowRect(btn_sub_skin, &mut sub_skin_rect_after).unwrap();
+        GetWindowRect(btn_sub_pack, &mut sub_pack_rect_after).unwrap();
+        assert_eq!(sub_skin_rect_before, sub_skin_rect_after);
+        assert_eq!(sub_pack_rect_before, sub_pack_rect_after);
+
+        let dpi_now = SETTINGS.with(|cell| cell.borrow().as_ref().unwrap().controls.dpi);
+        let sx0 = scale_px(SIDEBAR_W_DIP + 14, dpi_now).max(0) as usize;
+        let sx1 = scale_px(SIDEBAR_W_DIP + 410, dpi_now).min(cap_w) as usize;
+        let sy0 = scale_px(HEADER_H_DIP + 8, dpi_now).max(0) as usize;
+        let sy1 = scale_px(HEADER_H_DIP + 34, dpi_now).min(cap_h) as usize;
+        for y in sy0..sy1 {
+            let row_off = y * (cap_w as usize) * 4;
+            assert_eq!(
+                &shot_top[row_off + sx0 * 4..row_off + sx1 * 4],
+                &shot_bot[row_off + sx0 * 4..row_off + sx1 * 4],
+                "sub-tab strip pixels corrupted at row {y}"
+            );
+        }
+
+        let _ = SelectObject(win_dc, old_win_bmp);
+        let _ = DeleteObject(win_bmp);
+        let _ = DeleteDC(win_dc);
+
+        for ctrl in [ed_guide, btn_copy_guide, btn_copy_all] {
+            let mut r = RECT::default();
+            GetWindowRect(ctrl, &mut r).unwrap();
+            let mut pts = [
+                POINT {
+                    x: r.left,
+                    y: r.top,
+                },
+                POINT {
+                    x: r.right,
+                    y: r.bottom,
+                },
+            ];
+            let _ = MapWindowPoints(HWND::default(), viewport, &mut pts);
+            assert!(pts[0].x >= 0 && pts[0].y >= 0);
+            assert!(pts[1].x <= rc_vp.right && pts[1].y <= rc_vp.bottom);
+        }
+
+        let mem_dc = CreateCompatibleDC(screen_dc);
+        let bmp = CreateCompatibleBitmap(screen_dc, 400, 180);
+        let old_bmp = SelectObject(mem_dc, bmp);
+        let proc_handle = GetCurrentProcess();
+        let gdi_before = GetGuiResources(proc_handle, GR_GDIOBJECTS);
+
+        for _ in 0..3 {
+            let mut dis_grid = DRAWITEMSTRUCT {
+                CtlType: ODT_BUTTON,
+                CtlID: ID_BTN_PACK_GRID as u32,
+                hwndItem: btn_grid,
+                hDC: mem_dc,
+                rcItem: RECT {
+                    left: 0,
+                    top: 0,
+                    right: 392,
+                    bottom: 172,
+                },
+                ..Default::default()
+            };
+            assert_eq!(
+                SendMessageW(
+                    shwnd,
+                    WM_DRAWITEM,
+                    WPARAM(ID_BTN_PACK_GRID as usize),
+                    LPARAM(&mut dis_grid as *mut DRAWITEMSTRUCT as isize),
+                )
+                .0,
+                1
+            );
+            let mut dis_chk = DRAWITEMSTRUCT {
+                CtlType: ODT_BUTTON,
+                CtlID: ID_CHK_PACK_ACC_BASE as u32,
+                hwndItem: chk0,
+                hDC: mem_dc,
+                rcItem: RECT {
+                    left: 0,
+                    top: 0,
+                    right: 392,
+                    bottom: 21,
+                },
+                ..Default::default()
+            };
+            assert_eq!(
+                SendMessageW(
+                    shwnd,
+                    WM_DRAWITEM,
+                    WPARAM(ID_CHK_PACK_ACC_BASE as usize),
+                    LPARAM(&mut dis_chk as *mut DRAWITEMSTRUCT as isize),
+                )
+                .0,
+                1
+            );
+        }
+        let gdi_after = GetGuiResources(proc_handle, GR_GDIOBJECTS);
+        assert_eq!(
+            gdi_before, gdi_after,
+            "frame pack grid/acc draw leaked GDI objects"
+        );
+
+        let _ = SelectObject(mem_dc, old_bmp);
+        let _ = DeleteObject(bmp);
+        let _ = DeleteDC(mem_dc);
+        let _ = ReleaseDC(HWND::default(), screen_dc);
+
+        close_if_open();
+        pump_test_msgs();
+    }
+}
+
+#[test]
+fn test_settings_pack_copy_buttons_labels_and_distinct_ids() {
+    let _lock = TEST_WIN_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let delete_ids = [
+        ID_BTN_SKIN_DELETE,
+        ID_BTN_PACK_DELETE,
+        ID_BTN_PACK_DEL_ACC,
+        ID_BTN_HK_CLR_BASE,
+        ID_BTN_HK_CLR_BASE + 1,
+        ID_BTN_HK_CLR_BASE + 2,
+        ID_BTN_HK_CLR_BASE + 3,
+    ];
+    assert_ne!(ID_BTN_PACK_COPY_GUIDE, ID_BTN_PACK_COPY_ALL);
+    for del_id in delete_ids {
+        assert_ne!(ID_BTN_PACK_COPY_GUIDE, del_id);
+        assert_ne!(ID_BTN_PACK_COPY_ALL, del_id);
+    }
+
+    for lang in [Lang::Vi, Lang::En] {
+        let lbl_guide = owner_button_label(
+            lang,
+            ID_BTN_PACK_COPY_GUIDE,
+            false,
+            PomodoroPhase::Off,
+            false,
+            false,
+        );
+        let lbl_all = owner_button_label(
+            lang,
+            ID_BTN_PACK_COPY_ALL,
+            false,
+            PomodoroPhase::Off,
+            false,
+            false,
+        );
+        assert_eq!(lbl_guide, t(lang, Key::PackCopyGuideBtn));
+        assert_eq!(lbl_all, t(lang, Key::PackCopyAllBtn));
+        assert_ne!(lbl_guide, t(lang, Key::HotkeyClear));
+        assert_ne!(lbl_all, t(lang, Key::HotkeyClear));
+        assert_ne!(lbl_guide, t(lang, Key::SkinDelete));
+        assert_ne!(lbl_all, t(lang, Key::SkinDelete));
+    }
+
+    unsafe {
+        let hinst = test_hinst();
+        let mut snap = make_test_snapshot();
+        snap.cfg.lang = Lang::Vi;
+        open_or_focus(hinst, HWND::default(), &snap, dummy_cmd);
+        switch_page(1);
+        pump_test_msgs();
+
+        let (btn_copy_guide, btn_copy_all) = SETTINGS.with(|cell| {
+            let g = cell.borrow();
+            let c = &g.as_ref().unwrap().controls;
+            (c.btn_pack_copy_guide, c.btn_pack_copy_all)
+        });
+        let read_txt = |hwnd| -> String {
+            let mut buf = [0u16; 128];
+            let n = GetWindowTextW(hwnd, &mut buf).max(0) as usize;
+            String::from_utf16_lossy(&buf[..n])
+        };
+        assert_eq!(read_txt(btn_copy_guide), t(Lang::Vi, Key::PackCopyGuideBtn));
+        assert_eq!(read_txt(btn_copy_all), t(Lang::Vi, Key::PackCopyAllBtn));
+
+        snap.cfg.lang = Lang::En;
+        sync_from_snapshot(&snap);
+        pump_test_msgs();
+        assert_eq!(read_txt(btn_copy_guide), t(Lang::En, Key::PackCopyGuideBtn));
+        assert_eq!(read_txt(btn_copy_all), t(Lang::En, Key::PackCopyAllBtn));
 
         close_if_open();
         pump_test_msgs();
