@@ -4,8 +4,10 @@ Tài liệu này mô tả bộ kiểm thử tự động được bổ sung cho 
 tính năng trong [`.ai-workflow/FEATURE_TREE.md`](../.ai-workflow/FEATURE_TREE.md) có một
 suite riêng, liệt kê đầy đủ từng test case và điều nó kiểm chứng.
 
-- **Tổng số test mới:** **198** (184 integration test + 14 in-crate test ở `meomeo-win`).
-- **Tổng số test toàn workspace hiện tại:** **354** (156 test gốc + 198 test mới).
+- **Tổng số test mới:** **214** = 198 (đợt đầu: 184 integration test + 14 in-crate test ở
+  `meomeo-win`) + 16 (Batch 1 `f01b_desk_brain_behaviors`: 9, Batch 2
+  `f02b_roam_companion_lifecycle`: 7).
+- **Tổng số test toàn workspace hiện tại:** **370** (156 test gốc + 214 test mới).
 - **Tính chất thay đổi:** hoàn toàn *additive* — không sửa logic production, không xoá
   hay đổi tên test cũ, không thêm dependency mới.
 
@@ -21,7 +23,9 @@ cargo test --workspace
 
 # Từng suite tính năng
 cargo test -p meomeo-core  --test f01_desk_keyboard
+cargo test -p meomeo-core  --test f01b_desk_brain_behaviors   # Batch 1
 cargo test -p meomeo-core  --test f02_roam_perch_laser
+cargo test -p meomeo-core  --test f02b_roam_companion_lifecycle  # Batch 2
 cargo test -p meomeo-core  --test f03_audio_sync
 cargo test -p meomeo-core  --test f04_pomodoro
 cargo test -p meomeo-core  --test f05_config_skins_packs
@@ -44,11 +48,15 @@ Thời gian chạy tham khảo (máy debug, `--workspace`): ~40 s; riêng target
 
 Tên file test dùng đánh số riêng F01–F10 (theo *khu vực code*), không trùng hoàn toàn
 với đánh số F01–F10 của `FEATURE_TREE.md`. Bảng dưới là cầu nối giữa hai cách đánh số:
+hậu tố `b` (`f01b`, `f02b`) là các suite **bổ sung của chiến dịch tăng coverage**
+(Batch 1, Batch 2) — chúng mở rộng F01/F02 chứ không thay thế suite gốc.
 
 | Suite (file test) | Crate | Phủ nhóm tính năng trong `FEATURE_TREE.md` |
 | :--- | :--- | :--- |
 | `f01_desk_keyboard` | `meomeo-core` | **F01** Desk Mode: raw input, keycap/popup, KPM/Turbo, vuốt ve |
+| `f01b_desk_brain_behaviors` | `meomeo-core` | **F01** Desk Mode (Batch 1): Daily Rhythm, Gentle Nudge, bubble priority, Turbo hysteresis, Hunting |
 | `f02_roam_perch_laser` | `meomeo-core` | **F02** Roam Mode: nhảy xuống/dạo/đậu cửa sổ/laser |
+| `f02b_roam_companion_lifecycle` | `meomeo-core` | **F02** Roam Mode (Batch 2): manual music, roam heart, hành trình về nhà, perch, taskbar band, repertoire |
 | `f03_audio_sync` | `meomeo-core` | **F03** Smart Audio Sync: beat, BPM, sensitivity |
 | `f04_pomodoro` | `meomeo-core` | **F04** Pomodoro + thống kê 7 ngày, streak |
 | `f05_config_skins_packs` | `meomeo-core` | **F09.1–F09.3** config/sanitize/migration + **F05.2–F05.4** skin/palette/frame pack |
@@ -353,6 +361,47 @@ vòng đời/GDI đã có).
 
 ---
 
+### 3.11. `f01b_desk_brain_behaviors` — Batch 1: Daily Rhythm, Gentle Nudge, bubble, Turbo, Hunting
+
+**File:** `crates/meomeo-core/tests/f01b_desk_brain_behaviors.rs` — **9 test**
+**Nguồn:** `brain.rs` (`CatBrain` công khai: `tick`, `DeskSubPose`, `BubbleKind`,
+`DeskIdleMode`, cờ `turbo_typing`), `input.rs` (`InputSnapshot`, KPM).
+**Bổ sung cho:** §3.1 — Batch 1 của chiến dịch tăng coverage, không lặp lại test nào
+trong `f01_desk_keyboard` hay trong `#[cfg(test)]` của `brain.rs`.
+
+| # | Test | Kiểm chứng |
+| :-- | :--- | :--- |
+| 1 | `morning_stretch_once_per_date_between_0500_and_1059` | Vươn vai buổi sáng đúng **1 lần/ngày**, chỉ trong khung 05:00–10:59; đã vươn hôm nay thì không vươn lại. |
+| 2 | `morning_stretch_cancels_on_keystroke_hunting_or_manual_music` | Đang vươn vai thì gõ phím / vào Hunting / bật manual music đều **huỷ ngay** (sub-pose trở lại `Idle`/`Typing`, không treo animation). |
+| 3 | `late_night_yawn_respects_cooldown_and_never_at_noon` | Ngáp chỉ trong 23:00–04:59, tôn trọng cooldown 90 s, **không bao giờ** xuất hiện buổi trưa. |
+| 4 | `gentle_nudge_flag_pomodoro_and_pause_accumulation` | Tắt cờ → 950 s làm việc liên tục vẫn **0** lần nhắc; Pomodoro đang chạy cũng chặn; pause 100 s (< 120 s) **giữ** bộ tích luỹ 600 s và vượt 15 phút thì kích hoạt; nghỉ 130 s **reset**; rời Desk cũng reset. |
+| 5 | `bubble_priority_heart_over_waterdrop_over_music_note` | Thứ tự ưu tiên bubble: `Heart` > `WaterDrop` > `MusicNote` khi nhiều nguồn cùng lúc. |
+| 6 | `turbo_typing_disabled_never_activates_and_ramps_up_after_four_seconds` | `turbo_typing_enabled = false` → 6 s gõ 260 KPM vẫn **không** bật; khi bật, 3.5 s chưa đủ, phải vượt **4.0 s** (frame 36–41 với `DT = 0.1`) mới ramp-up. |
+| 7 | `turbo_typing_hysteresis_band_holds_and_idle_exits_after_two_seconds` | Dải trễ 75 %: tụt KPM nhưng còn trong dải thì **giữ** turbo; không gõ 2.0 s thì thoát hẳn. |
+| 8 | `hunting_interrupts_listening_music_faces_cursor_and_releases_after_shake` | Hunting ngắt `ListeningMusic`, mèo **quay mặt về con trỏ** (`Facing` theo `dx`), và chỉ nhả sau khi lắc chuột đủ biên độ. |
+| 9 | `desk_idle_modes_doze_only_skips_music_and_music_only_never_dozes` | `DeskIdleMode::DozeOnly` bỏ qua nhạc (không bao giờ `ListeningMusic`), `MusicOnly` **không bao giờ** doze. |
+
+### 3.12. `f02b_roam_companion_lifecycle` — Batch 2: vòng đời companion khi Roam
+
+**File:** `crates/meomeo-core/tests/f02b_roam_companion_lifecycle.rs` — **7 test**
+**Nguồn:** `brain.rs` (`CatBrain::{send_roaming, call_back, start_drag_roam,
+move_drag_roam, end_drag_roam, on_roam_clicked, on_desk_petted, sync_perch_surfaces,
+toggle_manual_music, roam_pos}`, `ReturnPhase`, `PerchSurface`, `RoamAction`).
+**Bổ sung cho:** §3.2 — Batch 2 của chiến dịch tăng coverage (hành vi vòng đời
+companion), không lặp lại suite laser/perch gốc.
+
+| # | Test | Kiểm chứng |
+| :-- | :--- | :--- |
+| 1 | `manual_music_survives_the_menu_click_and_drags_the_cat_home_from_roam` | Bật manual music lúc đang roam: mèo **đi về nhà**, về tới Desk đúng `ListeningMusic`, `roam_pos == HOME`; tắt đi thì về `Idle`. |
+| 2 | `roam_click_heart_overrides_sleep_zzz_then_fades_back` | Click khi đang `Sleep` → bubble `Heart` + `high_activity` nhưng **giữ** pose `Sleep`; heart tồn tại ~1.6 s (30–32 frame 0.05 s) rồi trả lại `Zzz`; click khi ở Desk và vuốt ve khi ở Roam đều **không** sinh `Heart`. |
+| 3 | `return_journey_runs_home_at_210_px_s_then_hops_up_with_an_arc` | Chạy về đúng **210 px/s** (10.5 px mỗi bước 0.05 s, sai số 0.2), dừng ở điểm hạ cánh `HOME + (0, 46)`, rồi nhảy 7–9 frame (~0.38 s) với **cung parabol** cao hơn đường thẳng ≥ 10 px và ≤ 34 px, kết thúc ở `HOME`/`Desk`/`Typing`. |
+| 4 | `leaving_hop_launches_from_the_seat_and_lands_on_the_open_side` | Cú nhảy rời Desk: `roam_pos().y` theo đúng công thức `lerp - 4·t·(1-t)·34` (sai số 0.01), `action_progress == t`, `roam_sub == Jump`; Desk sát mép phải (`x = 1400`) → nhảy sang trái từ `(1484, 158)` tới `(1412, 212)` với `Facing::Left`; Desk mặc định → điểm rơi `HOME + (72, 54)` và `Facing::Right`. |
+| 5 | `cat_walks_onto_a_perch_and_dwells_with_its_feet_on_the_window_top` | Đi bộ tới perch: `anchor_y == top`, `anchor_x == roam_x + 100` (tâm sprite = tâm perch), `roam_pos` đứng yên **không trôi** trong suốt thời gian dwell 5–11 s, `Zzz` ⇔ `PerchSubAction::Sleep`; cửa sổ dịch > 12 px thì mèo **bước xuống** (`Walk`) thay vì dính lại. |
+| 6 | `taskbar_zone_never_lifts_the_cat_off_the_bottom_band` | `RoamZone::TaskbarEdge`: cú nhảy xuống kết thúc ở `end_y == 840` (`ROAM_MAX_Y`) và 60 s dạo (1200 frame) **không** frame nào rời dải đáy. |
+| 7 | `roam_repertoire_visits_every_pose_and_zzz_only_sleeps` | Chạy dài: repertoire phủ **đủ** `Sit/Loaf/Groom/Sleep/Dragged/Jump/Pounce`, `Zzz` chỉ xuất hiện khi `Sleep`, và **không** có `Heart` khi không ai vuốt ve. |
+
+---
+
 ## 4. Nguyên tắc & giới hạn của bộ test
 
 - **Chỉ dùng API public** của `meomeo-core`/`meomeo-render` trong `tests/`; không sửa
@@ -378,7 +427,9 @@ vòng đời/GDI đã có).
 | Suite | Số test | Crate | Trạng thái |
 | :--- | --: | :--- | :--- |
 | `f01_desk_keyboard` | 31 | `meomeo-core` | ✅ xanh |
+| `f01b_desk_brain_behaviors` (Batch 1) | 9 | `meomeo-core` | ✅ xanh |
 | `f02_roam_perch_laser` | 34 | `meomeo-core` | ✅ xanh |
+| `f02b_roam_companion_lifecycle` (Batch 2) | 7 | `meomeo-core` | ✅ xanh |
 | `f03_audio_sync` | 12 | `meomeo-core` | ✅ xanh |
 | `f04_pomodoro` | 28 | `meomeo-core` | ✅ xanh |
 | `f05_config_skins_packs` | 39 | `meomeo-core` | ✅ xanh |
@@ -388,9 +439,11 @@ vòng đời/GDI đã có).
 | F09 Hotkeys | 4 | `meomeo-win` | ✅ xanh |
 | F09 Updater | 5 | `meomeo-win` | ✅ xanh |
 | `f10_privacy` | 5 | `meomeo-core` | ✅ xanh |
-| **Tổng test mới** | **198** | | ✅ |
+| **Tổng test mới** | **214** | | ✅ |
 
-Kết quả `cargo test --workspace` gần nhất: `93 + 31 + 34 + 12 + 28 + 39 + 9 + 5`
-(`meomeo-core`), `29 + 26` (`meomeo-render`), `48` (`meomeo-win`) — **0 failed**.
-`cargo fmt --all -- --check` và `cargo clippy --workspace --all-targets -- -D warnings`
-đều sạch.
+Trong đó: **198** test của đợt đầu, **9** test Batch 1 (`f01b`), **7** test Batch 2 (`f02b`).
+
+Kết quả `cargo test --workspace` gần nhất: `93 + 31 + 9 + 34 + 7 + 12 + 28 + 39 + 9 + 5`
+(`meomeo-core`, 267), `29 + 26` (`meomeo-render`, 55), `48` (`meomeo-win`) — **370 passed,
+0 failed**. `cargo fmt --all -- --check` và `cargo clippy --workspace --all-targets -- -D
+warnings` đều sạch.
