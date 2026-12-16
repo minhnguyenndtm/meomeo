@@ -3,6 +3,7 @@ mod layout;
 mod pages;
 mod spec_sheet;
 #[cfg(test)]
+#[path = "../../tests/unit/settings_ui.rs"]
 mod tests;
 mod theme;
 

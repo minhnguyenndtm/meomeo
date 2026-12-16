@@ -3,6 +3,13 @@ name = "meomeo-win"
 version = "1.1.0"
 edition = "2021"
 license = "MIT"
+# Unit tests live in `tests/unit/` and are compiled into the crate through
+# `#[path]` shims next to the code they cover. Cargo auto-discovers
+# `tests/<dir>/main.rs` as an integration target, which would turn the relocated
+# `main` tests into a second test binary that cannot resolve `crate::`, so
+# auto-discovery is disabled. Add an explicit `[[test]]` entry if an integration
+# test suite is ever needed here.
+autotests = false
 
 [[bin]]
 name = "meomeo"

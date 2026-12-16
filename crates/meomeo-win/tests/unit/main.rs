@@ -1,0 +1,56 @@
+use super::compute_desired_timer_ms;
+use crate::tray::{AppCommand, CMD_MUTE_ALL_SOUNDS};
+
+#[test]
+fn test_adaptive_timer_battery_saver() {
+    assert_eq!(compute_desired_timer_ms(true, false, false, false), 16);
+    assert_eq!(compute_desired_timer_ms(false, true, false, false), 16);
+    assert_eq!(compute_desired_timer_ms(false, false, true, false), 100);
+    assert_eq!(compute_desired_timer_ms(false, false, false, false), 33);
+
+    assert_eq!(compute_desired_timer_ms(true, false, false, true), 33);
+    assert_eq!(compute_desired_timer_ms(false, true, false, true), 33);
+    assert_eq!(compute_desired_timer_ms(false, false, true, true), 200);
+    assert_eq!(compute_desired_timer_ms(false, false, false, true), 66);
+}
+
+#[test]
+fn test_mute_all_sounds_menu_command() {
+    assert_eq!(
+        AppCommand::from_menu_id(CMD_MUTE_ALL_SOUNDS),
+        Some(AppCommand::ToggleMuteAllSounds)
+    );
+}
+
+#[test]
+fn test_make_session_seed_varies_and_never_zero() {
+    assert_ne!(crate::make_session_seed(0, 0), 0);
+    let s1 = crate::make_session_seed(1_700_000_000_000_123, 4242);
+    let s2 = crate::make_session_seed(1_700_000_000_000_999, 4242);
+    let s3 = crate::make_session_seed(1_700_000_000_000_123, 8888);
+    assert_ne!(s1, 0);
+    assert_ne!(s1, s2);
+    assert_ne!(s1, s3);
+}
+
+#[test]
+fn test_sync_settings_on_pomodoro_phase_complete_events() {
+    use meomeo_core::{PomodoroEvent, PomodoroPhase};
+
+    assert!(!crate::should_sync_settings_on_pomo_event(
+        PomodoroEvent::None
+    ));
+    assert!(crate::should_sync_settings_on_pomo_event(
+        PomodoroEvent::FocusComplete {
+            completed_in_cycle: 1,
+            next_phase: PomodoroPhase::ShortBreak,
+            focus_mins: 25,
+        }
+    ));
+    assert!(crate::should_sync_settings_on_pomo_event(
+        PomodoroEvent::BreakComplete {
+            was_long_break: false,
+            auto_started_focus: false,
+        }
+    ));
+}

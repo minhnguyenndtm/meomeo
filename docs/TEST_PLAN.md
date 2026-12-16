@@ -44,7 +44,7 @@ cargo test -p meomeo-win tray::tests        # Batch 4B-1
 > xuất hiện của `FAILED`, không chỉ theo exit code.
 
 Thời gian chạy tham khảo (máy debug, `--workspace`): ~40 s; riêng target `meomeo-win`
-~30 s vì có kiểm tra vòng đời cửa sổ/GDI thật.
+~20 s vì có kiểm tra vòng đời cửa sổ/GDI thật.
 
 ---
 
@@ -66,13 +66,18 @@ hậu tố `b` (`f01b`, `f02b`) là các suite **bổ sung của chiến dịch 
 | `f05_config_skins_packs` | `meomeo-core` | **F09.1–F09.3** config/sanitize/migration + **F05.2–F05.4** skin/palette/frame pack |
 | `f05b_frame_pack_and_renderer` | `meomeo-render` | **F05.1–F05.6** (Batch 3): custom frame pack, ảnh indexed/16-bit, accessory, flip, fallback Desk/Roam |
 | `f06_render_props_chart` | `meomeo-render` | **F05.1–F05.6** sprite/bubble/đồ thị/chart PNG & scale |
-| `f07_*` (trong `settings_ui/tests.rs`) | `meomeo-win` | **F06.1–F06.4** Settings UI, preview, thông báo lỗi skin |
+| `f07_*` (trong `tests/unit/settings_ui.rs`) | `meomeo-win` | **F06.1–F06.4** Settings UI, preview, thông báo lỗi skin |
 | `f08_i18n` | `meomeo-core` | **i18n** Vi/En dùng xuyên suốt F01–F09 |
-| `f09_*` (trong `hotkeys.rs`, `updater.rs`) | `meomeo-win` | **F07** Global Hotkeys, **F09.4** Auto-update |
+| `f09_*` (trong `tests/unit/hotkeys.rs`, `tests/unit/updater.rs`) | `meomeo-win` | **F07** Global Hotkeys, **F09.4** Auto-update |
 | `f10_privacy` | `meomeo-core` | **A.2 Auth & Privacy** — không mạng, không dấu vết máy |
 
-`meomeo-win` là crate **binary-only** (không có `lib.rs`), nên test của nó nằm trong
-`#[cfg(test)] mod tests` của từng module thay vì `crates/meomeo-win/tests/`.
+`meomeo-win` là crate **binary-only** (không có `lib.rs`), nên test của nó **không** dùng
+được `crates/meomeo-win/tests/*.rs` như integration test thông thường (mỗi file ở đó sẽ
+thành một binary riêng và không thấy được `crate::`). Vì vậy test nằm ở
+`crates/meomeo-win/tests/unit/*.rs` — **file thật, ngoài `src/`** — và mỗi module gắn vào
+bằng một shim 3 dòng `#[cfg(test)] #[path = "../tests/unit/<module>.rs"] mod tests;`.
+Crate đặt `autotests = false` để Cargo không tự sinh thêm test target từ thư mục `tests/`
+(xem mục 4).
 
 ---
 
@@ -302,7 +307,7 @@ dải BPM 75–165).
 
 ### 3.7. F07 — Settings UI (in-crate, `meomeo-win`)
 
-**File:** `crates/meomeo-win/src/settings_ui/tests.rs` — **5 test mới** (nối tiếp các test
+**File:** `crates/meomeo-win/tests/unit/settings_ui.rs` — **5 test mới** (nối tiếp các test
 vòng đời/GDI đã có).
 
 | # | Test | Kiểm chứng |
@@ -332,7 +337,7 @@ vòng đời/GDI đã có).
 
 ### 3.9. F09 — Global Hotkeys & Auto-update (in-crate, `meomeo-win`)
 
-**Hotkeys** — `crates/meomeo-win/src/hotkeys.rs` — **4 test**
+**Hotkeys** — `crates/meomeo-win/tests/unit/hotkeys.rs` — **4 test**
 
 | # | Test | Kiểm chứng |
 | :-- | :--- | :--- |
@@ -341,7 +346,7 @@ vòng đời/GDI đã có).
 | 3 | `test_slots_to_config_copies_each_slot` | `slots_to_config` chép đúng từng slot vào `HotkeyConfig` theo đúng action. |
 | 4 | `test_current_effective_starts_unbound` | Trạng thái ban đầu chưa đăng ký phím nào (không giữ hotkey toàn cục thật trong test). |
 
-**Auto-update** — `crates/meomeo-win/src/updater.rs` — **5 test mới**
+**Auto-update** — `crates/meomeo-win/tests/unit/updater.rs` — **5 test mới**
 
 | # | Test | Kiểm chứng |
 | :-- | :--- | :--- |
@@ -425,14 +430,14 @@ nội bộ.
 
 ### 3.14. Batch 4A — `meomeo-win` in-crate: `audio_sync`, `chime`, `display`
 
-**File:** `crates/meomeo-win/src/audio_sync.rs`, `chime.rs`, `display.rs` — **6 test**
+**File:** `crates/meomeo-win/tests/unit/audio_sync.rs`, `chime.rs`, `display.rs` — **6 test**
 (2 test mỗi module; mỗi module hiện có 3 test, gồm 1 test cũ + 2 test của batch này).
 **Nguồn:** API nội bộ crate `meomeo-win` — `SmtcBackoff`, telemetry `AtomicU32` slot, synth
 WAV của `chime`, `clamp_window_pos` / `hash_display_topology` của `display`.
 **Bổ sung cho:** F03 (Smart Audio Sync), F04 (Pomodoro chime), F07 (cửa sổ & đa màn hình).
 
-`meomeo-win` là binary-only nên các test này nằm trong `#[cfg(test)] mod tests` và chạy
-bằng `cargo test -p meomeo-win`.
+`meomeo-win` là binary-only nên các test này nằm ngoài `src/` (trong `tests/unit/`), được
+module gắn vào qua `#[path]`, và chạy bằng `cargo test -p meomeo-win`.
 
 | # | Module / Test | Kiểm chứng |
 | :-- | :--- | :--- |
@@ -445,7 +450,7 @@ bằng `cargo test -p meomeo-win`.
 
 ### 3.15. Batch 4B-1 — `meomeo-win` in-crate: `tray.rs`
 
-**File:** `crates/meomeo-win/src/tray.rs` — **2 test** (module hiện có 4 test: 2 test cũ +
+**File:** `crates/meomeo-win/tests/unit/tray.rs` — **2 test** (module hiện có 4 test: 2 test cũ +
 2 test của batch này).
 **Nguồn:** helper `copy_utf16_null` — bộ ghi chuỗi UTF-16 vào buffer cố định của Win32
 (`NOTIFYICONDATAW.szTip`, menu text…).
@@ -457,7 +462,7 @@ bằng `cargo test -p meomeo-win`.
 
 ### 3.16. Batch 4B-2 — `meomeo-win` in-crate: `config_io.rs`
 
-**File:** `crates/meomeo-win/src/config_io.rs` — **4 test** (module hiện có 13 test: 9 test
+**File:** `crates/meomeo-win/tests/unit/config_io.rs` — **4 test** (module hiện có 13 test: 9 test
 cũ + 4 test của batch này).
 **Nguồn:** `resolve_data_paths_with`, `save_custom_skin` / `delete_custom_skin`,
 `create_frame_pack` / `import_pack_sheet` / `load_pack_manifest` /
@@ -491,8 +496,12 @@ cũ + 4 test của batch này).
   ~30 s vốn có); mọi test dùng seed/thời gian giả lập, không `sleep`.
 - **Ràng buộc của crate test:**
   - `meomeo-core`/`meomeo-render` có `lib.rs` → dùng được `crates/*/tests/*.rs`.
-  - `meomeo-win` là **binary-only** (`[[bin]] meomeo`, không `lib`) → test phải nằm
-    trong `#[cfg(test)]` của module.
+  - `meomeo-win` là **binary-only** (`[[bin]] meomeo`, không `lib`) → test không thể là
+    integration test độc lập; chúng nằm ở `crates/meomeo-win/tests/unit/*.rs` và được
+    module gắn vào bằng `#[cfg(test)] #[path = "../tests/unit/<module>.rs"] mod tests;`.
+    Crate khai báo `autotests = false` để Cargo không sinh thêm test target từ `tests/`
+    (nếu không sẽ có một binary `unit` thừa, không resolve được `crate::`), nhờ vậy
+    `cargo test -p meomeo-win` chỉ chạy **một** test binary.
   - `Config` không có `PartialEq` → so sánh từng field; `PreviewVisualKey` không có
     `Debug` → dùng helper so sánh `PartialEq` thay vì `assert_eq!`.
 
@@ -518,7 +527,7 @@ cũ + 4 test của batch này).
 | F07 Display (`display`, Batch 4A) | 3 | `meomeo-win` | ✅ xanh |
 | F09 Tray (`tray`, Batch 4B-1) | 4 | `meomeo-win` | ✅ xanh |
 | F09 Config IO (`config_io`, Batch 4B-2) | 13 | `meomeo-win` | ✅ xanh |
-| Vòng đời Win32 sẵn có (`src/tests.rs`) | 4 | `meomeo-win` | ✅ xanh |
+| Vòng đời Win32 sẵn có (`tests/unit/main.rs`) | 4 | `meomeo-win` | ✅ xanh |
 | `f10_privacy` | 5 | `meomeo-core` | ✅ xanh |
 | **Tổng test mới** | **232** | | ✅ |
 
