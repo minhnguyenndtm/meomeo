@@ -1385,4 +1385,324 @@ mod tests {
 
         let _ = fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn run_value_matches_exe_real_path_and_lookalike_edges() {
+        let exe = env::current_exe().expect("current exe");
+        let exe_str = exe.to_string_lossy().into_owned();
+
+        // The live binary path is accepted in every common Run-value shape.
+        assert!(run_value_matches_exe(&format!("\"{exe_str}\""), &exe));
+        assert!(run_value_matches_exe(
+            &format!("\"{exe_str}\" --portable"),
+            &exe
+        ));
+        assert!(run_value_matches_exe(
+            &format!("{exe_str} --portable"),
+            &exe
+        ));
+        assert!(run_value_matches_exe(&format!("\t{exe_str}\t"), &exe));
+        assert!(run_value_matches_exe(&format!("\"{exe_str}"), &exe));
+        assert!(run_value_matches_exe(&exe_str.to_ascii_uppercase(), &exe));
+
+        // Lookalike, prefix-trap, and different-root values must not match.
+        let fake = Path::new(r"C:\Tools\MeoMeo\meomeo.exe");
+        assert!(run_value_matches_exe(
+            r#""C:\Tools\MeoMeo\meomeo.exe""#,
+            fake
+        ));
+        assert!(run_value_matches_exe(
+            r#""C:\Tools\MeoMeo\meomeo.exe" --portable"#,
+            fake
+        ));
+        assert!(run_value_matches_exe(
+            r"C:\Tools\MeoMeo\meomeo.EXE --portable",
+            fake
+        ));
+        assert!(!run_value_matches_exe(r"C:\Tools\MeoMeo\meomeo2.exe", fake));
+        assert!(!run_value_matches_exe(
+            r"C:\Tools\MeoMeo\meomeo.exe.bak",
+            fake
+        ));
+        assert!(!run_value_matches_exe(
+            r"C:\Tools\MeoMeo\meomeo.exe2 --portable",
+            fake
+        ));
+        assert!(!run_value_matches_exe(
+            r"C:\Tools\MeoMeo\my.exe.bak\meomeo.exe",
+            fake
+        ));
+        assert!(!run_value_matches_exe(r"D:\Tools\MeoMeo\meomeo.exe", fake));
+        assert!(!run_value_matches_exe("   ", fake));
+        assert!(!run_value_matches_exe("meomeo.exe", fake));
+        assert!(!run_value_matches_exe("", fake));
+
+        // extract_exe_from_run_cmd trims, unwraps quotes, and cuts trailing args.
+        assert_eq!(extract_exe_from_run_cmd("   "), "");
+        assert_eq!(
+            extract_exe_from_run_cmd(r#"  "C:\A\b.exe" --flag  "#),
+            r"C:\A\b.exe"
+        );
+        assert_eq!(
+            extract_exe_from_run_cmd(r"C:\A\b.exe --flag"),
+            r"C:\A\b.exe"
+        );
+        assert_eq!(
+            extract_exe_from_run_cmd(r"C:\A\b.exe.bak"),
+            r"C:\A\b.exe.bak"
+        );
+    }
+
+    #[test]
+    fn custom_skin_save_delete_rejects_unsafe_names_without_side_effects() {
+        let uniq = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(201);
+        let dir = std::env::temp_dir().join(format!(
+            "meomeo_skin_name_edges_{}_{uniq}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("create temp dir");
+        let paths = resolve_data_paths_with(
+            false,
+            true,
+            true,
+            Some(dir.clone()),
+            PathBuf::from(r"C:\Unused"),
+        );
+
+        let listed = || {
+            let mut names: Vec<String> = fs::read_dir(&paths.skins_dir)
+                .map(|rd| {
+                    rd.flatten()
+                        .map(|e| e.file_name().to_string_lossy().into_owned())
+                        .collect()
+                })
+                .unwrap_or_default();
+            names.sort();
+            names
+        };
+        assert!(listed().is_empty());
+
+        let pal = meomeo_core::palette_for_skin(meomeo_core::SkinId::Grey, None);
+        let valid = save_custom_skin(&paths, "mint_fox", &pal).expect("save valid skin");
+        assert_eq!(listed(), vec!["mint_fox.toml".to_string()]);
+        let valid_bytes = fs::read(&valid).expect("read saved skin");
+        assert!(!valid_bytes.is_empty());
+
+        let long_name = "s".repeat(meomeo_core::MAX_CUSTOM_SKIN_NAME_LEN + 1);
+        let cases: Vec<(String, &str)> = vec![
+            (String::new(), "Empty"),
+            ("   ".to_string(), "Empty"),
+            (long_name, "TooLong"),
+            ("_template".to_string(), "StartsWithUnderscore"),
+            ("../escape".to_string(), "PathTraversal"),
+            (r"nested\skin".to_string(), "InvalidChars"),
+            ("skin:one".to_string(), "InvalidChars"),
+            ("trailing.".to_string(), "InvalidChars"),
+            ("CON".to_string(), "ReservedDeviceName"),
+            ("MINT_FOX".to_string(), "DuplicateName"),
+        ];
+        for (name, expected) in cases {
+            let err = save_custom_skin(&paths, &name, &pal)
+                .expect_err(&format!("name {name:?} must be rejected"));
+            assert_eq!(
+                err,
+                format!("invalid custom skin name: {expected}"),
+                "unexpected rejection reason for {name:?}"
+            );
+            assert_eq!(
+                listed(),
+                vec!["mint_fox.toml".to_string()],
+                "rejected name {name:?} left files behind"
+            );
+            assert!(!paths.skins_dir.join("_mint_fox.toml.tmp").exists());
+        }
+        assert_eq!(fs::read(&valid).expect("re-read saved skin"), valid_bytes);
+
+        // Deleting an absent skin fails cleanly; unsafe deletes never touch disk.
+        assert_eq!(
+            delete_custom_skin(&paths, "ghost_skin").expect_err("missing skin delete"),
+            "custom skin file not found"
+        );
+        for bad in ["../config", r"nested\skin", "mint_fox.", "_template", ""] {
+            assert_eq!(
+                delete_custom_skin(&paths, bad).expect_err(&format!("delete {bad:?}")),
+                "invalid skin name"
+            );
+        }
+        assert_eq!(listed(), vec!["mint_fox.toml".to_string()]);
+        assert_eq!(fs::read(&valid).expect("valid skin survived"), valid_bytes);
+
+        delete_custom_skin(&paths, "mint_fox").expect("delete valid skin");
+        assert!(listed().is_empty());
+        assert!(!valid.exists());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn frame_pack_import_rejects_bad_png_and_unsafe_ids_preserving_pack() {
+        let uniq = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(202);
+        let dir = std::env::temp_dir().join(format!(
+            "meomeo_pack_import_safety_{}_{uniq}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("create temp dir");
+        let paths = resolve_data_paths_with(
+            false,
+            true,
+            true,
+            Some(dir.clone()),
+            PathBuf::from(r"C:\Unused"),
+        );
+
+        let m = create_frame_pack(&paths, "Safety Pack").expect("create pack");
+        assert_eq!(m.id, "safety-pack");
+        assert_eq!(m.name, "Safety Pack");
+        let pack_dir = frame_packs_dir(&paths).join(&m.id);
+        assert!(pack_dir.is_dir());
+
+        // Import a valid Roam sheet first; later failures must preserve it.
+        let roam_png = {
+            let w = ROAM_CELL_W * ROAM_PACK_COLS;
+            let h = ROAM_CELL_H * ROAM_PACK_ROWS;
+            let mut rgba = vec![0u8; (w * h * 4) as usize];
+            rgba[0..4].copy_from_slice(&[10, 200, 30, 255]);
+            encode_rgba_png(&rgba, w, h).expect("roam sheet png")
+        };
+        let m_roam =
+            import_pack_sheet(&paths, &m.id, FramePackMode::Roam, &roam_png).expect("import roam");
+        assert!(m_roam.has_roam);
+        assert!(!m_roam.has_desk);
+        let roam_path = pack_dir.join("roam.png");
+        let roam_bytes = fs::read(&roam_path).expect("read roam sheet");
+        let (rw, rh, _) = decode_png_rgba(&roam_bytes).expect("decode roam sheet");
+        assert_eq!((rw, rh), (504, 384));
+        let manifest_bytes = fs::read(pack_dir.join("pack.toml")).expect("read manifest");
+        let desk_path = pack_dir.join("desk.png");
+
+        for (label, bad) in [
+            ("garbage", b"not a png".to_vec()),
+            ("empty", Vec::new()),
+            ("oversized", vec![0u8; MAX_FRAME_PNG_BYTES + 1]),
+        ] {
+            let err = import_pack_sheet(&paths, &m.id, FramePackMode::Desk, &bad)
+                .expect_err(&format!("{label} png must be rejected"));
+            assert!(err.contains("png"), "unexpected error for {label}: {err}");
+            assert!(
+                !desk_path.exists(),
+                "{label} payload created a desk sheet file"
+            );
+            assert_eq!(
+                fs::read(pack_dir.join("pack.toml")).expect("manifest after failure"),
+                manifest_bytes,
+                "{label} payload rewrote pack.toml"
+            );
+            assert_eq!(
+                fs::read(&roam_path).expect("roam after failure"),
+                roam_bytes,
+                "{label} payload damaged the existing roam sheet"
+            );
+        }
+        let after_failures = load_pack_manifest(&pack_dir, &m.id).expect("manifest still parses");
+        assert!(!after_failures.has_desk);
+        assert!(after_failures.has_roam);
+
+        // Unsafe pack ids are rejected before any path is touched.
+        let desk_png = {
+            let w = DESK_CELL_W * DESK_PACK_COLS;
+            let h = DESK_CELL_H * DESK_PACK_ROWS;
+            let mut rgba = vec![0u8; (w * h * 4) as usize];
+            rgba[0..4].copy_from_slice(&[255, 120, 0, 255]);
+            encode_rgba_png(&rgba, w, h).expect("desk sheet png")
+        };
+        for bad_id in ["../escape", "_hidden", "nested/pack", r"nested\pack", ""] {
+            assert_eq!(
+                import_pack_sheet(&paths, bad_id, FramePackMode::Desk, &desk_png)
+                    .expect_err(&format!("id {bad_id:?} must be rejected")),
+                "invalid frame pack id"
+            );
+        }
+        assert_eq!(list_frame_packs(&paths).len(), 1);
+        assert!(!dir.join("escape").exists());
+
+        // Importing Desk afterwards keeps Roam, metadata, and away state intact.
+        let m_desk =
+            import_pack_sheet(&paths, &m.id, FramePackMode::Desk, &desk_png).expect("import desk");
+        assert!(m_desk.has_desk);
+        assert!(!m_desk.has_desk_away);
+        assert_eq!(m_desk.name, "Safety Pack");
+        assert_eq!(m_desk.id, "safety-pack");
+        assert_eq!(
+            fs::read(&roam_path).expect("roam after desk import"),
+            roam_bytes
+        );
+        let loaded = load_frame_pack_assets(&paths, &m.id).expect("load pack assets");
+        assert!(loaded.roam.is_some());
+        assert!(loaded.desk.is_some());
+        let packs = list_frame_packs(&paths);
+        assert_eq!(packs.len(), 1);
+        assert_eq!(packs[0].name, "Safety Pack");
+        assert!(packs[0].has_desk && packs[0].has_roam);
+
+        delete_frame_pack(&paths, &m.id).expect("delete pack");
+        assert!(list_frame_packs(&paths).is_empty());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn export_frame_pack_templates_writes_decodable_pngs_with_expected_dims() {
+        let uniq = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(203);
+        let dir = std::env::temp_dir().join(format!(
+            "meomeo_pack_template_export_{}_{uniq}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("create temp dir");
+
+        let cases: [(FramePackMode, bool, &str, u32, u32); 3] = [
+            (FramePackMode::Desk, false, "desk_5x3.png", 750, 360),
+            (FramePackMode::Desk, true, "desk_smooth_5x4.png", 750, 480),
+            (FramePackMode::Roam, false, "roam_6x4.png", 504, 384),
+        ];
+        for (mode, desk_smooth, file, w, h) in cases {
+            let path = dir.join(file);
+            export_frame_template(&path, mode, desk_smooth).expect("export template");
+            let bytes = fs::read(&path).expect("read template");
+            assert!(
+                bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]),
+                "{file} lacks a PNG signature"
+            );
+            let (dw, dh, rgba) = decode_png_rgba(&bytes).expect("decode template");
+            assert_eq!((dw, dh), (w, h), "unexpected dimensions for {file}");
+            assert_eq!(
+                rgba.len(),
+                (w * h * 4) as usize,
+                "unexpected RGBA buffer size for {file}"
+            );
+            let opaque = (0..rgba.len())
+                .step_by(4)
+                .filter(|&i| rgba[i + 3] == 255)
+                .count();
+            assert!(opaque > 0, "{file} template is fully transparent");
+            assert!(
+                !path.with_extension("tmp").exists(),
+                "{file} left a temp file behind"
+            );
+        }
+        assert_eq!(fs::read_dir(&dir).expect("list exports").count(), 3);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
 }
