@@ -71,13 +71,18 @@ hậu tố `b` (`f01b`, `f02b`) là các suite **bổ sung của chiến dịch 
 | `f09_*` (trong `tests/unit/hotkeys.rs`, `tests/unit/updater.rs`) | `meomeo-win` | **F07** Global Hotkeys, **F09.4** Auto-update |
 | `f10_privacy` | `meomeo-core` | **A.2 Auth & Privacy** — không mạng, không dấu vết máy |
 
-`meomeo-win` là crate **binary-only** (không có `lib.rs`), nên test của nó **không** dùng
-được `crates/meomeo-win/tests/*.rs` như integration test thông thường (mỗi file ở đó sẽ
-thành một binary riêng và không thấy được `crate::`). Vì vậy test nằm ở
-`crates/meomeo-win/tests/unit/*.rs` — **file thật, ngoài `src/`** — và mỗi module gắn vào
-bằng một shim 3 dòng `#[cfg(test)] #[path = "../tests/unit/<module>.rs"] mod tests;`.
-Crate đặt `autotests = false` để Cargo không tự sinh thêm test target từ thư mục `tests/`
-(xem mục 4).
+Toàn bộ unit test của cả workspace đều đã được tách khỏi `src/` sang `tests/unit/` và gắn
+lại bằng shim `#[cfg(test)] #[path = "../tests/unit/<module>.rs"] mod tests;`:
+
+- `meomeo-core` (`crates/meomeo-core/tests/unit/*.rs`, 7 file / 93 unit test) và
+  `meomeo-render` (`crates/meomeo-render/tests/unit/lib.rs`, 29 unit test) có `lib.rs`,
+  còn các integration suite nằm ở `crates/*/tests/f*.rs`.
+- `meomeo-win` là crate **binary-only** (không có `lib.rs`), nên test của nó **không** dùng
+  được `crates/meomeo-win/tests/*.rs` như integration test thông thường (mỗi file ở đó sẽ
+  thành một binary riêng và không thấy được `crate::`). Vì vậy toàn bộ test nằm ở
+  `crates/meomeo-win/tests/unit/*.rs` (9 file, gồm `../../tests/unit/settings_ui.rs`
+  cho `settings_ui/mod.rs`). Crate đặt `autotests = false` trong `Cargo.toml` để Cargo
+  không tự phát hiện `tests/unit/main.rs` thành integration test target thừa (xem mục 4).
 
 ---
 
@@ -377,7 +382,7 @@ vòng đời/GDI đã có).
 **Nguồn:** `brain.rs` (`CatBrain` công khai: `tick`, `DeskSubPose`, `BubbleKind`,
 `DeskIdleMode`, cờ `turbo_typing`), `input.rs` (`InputSnapshot`, KPM).
 **Bổ sung cho:** §3.1 — Batch 1 của chiến dịch tăng coverage, không lặp lại test nào
-trong `f01_desk_keyboard` hay trong `#[cfg(test)]` của `brain.rs`.
+trong `f01_desk_keyboard` hay trong `crates/meomeo-core/tests/unit/brain.rs`.
 
 | # | Test | Kiểm chứng |
 | :-- | :--- | :--- |
@@ -495,12 +500,15 @@ cũ + 4 test của batch này).
 - **Test phải nhanh và tất định:** toàn bộ suite mới chạy < 2 s (trừ nhóm Win32 lifecycle
   ~30 s vốn có); mọi test dùng seed/thời gian giả lập, không `sleep`.
 - **Ràng buộc của crate test:**
-  - `meomeo-core`/`meomeo-render` có `lib.rs` → dùng được `crates/*/tests/*.rs`.
+  - `meomeo-core`/`meomeo-render` có `lib.rs` → integration suite nằm ở `crates/*/tests/f*.rs`,
+    còn unit test nằm ở `crates/*/tests/unit/*.rs` (gắn qua
+    `#[cfg(test)] #[path = "../tests/unit/<module>.rs"] mod tests;`).
   - `meomeo-win` là **binary-only** (`[[bin]] meomeo`, không `lib`) → test không thể là
     integration test độc lập; chúng nằm ở `crates/meomeo-win/tests/unit/*.rs` và được
-    module gắn vào bằng `#[cfg(test)] #[path = "../tests/unit/<module>.rs"] mod tests;`.
-    Crate khai báo `autotests = false` để Cargo không sinh thêm test target từ `tests/`
-    (nếu không sẽ có một binary `unit` thừa, không resolve được `crate::`), nhờ vậy
+    module gắn vào bằng `#[cfg(test)] #[path = "../tests/unit/<module>.rs"] mod tests;`
+    (hoặc `../../tests/unit/settings_ui.rs` trong `settings_ui/mod.rs`). Crate khai báo
+    `autotests = false` để Cargo không tự phát hiện `tests/unit/main.rs` thành một
+    integration test target thừa (không resolve được `crate::`), nhờ vậy
     `cargo test -p meomeo-win` chỉ chạy **một** test binary.
   - `Config` không có `PartialEq` → so sánh từng field; `PreviewVisualKey` không có
     `Debug` → dùng helper so sánh `PartialEq` thay vì `assert_eq!`.
