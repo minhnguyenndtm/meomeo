@@ -4,10 +4,11 @@ Tài liệu này mô tả bộ kiểm thử tự động được bổ sung cho 
 tính năng trong [`.ai-workflow/FEATURE_TREE.md`](../.ai-workflow/FEATURE_TREE.md) có một
 suite riêng, liệt kê đầy đủ từng test case và điều nó kiểm chứng.
 
-- **Tổng số test mới:** **214** = 198 (đợt đầu: 184 integration test + 14 in-crate test ở
-  `meomeo-win`) + 16 (Batch 1 `f01b_desk_brain_behaviors`: 9, Batch 2
-  `f02b_roam_companion_lifecycle`: 7).
-- **Tổng số test toàn workspace hiện tại:** **370** (156 test gốc + 214 test mới).
+- **Tổng số test mới:** **232** = 198 (đợt đầu: 184 integration test + 14 in-crate test ở
+  `meomeo-win`) + 34 (các batch tiếp theo: Batch 1 `f01b_desk_brain_behaviors` 9, Batch 2
+  `f02b_roam_companion_lifecycle` 7, Batch 3 `f05b_frame_pack_and_renderer` 6, Batch 4A
+  `meomeo-win` audio_sync/chime/display 6, Batch 4B-1 `tray` 2, Batch 4B-2 `config_io` 4).
+- **Tổng số test toàn workspace hiện tại:** **388** (156 test gốc + 232 test mới).
 - **Tính chất thay đổi:** hoàn toàn *additive* — không sửa logic production, không xoá
   hay đổi tên test cũ, không thêm dependency mới.
 
@@ -31,8 +32,11 @@ cargo test -p meomeo-core  --test f04_pomodoro
 cargo test -p meomeo-core  --test f05_config_skins_packs
 cargo test -p meomeo-core  --test f08_i18n
 cargo test -p meomeo-core  --test f10_privacy
+cargo test -p meomeo-render --test f05b_frame_pack_and_renderer  # Batch 3
 cargo test -p meomeo-render --test f06_render_props_chart
 cargo test -p meomeo-win                 # gồm F07 Settings UI + F09 hotkeys/updater
+cargo test -p meomeo-win config_io::tests   # Batch 4B-2
+cargo test -p meomeo-win tray::tests        # Batch 4B-1
 ```
 
 > **Lưu ý khi đọc kết quả trên Windows:** `cargo test` đôi khi thoát với mã `1` dù mọi
@@ -60,6 +64,7 @@ hậu tố `b` (`f01b`, `f02b`) là các suite **bổ sung của chiến dịch 
 | `f03_audio_sync` | `meomeo-core` | **F03** Smart Audio Sync: beat, BPM, sensitivity |
 | `f04_pomodoro` | `meomeo-core` | **F04** Pomodoro + thống kê 7 ngày, streak |
 | `f05_config_skins_packs` | `meomeo-core` | **F09.1–F09.3** config/sanitize/migration + **F05.2–F05.4** skin/palette/frame pack |
+| `f05b_frame_pack_and_renderer` | `meomeo-render` | **F05.1–F05.6** (Batch 3): custom frame pack, ảnh indexed/16-bit, accessory, flip, fallback Desk/Roam |
 | `f06_render_props_chart` | `meomeo-render` | **F05.1–F05.6** sprite/bubble/đồ thị/chart PNG & scale |
 | `f07_*` (trong `settings_ui/tests.rs`) | `meomeo-win` | **F06.1–F06.4** Settings UI, preview, thông báo lỗi skin |
 | `f08_i18n` | `meomeo-core` | **i18n** Vi/En dùng xuyên suốt F01–F09 |
@@ -400,6 +405,71 @@ companion), không lặp lại suite laser/perch gốc.
 | 6 | `taskbar_zone_never_lifts_the_cat_off_the_bottom_band` | `RoamZone::TaskbarEdge`: cú nhảy xuống kết thúc ở `end_y == 840` (`ROAM_MAX_Y`) và 60 s dạo (1200 frame) **không** frame nào rời dải đáy. |
 | 7 | `roam_repertoire_visits_every_pose_and_zzz_only_sleeps` | Chạy dài: repertoire phủ **đủ** `Sit/Loaf/Groom/Sleep/Dragged/Jump/Pounce`, `Zzz` chỉ xuất hiện khi `Sleep`, và **không** có `Heart` khi không ai vuốt ve. |
 
+### 3.13. `f05b_frame_pack_and_renderer` — Batch 3: custom frame pack & biên renderer
+
+**File:** `crates/meomeo-render/tests/f05b_frame_pack_and_renderer.rs` — **6 test**
+**Nguồn:** API public `meomeo_render` (`Renderer`, `LoadedFramePack`, layer/atlas đã giải mã)
+và `meomeo_core` (`Pose`, kích thước cell). Pack được dựng từ **PNG giải mã thật** hoặc atlas
+tự vẽ, và mọi assertion đọc **byte canvas** sau khi render — không phụ thuộc helper chọn cell
+nội bộ.
+**Bổ sung cho:** §3.6 — Batch 3 của chiến dịch tăng coverage (custom pack + biên decoder).
+
+| # | Test | Kiểm chứng |
+| :-- | :--- | :--- |
+| 1 | `png_decode_expands_indexed_and_sixteen_bit_and_enforces_safety_limits` | PNG indexed + `tRNS` giải nén đúng RGBA (alpha theo palette), bản không `tRNS` giữ opaque; mẫu 16-bit cắt về byte cao (`STRIP_16`); input rỗng bị từ chối **trước** khi chạm decoder; payload > 8 MiB bị chặn bởi hạn mức; ảnh "dimension bomb" bị từ chối còn đúng ngưỡng vẫn decode được; PNG 1×1 palette dùng làm nội dung pack thì được scale thành sheet 5×3 và hiện ra ở cell `Idle`. |
+| 2 | `smooth_five_by_four_pack_renders_intermediate_cells_and_standard_pack_falls_back` | Pack mượt 5×4 dùng đúng hàng trung gian: half-blink lấy cell (0,3), paw trái giơ-giữa lấy (1,3), pose nhạc ở pha beat 0 lấy (4,3); pack chuẩn 5×3 **không** có hàng đó nên mọi trạng thái fallback về cell gốc mà pack thật sự có. |
+| 3 | `desk_away_cell_and_independent_desk_roam_pack_fallbacks` | Cell 14 (away) chỉ được dùng khi pack **khai báo** away frame: có pixel nhưng thiếu khai báo thì bỏ qua, và khi vẽ cat sprite thì không bao giờ dùng; pack chỉ-Desk không ảnh hưởng renderer Roam (vẫn atlas built-in) và ngược lại pack chỉ-Roam không đổi cảnh Desk. |
+| 4 | `desk_flip_mirrors_custom_pack_scene_but_keeps_hud_upright` | Flip lật ngang **scene** của pack (cột canvas `x` ← cột native `(x − 30) / 2` đảo), trong khi overlay/HUD (key popup pill, HUD) vẽ không lật nên đứng yên ở cả hai chế độ; frame chỉ-scene tách sạch khỏi overlay, và không truyền hud thì HUD biến mất nhưng pill vẫn còn. |
+| 5 | `head_accessories_hide_in_music_and_sleep_poses` | `Beanie`/`Crown` xung đột với headphone của pose nhạc nên bị ẩn; pose `Idle` vẽ **đủ** mọi head accessory (đối chứng dương); ở Roam, mèo đang ngủ ẩn head accessory còn mèo đang đi thì hiện. |
+| 6 | `custom_pack_accessory_layers_toggle_and_follow_the_selected_cell` | Accessory dạng full-sheet: mỗi cell mang patch riêng và layer **theo cell đang chọn**; accessory 1-cell luôn vẽ đè lên toạ độ cục bộ của cell (0,0); sample canvas tại (55, 90) và (235, 230) xác nhận đúng patch native `10..30` / `100..120`; tắt accessory thì layer biến mất khỏi canvas. |
+
+### 3.14. Batch 4A — `meomeo-win` in-crate: `audio_sync`, `chime`, `display`
+
+**File:** `crates/meomeo-win/src/audio_sync.rs`, `chime.rs`, `display.rs` — **6 test**
+(2 test mỗi module; mỗi module hiện có 3 test, gồm 1 test cũ + 2 test của batch này).
+**Nguồn:** API nội bộ crate `meomeo-win` — `SmtcBackoff`, telemetry `AtomicU32` slot, synth
+WAV của `chime`, `clamp_window_pos` / `hash_display_topology` của `display`.
+**Bổ sung cho:** F03 (Smart Audio Sync), F04 (Pomodoro chime), F07 (cửa sổ & đa màn hình).
+
+`meomeo-win` là binary-only nên các test này nằm trong `#[cfg(test)] mod tests` và chạy
+bằng `cargo test -p meomeo-win`.
+
+| # | Module / Test | Kiểm chứng |
+| :-- | :--- | :--- |
+| 1 | `audio_sync::smtc_backoff_caps_at_sixty_seconds_and_clears_on_recovery` | Thang backoff khi SMTC lỗi: 5 s → 15 s → 60 s rồi **giữ trần 60 s** cho mọi lần lỗi tiếp theo (`fail_count` vẫn tăng, `retry_after` không trôi); đổi về `MediaOnly`/`Off` gọi reset → poll lại ngay và lỗi kế tiếp khởi động lại từ 5 s; một lần poll thành công xoá delay đang chờ mà không phải đợi hết. |
+| 2 | `audio_sync::telemetry_atomic_slots_round_trip_their_wire_format` | Peak level phát qua `AtomicU32` dạng **bit thô của f32** round-trip không mất mát, đúng IEEE-754 (`0x3f00_0000` = 0.5, `0x3f80_0000` = 1.0), slot chưa ghi decode ra im lặng; source-kind là tag `u8`, tag rác/lạ hạ về `Unknown`; `AudioSyncMode` round-trip qua atomic cho **mọi** variant và byte lạ fallback `Off` (không bật monitoring). |
+| 3 | `chime::wav_container_and_pcm_payload_are_well_formed_for_every_kind` | Mọi `ChimeKind` cho WAV đúng chuẩn: `RIFF/WAVE/fmt /data`, `riff_size = 36 + data`, `fmt` PCM 22 050 Hz mono 16-bit, `block_align = 2`, số mẫu = `SAMPLE_RATE * duration_ms / 1000`; payload là audio thật (peak > 1 000, < 12 000 để còn headroom) và fade đầu/cuối về sát im lặng (|mẫu| < 32) để không "click". |
+| 4 | `chime::chime_kinds_are_distinct_and_render_deterministically` | Build lặp lại cho **byte giống hệt**, bất kể thứ tự build; ba kind khác nhau về độ dài (`9_260 / 8_378 / 7_056` word) và về dạng sóng; purr là rumble trầm-êm (ít zero-crossing hơn, mean level thấp hơn); hai chime hai-nốt có đúng khoảng lặng **25 ms (551 frame)**. |
+| 5 | `display::clamp_window_pos_handles_off_origin_and_oversized_windows` | Màn hình phụ bên **trái** (x ∈ [−1920, −360]) và phía **trên** (y ∈ [−1080, −360]): cửa sổ lọt ra ngoài bị kéo về biên, cửa sổ đã nằm trong thì giữ nguyên; đúng góc dưới-phải vẫn tính là trong, lố 1 px thì snap lại; cửa sổ **to hơn** work area fallback về gốc work area. |
+| 6 | `display::topology_hash_is_order_invariant_and_detects_layout_changes` | Hash topology là digest hex thường 16 ký tự; **không** đổi theo thứ tự enumerate monitor; đổi độ phân giải, đổi origin, hay đổi cờ primary đều đổi hash; đổi **số lượng** monitor cũng đổi hash. |
+
+### 3.15. Batch 4B-1 — `meomeo-win` in-crate: `tray.rs`
+
+**File:** `crates/meomeo-win/src/tray.rs` — **2 test** (module hiện có 4 test: 2 test cũ +
+2 test của batch này).
+**Nguồn:** helper `copy_utf16_null` — bộ ghi chuỗi UTF-16 vào buffer cố định của Win32
+(`NOTIFYICONDATAW.szTip`, menu text…).
+
+| # | Test | Kiểm chứng |
+| :-- | :--- | :--- |
+| 1 | `copy_utf16_null_boundary_matrix` | Ma trận biên: input rỗng chỉ ghi terminator và **không** chạm phần còn lại; buffer 1 unit chỉ chứa được terminator; ASCII vừa khít (`len - 1`) copy nguyên văn, thừa 1 ký tự thì bỏ **cả** ký tự đó; tiếng Việt dấu BMP (1 unit/ký tự) round-trip và cắt đúng biên ký tự ("Tiếng"); surrogate pair (🐱) phải vừa **trọn** hoặc bị bỏ trọn — không bao giờ để lại high surrogate lẻ; mọi capacity 1..=5 của `"a🐱b"` đều cho prefix UTF-16 hợp lệ, có terminator và phần dư giữ nguyên `0xFFFF`. |
+| 2 | `copy_utf16_null_always_terminates_and_avoids_surrogate_split` | Tính chất tổng quát đi kèm: chuỗi dài tuỳ ý luôn được NUL-terminate trong giới hạn buffer, không split surrogate, và mọi giá trị capacity đều không ghi tràn. |
+
+### 3.16. Batch 4B-2 — `meomeo-win` in-crate: `config_io.rs`
+
+**File:** `crates/meomeo-win/src/config_io.rs` — **4 test** (module hiện có 13 test: 9 test
+cũ + 4 test của batch này).
+**Nguồn:** `resolve_data_paths_with`, `save_custom_skin` / `delete_custom_skin`,
+`create_frame_pack` / `import_pack_sheet` / `load_pack_manifest` /
+`load_frame_pack_assets` / `export_frame_pack_templates`, `run_value_matches_exe`.
+
+| # | Test | Kiểm chứng |
+| :-- | :--- | :--- |
+| 1 | `run_value_matches_exe_real_path_and_lookalike_edges` | Giá trị `Run` trong registry khớp với đường dẫn exe thật (có/không quote, có tham số), và **không** khớp với các đường dẫn "gần giống": khác thư mục, khác tên file, tiền tố trùng (`meomeo.exe.bak`), path traversal, chuỗi rỗng. |
+| 2 | `custom_skin_save_delete_rejects_unsafe_names_without_side_effects` | Mọi tên skin không an toàn bị từ chối kèm **lý do chính xác** (`Empty`, `TooLong`, `StartsWithUnderscore`, `PathTraversal`, `InvalidChars`, `ReservedDeviceName`, `DuplicateName`) và **không** để lại file/tmp; skin hợp lệ lưu rồi đọc lại đúng byte; xoá skin không tồn tại báo `custom skin file not found`, xoá tên không an toàn báo `invalid skin name` mà không chạm đĩa; xoá hợp lệ thì file biến mất. |
+| 3 | `frame_pack_import_rejects_bad_png_and_unsafe_ids_preserving_pack` | Import sheet Roam hợp lệ trước (504×384); sau đó PNG rác / rỗng / quá `MAX_FRAME_PNG_BYTES` đều bị từ chối, **không** tạo `desk.png`, không viết lại `pack.toml`, không hỏng `roam.png`; pack id không an toàn (`../escape`, `_hidden`, `nested/pack`, `nested\pack`, rỗng) bị chặn trước khi chạm path; import Desk sau đó vẫn giữ Roam, metadata và `has_desk_away = false`. |
+| 4 | `export_frame_pack_templates_writes_decodable_pngs_with_expected_dims` | Export template ghi ra PNG **decode lại được**, đúng kích thước cell×số cột/hàng cho từng mode (Desk/Roam/away), và nội dung là pixel hợp lệ chứ không phải file rỗng. |
+
 ---
 
 ## 4. Nguyên tắc & giới hạn của bộ test
@@ -410,6 +480,10 @@ companion), không lặp lại suite laser/perch gốc.
   - Không gọi `RegisterHotKey` (sẽ chiếm hotkey của người dùng) — chỉ test hàm mapping thuần.
   - Không gọi GitHub API thật; test updater chỉ kiểm tra hằng số/định dạng/URL trong source.
   - Không đọc/ghi `%APPDATA%` thật: mọi test config dùng chuỗi TOML trong RAM.
+  - Test có file I/O (skin, frame pack, export template) chỉ ghi trong thư mục riêng dưới
+    `std::env::temp_dir()`, tên chứa `std::process::id()` + tên test, và xoá sạch ở cuối.
+  - Test Win32 không mở hộp thoại modal chặn; không giữ `RefCell::borrow_mut()` xuyên qua
+    lời gọi Win32; GDI object và file tạm phải được giải phóng (0 rò rỉ GDI).
   - Các test Win32 cũ (vòng đời HWND/GDI) vẫn giữ nguyên và đã kiểm tra **0 rò rỉ GDI**.
 - **Không nhân bản** test đã có sẵn trong crate (chart bounds, frame-pack decode/scale,
   palette cache, flip, keyboard strip, paw mirror, tray id mapping, settings lifecycle…).
@@ -434,16 +508,25 @@ companion), không lặp lại suite laser/perch gốc.
 | `f04_pomodoro` | 28 | `meomeo-core` | ✅ xanh |
 | `f05_config_skins_packs` | 39 | `meomeo-core` | ✅ xanh |
 | `f06_render_props_chart` | 26 | `meomeo-render` | ✅ xanh |
-| F07 Settings UI | 5 | `meomeo-win` | ✅ xanh |
+| `f05b_frame_pack_and_renderer` (Batch 3) | 6 | `meomeo-render` | ✅ xanh |
+| F07 Settings UI (`settings_ui`) | 17 | `meomeo-win` | ✅ xanh |
 | `f08_i18n` | 9 | `meomeo-core` | ✅ xanh |
-| F09 Hotkeys | 4 | `meomeo-win` | ✅ xanh |
-| F09 Updater | 5 | `meomeo-win` | ✅ xanh |
+| F09 Hotkeys (`hotkeys`) | 4 | `meomeo-win` | ✅ xanh |
+| F09 Updater (`updater`) | 9 | `meomeo-win` | ✅ xanh |
+| F03 Audio Sync (`audio_sync`, Batch 4A) | 3 | `meomeo-win` | ✅ xanh |
+| F04 Chime (`chime`, Batch 4A) | 3 | `meomeo-win` | ✅ xanh |
+| F07 Display (`display`, Batch 4A) | 3 | `meomeo-win` | ✅ xanh |
+| F09 Tray (`tray`, Batch 4B-1) | 4 | `meomeo-win` | ✅ xanh |
+| F09 Config IO (`config_io`, Batch 4B-2) | 13 | `meomeo-win` | ✅ xanh |
+| Vòng đời Win32 sẵn có (`src/tests.rs`) | 4 | `meomeo-win` | ✅ xanh |
 | `f10_privacy` | 5 | `meomeo-core` | ✅ xanh |
-| **Tổng test mới** | **214** | | ✅ |
+| **Tổng test mới** | **232** | | ✅ |
 
-Trong đó: **198** test của đợt đầu, **9** test Batch 1 (`f01b`), **7** test Batch 2 (`f02b`).
+Trong đó: **198** test của đợt đầu, **9** test Batch 1 (`f01b`), **7** test Batch 2 (`f02b`),
+**6** test Batch 3 (`f05b`), **6** test Batch 4A (`audio_sync`/`chime`/`display`),
+**2** test Batch 4B-1 (`tray`), **4** test Batch 4B-2 (`config_io`).
 
 Kết quả `cargo test --workspace` gần nhất: `93 + 31 + 9 + 34 + 7 + 12 + 28 + 39 + 9 + 5`
-(`meomeo-core`, 267), `29 + 26` (`meomeo-render`, 55), `48` (`meomeo-win`) — **370 passed,
-0 failed**. `cargo fmt --all -- --check` và `cargo clippy --workspace --all-targets -- -D
-warnings` đều sạch.
+(`meomeo-core`, 267), `29 + 6 + 26` (`meomeo-render`, 61), `60` (`meomeo-win`) —
+**388 passed, 0 failed**. `cargo fmt --all -- --check` và
+`cargo clippy --workspace --all-targets -- -D warnings` đều sạch.
