@@ -647,44 +647,53 @@ pub fn validate_and_slugify_pack_name(
 const PROMPT_HEADER: &str = "\
 [CHARACTER / STYLE]
 Character: <describe your character / pet / mascot here>
-Art style: <e.g. crisp 2D pixel art or chibi illustration, clean outline>
+Art style: <e.g. crisp 2D pixel art (1x native, Nearest-Neighbor, no anti-aliasing) or clean chibi illustration>
+Cross-sheet consistency lock: Keep the EXACT same color palette, outline thickness, and head-to-body proportions across both Desk and Roam sheets.
+Native resolution (1x): Desk 5x3 = 750x360 px (Smooth 5x4 = 750x480 px, cell 150x120 px); Roam 6x4 = 504x384 px (cell 84x96 px). If you draw at 2x/4x (<= 4096x4096 px), the app currently downscales it to 1x on load using Nearest-Neighbor.
 ";
 
-const PROMPT_LIMITS_AND_ACC: &str = "\
-[CUSTOM ACCESSORIES & FILE LIMITS]
-- Optional custom accessories: draw on a transparent PNG matching either 1 single cell (150x120 Desk / 84x96 Roam) or the full sheet grid. Leave character areas transparent.
-- PNG requirements: standard .png (RGBA/RGB with alpha background), max file size 8 MiB, max dimensions 4096x4096 px (<= 16,777,216 pixels).
-- Do NOT draw key popups, KPM text, bubbles (heart/Zzz/music notes), or Pomodoro bar — the app overlays those automatically.";
+const PROMPT_AI_RULES: &str = "\
+[MANDATORY AI & RENDERING RULES]
+- NO text, NO numbers, NO cell labels, NO borders/frames, NO grid lines in final image.
+- NO fake checkerboard pattern (use a real transparent background or a solid flat chroma backdrop).
+- Lighting & outlines: flat top-down studio lighting, crisp hard outline, NO colored rim light, NO ambient color bounce.
+- Do NOT draw key popups, KPM text, detached bubbles (heart/Zzz/music notes), or Pomodoro bar — the app overlays those automatically.";
+
+const PROMPT_AI_WORKFLOW_AND_CHROMA: &str = "\
+[AI GENERATION WORKFLOW (CHUNKED)]
+- Step 1: Generate a single clean 00 IDLE reference frame first to lock face, palette, outline, and proportions.
+- Step 2: Generate remaining poses in small 3x2 or 2x2 clusters using 00 IDLE as image reference (avoid generating 15–24 cells at once to prevent cell collapse).
+- Step 3: Crop each sprite tightly, re-center X, align ground anchor Y (keeping DRAG/JUMP exceptions), then pack onto the final grid.
+
+[CHROMA KEY BACKDROP GUIDE]
+- Default solid flat backdrop: pure green #00FF00 (switch to #FF00FF magenta or #0000FF blue if the character contains green).
+- Keep the backdrop completely flat and unshaded — NO gradients, NO cast shadows, NO floor reflections.
+- After keying, run a 1 px defringe/erode pass to remove color spill and faint ghost alpha.";
 
 fn desk_prompt_section(desk_smooth: bool) -> String {
-    let (rows, total_cells, sheet_h, smooth_note, smooth_cells) = if desk_smooth {
+    let (header_tag, rows, total_cells, sheet_h, smooth_note, smooth_cells) = if desk_smooth {
         (
+            "5x4 SMOOTH MODE",
             4,
             20,
             480,
-            "- SMOOTH MODE (5x4) ENABLED — IMPORTANT: Draw ALL 5 intermediate cells 15..19! Leaving any cell 15..19 blank makes that transition snap or stutter unevenly.\n",
+            "- IMPORTANT: Draw ALL 5 intermediate cells 15..19! Leaving any cell 15..19 blank makes that transition snap or stutter unevenly.\n",
             "\n  Row 3 (15..19 — Smooth intermediate frames, ALL REQUIRED in 5x4):\n\
   15 HALF-BLINK: Eyes half-closed transitioning into/out of blink, both paws raised.\n\
   16 L-MID: Left paw hovering halfway down toward keys, right paw raised.\n\
   17 R-MID: Right paw hovering halfway down toward keys, left paw raised.\n\
   18 BOTH-MID: Both paws hovering halfway above keyboard.\n\
-  19 MUSIC-MID: Upright/center music pose between MUSIC-L and MUSIC-R.",
+  19 MUSIC-MID: Upright/center music pose between MUSIC-L and MUSIC-R, desk & keyboard locked.",
         )
     } else {
-        (
-            3,
-            15,
-            360,
-            "- Tip: Enable 'Smooth 5x4' if you want a 4th row (cells 15..19 = half-blink, mid-air paws, music-mid).\n",
-            "",
-        )
+        ("5x3 GRID", 3, 15, 360, "", "")
     };
     format!(
         "\
-[DESK SPRITE SHEET — {cols}x{rows} GRID = {total_cells} CELLS]
+[DESK SPRITE SHEET — {header_tag} = {total_cells} CELLS]
 - Sheet size: 750x{sheet_h} px PNG, strictly divided into {cols} columns x {rows} rows (each cell = 150x120 px, transparent background, NO grid lines in final image).
 - Full-scene rule & proportions: Draw the character + desk + keyboard TOGETHER cleanly in every Desk cell — NEVER draw an extra floating keyboard or desk on top of the character.
-- Alignment per 150x120 cell: Character centered around X=75, head/upper body above Y=68, desk surface & horizontal keyboard anchored across the lower half (around Y=68..112) in the exact same position in every cell so there is zero jitter. Leave ~20 px headroom at top for HUD/bubbles.
+- Alignment per 150x120 cell: Character centered around X=75, head/upper body above Y=68, desk surface & horizontal keyboard anchored across the lower half (around Y=68..112) in the EXACT SAME pixel position in every cell for zero jitter. Leave ~20 px headroom at top for HUD/bubbles; keep every pose strictly inside each cell, zero clipping.
 - Paws direction: Viewer-left paw rests above/strikes left side of keyboard; viewer-right paw rests above/strikes right side of keyboard. Keep front-facing view unless specified below.
 {smooth_note}- Cells (left-to-right, top-to-bottom):
   Row 0 (00..04):
@@ -694,17 +703,17 @@ fn desk_prompt_section(desk_smooth: bool) -> String {
   03 R-PAW: Right paw pressing down on right keys, left paw raised.
   04 BOTH: BOTH paws pressing down on keyboard together.
   Row 1 (05..09):
-  05 MUSIC-L: Wearing headphones/vibing, head tilted/bobbing slightly LEFT, paws raised/relaxed.
-  06 MUSIC-R: Wearing headphones/vibing, head tilted/bobbing slightly RIGHT, paws raised/relaxed.
+  05 MUSIC-L: Wearing headphones/vibing, head tilted/bobbing slightly LEFT, paws raised/relaxed; desk & keyboard LOCKED in exact same position as 00 IDLE.
+  06 MUSIC-R: Wearing headphones/vibing, head tilted/bobbing slightly RIGHT, paws raised/relaxed; desk & keyboard LOCKED in exact same position as 00 IDLE.
   07 DOZE: Sleepy/dozing head slumped lightly, eyes closed, paws resting/raised softly.
-  08 HUNT-L: Alert curious/hunting expression looking/turning toward LEFT.
-  09 HUNT-R: Alert curious/hunting expression looking/turning toward RIGHT.
+  08 HUNT-L: Alert curious/hunting expression looking/leaning toward LEFT, both paws raised/tensed above keyboard.
+  09 HUNT-R: Alert curious/hunting expression looking/leaning toward RIGHT, both paws raised/tensed above keyboard.
   Row 2 (10..14):
   10 PET: Happy ^ ^ squinting eyes + rosy cheeks (being petted), paws raised.
-  11 STRETCH: Morning stretch, arms/paws stretched upward cleanly, happy expression.
+  11 STRETCH: Morning stretch, arms/paws stretched upward cleanly with happy expression — strictly inside each cell, zero clipping at top edge.
   12 YAWN: Wide yawn pose, mouth open, eyes squinted.
-  13 TURBO: Intense focused eyes + energetic typing motion (faster/sweat/sparkle vibe).
-  14 AWAY (Optional): Empty desk + keyboard ONLY, NO character (shown when pet leaves desk to roam; leave cell 14 fully transparent to auto-hide the desk window instead).{smooth_cells}",
+  13 TURBO: Intense focused eyes + energetic typing motion (small local speed-lines/sweat drop attached near character allowed; NO detached speech bubbles, KPM text, or HUD).
+  14 AWAY (Optional): Empty desk + keyboard ONLY, NO character (shown when pet leaves desk to roam; leave cell 14 completely transparent to auto-hide the desk window instead).{smooth_cells}",
         cols = DESK_PACK_COLS
     )
 }
@@ -713,34 +722,52 @@ fn roam_prompt_section() -> &'static str {
     "\
 [ROAM SPRITE SHEET — 6x4 GRID = 24 CELLS]
 - Sheet size: 504x384 px PNG, strictly divided into 6 columns x 4 rows (each cell = 84x96 px, transparent background, NO grid lines in final image).
-- Orientation & alignment: ALL 24 frames MUST face RIGHT (viewer's right) — the app mirrors left automatically. Keep feet/bottom resting consistently near Y=84, horizontally centered around X=42.
+- Orientation & mirror safety: ALL 24 frames MUST face RIGHT (viewer's right) — the app mirrors horizontally when walking left. Use flat top-down studio lighting and avoid strong asymmetric markings/text so mirroring looks natural.
+- Grounding rule & physics exceptions: Keep horizontally centered around X=42 with strictly inside each cell, zero clipping. Anchor feet/bottom near Y=84 ONLY for grounded frames (00..15, 18, 20, 21..23). Exceptions: 19 JUMP1 is mid-air (feet lifted clearly above Y=84); 16..17 DRAG0..DRAG1 are dangling picked-up poses (NOT standing on Y=84).
 - IMPORTANT: Do NOT draw a desk or keyboard in any Roam cell.
 - Cells (left-to-right, top-to-bottom):
-  00..05 WALK0..WALK5: 6-frame smooth walk cycle facing right.
-  06..09 GROOM0..GROOM3: 4-frame sitting & grooming/licking paw cycle facing right.
-  10..11 SIT0..SIT1: 2-frame sitting idle (subtle breathing/tail/ear motion).
-  12..13 LOAF0..LOAF1: 2-frame loaf/lying relaxed pose.
-  14..15 SLEEP0..SLEEP1: 2-frame curled up sleeping pose (eyes closed).
-  16..17 DRAG0..DRAG1: 2-frame dangling/picked-up pose (held by cursor).
-  18..20 JUMP0..JUMP2: 3-frame jump arc (takeoff, mid-air, landing).
-  21..23 POUNCE0..POUNCE2: 3-frame crouch-and-pounce pose toward right."
+  00..05 WALK0..WALK5 (6-frame loop facing right):
+    Biped 3-3 cycle: Left contact -> Down -> Passing -> Right contact -> Down -> Passing.
+    Quadruped diagonal-pair cycle: Pair-A extended -> Push down -> Passing gathered -> Pair-B extended -> Push down -> Passing gathered.
+  06..09 GROOM0..GROOM3 (4-frame sitting groom cycle facing right):
+    06 raise paw -> 07 lick paw -> 08 wipe face/ear -> 09 lower paw back to sit.
+  10..11 SIT0..SIT1: 2-frame sitting idle (subtle breathing/tail/ear motion, bottom near Y=84).
+  12..13 LOAF0..LOAF1: 2-frame loaf/lying relaxed pose (bottom near Y=84).
+  14..15 SLEEP0..SLEEP1: 2-frame curled up sleeping pose (eyes closed, bottom near Y=84).
+  16..17 DRAG0..DRAG1: 2-frame dangling/picked-up pose held by cursor (legs hanging freely, subtle sway; keep scruff area steadily near X=42, Y=20 ± 4 px for consistent motion — note: the app currently drags by click-point offset and does NOT auto-snap to the scruff).
+  18..20 JUMP0..JUMP2: 3-frame jump arc (18 takeoff crouch on Y=84, 19 mid-air lifted above Y=84, 20 landing compress on Y=84).
+  21..23 POUNCE0..POUNCE2: 3-frame right-facing pounce (21 low crouch coil -> 22 forward lunge right -> 23 landing pounce impact on Y=84)."
+}
+
+fn app_notes_section(mode: Option<FramePackMode>, desk_smooth: bool) -> String {
+    let smooth_tip = if mode != Some(FramePackMode::Roam) && !desk_smooth {
+        "- Smooth 5x4 Tip: Enable 'Smooth 5x4' in Settings to unlock Row 3 (cells 15..19: half-blink, mid-air paws, music-mid).\n"
+    } else {
+        ""
+    };
+    format!(
+        "\
+=== APP NOTES (DO NOT PASTE TO AI) ===
+{smooth_tip}- Custom Accessories: Optional overlay PNG matching 1 single cell (150x120 Desk / 84x96 Roam) or the full sheet grid. Leave character areas transparent.
+- PNG requirements: standard .png (RGBA/RGB with alpha background), max file size 8 MiB, max dimensions 4096x4096 px (<= 16,777,216 pixels).
+- Current loader behavior: oversized 2x/4x sheets (within 4096x4096 px) are downscaled to 1x on load using Nearest-Neighbor; leave cell 14 AWAY completely clean (alpha 0) to trigger desk auto-hide during Roam."
+    )
 }
 
 /// Generates a standardized technical English art prompt & spec for AI generators or artists.
 pub fn frame_pack_prompt_spec(mode: Option<FramePackMode>, desk_smooth: bool) -> String {
+    let notes = app_notes_section(mode, desk_smooth);
     match mode {
         Some(FramePackMode::Desk) => format!(
-            "{PROMPT_HEADER}\n{}\n\n{PROMPT_LIMITS_AND_ACC}",
+            "{PROMPT_HEADER}\n{PROMPT_AI_RULES}\n\n{}\n\n{PROMPT_AI_WORKFLOW_AND_CHROMA}\n\n{notes}",
             desk_prompt_section(desk_smooth)
         ),
-        Some(FramePackMode::Roam) => {
-            format!(
-                "{PROMPT_HEADER}\n{}\n\n{PROMPT_LIMITS_AND_ACC}",
-                roam_prompt_section()
-            )
-        }
+        Some(FramePackMode::Roam) => format!(
+            "{PROMPT_HEADER}\n{PROMPT_AI_RULES}\n\n{}\n\n{PROMPT_AI_WORKFLOW_AND_CHROMA}\n\n{notes}",
+            roam_prompt_section()
+        ),
         None => format!(
-            "{PROMPT_HEADER}\n{}\n\n{}\n\n{PROMPT_LIMITS_AND_ACC}",
+            "{PROMPT_HEADER}\n{PROMPT_AI_RULES}\n\n{}\n\n{}\n\n{PROMPT_AI_WORKFLOW_AND_CHROMA}\n\n{notes}",
             desk_prompt_section(desk_smooth),
             roam_prompt_section()
         ),

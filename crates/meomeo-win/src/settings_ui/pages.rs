@@ -36,23 +36,23 @@ use super::{
     with_settings, SettingsControls, SettingsSnapshot, BUILTIN_SKINS, IDLE_OPTIONS,
     ID_BTN_APP_SUB_PACK, ID_BTN_APP_SUB_SKIN, ID_BTN_CHECK_UPDATES, ID_BTN_CLOSE,
     ID_BTN_CREATE_TEMPLATE, ID_BTN_HK_CLR_BASE, ID_BTN_HK_REC_BASE, ID_BTN_HK_RESET,
-    ID_BTN_OPEN_SKINS, ID_BTN_PACK_ADD_ACC, ID_BTN_PACK_COPY_ALL, ID_BTN_PACK_COPY_GUIDE,
-    ID_BTN_PACK_CREATE, ID_BTN_PACK_DELETE, ID_BTN_PACK_DEL_ACC, ID_BTN_PACK_GRID,
-    ID_BTN_PACK_IMPORT_SHEET, ID_BTN_PACK_MODE_DESK, ID_BTN_PACK_MODE_ROAM, ID_BTN_PACK_RELOAD,
-    ID_BTN_PACK_TEMPLATE, ID_BTN_POMO_SKIP, ID_BTN_POMO_START_PAUSE, ID_BTN_POMO_STOP,
-    ID_BTN_RELOAD_SKINS, ID_BTN_SKIN_DELETE, ID_BTN_SKIN_RESET, ID_BTN_SKIN_SAVE_NEW,
-    ID_CB_ACCESSORY, ID_CB_BEAT_SENS, ID_CB_IDLE, ID_CB_IDLE_MODE, ID_CB_KB_THEME, ID_CB_LANG,
-    ID_CB_PACK_ACC, ID_CB_PACK_SELECT, ID_CB_POMO_PRESET, ID_CB_PROP, ID_CB_RGB_LED,
-    ID_CB_ROAM_ZONE, ID_CB_SKIN, ID_CHK_AUTOHIDE, ID_CHK_AUTO_UPDATE, ID_CHK_BEAT_VISUALS,
-    ID_CHK_CLICKTHROUGH, ID_CHK_DAILY_RHYTHM, ID_CHK_DESK_FLIP, ID_CHK_GENTLE_NUDGE,
-    ID_CHK_KEY_POPUPS, ID_CHK_KPM_BADGE, ID_CHK_LAUNCH_LOGIN, ID_CHK_MUTE_ALL_SOUNDS,
-    ID_CHK_PACK_ACC_BASE, ID_CHK_PACK_SMOOTH, ID_CHK_PETTING, ID_CHK_PETTING_SOUND,
-    ID_CHK_POMO_AUTOREPEAT, ID_CHK_POMO_SOUND, ID_CHK_TURBO_TYPING, ID_CHK_WINDOW_PERCH,
-    ID_ED_GENTLE_NUDGE_MINS, ID_ED_PACK_GUIDE, ID_ED_PACK_NAME, ID_ED_POMO_FOCUS, ID_ED_POMO_LONG,
-    ID_ED_POMO_SESSIONS, ID_ED_POMO_SHORT, ID_ED_SKIN_NAME, ID_ED_TURBO_KPM, ID_NAV_BASE,
-    ID_POMO_CHART, ID_RAD_AUDIO_ANY, ID_RAD_AUDIO_MEDIA, ID_RAD_AUDIO_OFF, ID_SWATCH_BASE,
-    ID_TB_OPACITY, ID_TB_SCALE, ID_UD_GENTLE_NUDGE_MINS, ID_UD_POMO_FOCUS, ID_UD_POMO_LONG,
-    ID_UD_POMO_SESSIONS, ID_UD_POMO_SHORT, ID_UD_TURBO_KPM, PAGE_CLASS,
+    ID_BTN_OPEN_SKINS, ID_BTN_PACK_ADD_ACC, ID_BTN_PACK_CREATE, ID_BTN_PACK_DELETE,
+    ID_BTN_PACK_DEL_ACC, ID_BTN_PACK_GRID, ID_BTN_PACK_IMPORT_SHEET, ID_BTN_PACK_MODE_DESK,
+    ID_BTN_PACK_MODE_ROAM, ID_BTN_PACK_RELOAD, ID_BTN_PACK_TEMPLATE, ID_BTN_POMO_SKIP,
+    ID_BTN_POMO_START_PAUSE, ID_BTN_POMO_STOP, ID_BTN_RELOAD_SKINS, ID_BTN_SKIN_DELETE,
+    ID_BTN_SKIN_RESET, ID_BTN_SKIN_SAVE_NEW, ID_CB_ACCESSORY, ID_CB_BEAT_SENS, ID_CB_IDLE,
+    ID_CB_IDLE_MODE, ID_CB_KB_THEME, ID_CB_LANG, ID_CB_PACK_ACC, ID_CB_PACK_SELECT,
+    ID_CB_POMO_PRESET, ID_CB_PROP, ID_CB_RGB_LED, ID_CB_ROAM_ZONE, ID_CB_SKIN, ID_CHK_AUTOHIDE,
+    ID_CHK_AUTO_UPDATE, ID_CHK_BEAT_VISUALS, ID_CHK_CLICKTHROUGH, ID_CHK_DAILY_RHYTHM,
+    ID_CHK_DESK_FLIP, ID_CHK_GENTLE_NUDGE, ID_CHK_KEY_POPUPS, ID_CHK_KPM_BADGE,
+    ID_CHK_LAUNCH_LOGIN, ID_CHK_MUTE_ALL_SOUNDS, ID_CHK_PACK_ACC_BASE, ID_CHK_PACK_SMOOTH,
+    ID_CHK_PETTING, ID_CHK_PETTING_SOUND, ID_CHK_POMO_AUTOREPEAT, ID_CHK_POMO_SOUND,
+    ID_CHK_TURBO_TYPING, ID_CHK_WINDOW_PERCH, ID_ED_GENTLE_NUDGE_MINS, ID_ED_PACK_GUIDE,
+    ID_ED_PACK_NAME, ID_ED_POMO_FOCUS, ID_ED_POMO_LONG, ID_ED_POMO_SESSIONS, ID_ED_POMO_SHORT,
+    ID_ED_SKIN_NAME, ID_ED_TURBO_KPM, ID_NAV_BASE, ID_POMO_CHART, ID_RAD_AUDIO_ANY,
+    ID_RAD_AUDIO_MEDIA, ID_RAD_AUDIO_OFF, ID_SWATCH_BASE, ID_TB_OPACITY, ID_TB_SCALE,
+    ID_UD_GENTLE_NUDGE_MINS, ID_UD_POMO_FOCUS, ID_UD_POMO_LONG, ID_UD_POMO_SESSIONS,
+    ID_UD_POMO_SHORT, ID_UD_TURBO_KPM, PAGE_CLASS,
 };
 
 pub(super) const PACK_VIEWPORT_Y_DIP: i32 = 40;
@@ -1309,35 +1309,7 @@ pub(super) unsafe fn create_pages_and_controls(
         lbl_x,
         s(594),
         pack_w,
-        s(164),
-    );
-    let btn_pack_copy_guide = create_ctrl(
-        pack_viewport,
-        hinst,
-        theme.font_ui_bold,
-        w!("BUTTON"),
-        "",
-        WS_CHILD | WS_VISIBLE | WS_TABSTOP | WINDOW_STYLE(BS_OWNERDRAW as u32),
-        Default::default(),
-        ID_BTN_PACK_COPY_GUIDE,
-        lbl_x,
-        s(766),
-        s(178),
-        s(26),
-    );
-    let btn_pack_copy_all = create_ctrl(
-        pack_viewport,
-        hinst,
-        theme.font_ui_bold,
-        w!("BUTTON"),
-        "",
-        WS_CHILD | WS_VISIBLE | WS_TABSTOP | WINDOW_STYLE(BS_OWNERDRAW as u32),
-        Default::default(),
-        ID_BTN_PACK_COPY_ALL,
-        lbl_x + s(186),
-        s(766),
-        s(188),
-        s(26),
+        s(198),
     );
 
     // --- Page 2: Audio Sync ---
@@ -1877,8 +1849,6 @@ pub(super) unsafe fn create_pages_and_controls(
         chk_pack_acc,
         lbl_pack_acc_empty,
         ed_pack_guide,
-        btn_pack_copy_guide,
-        btn_pack_copy_all,
         rad_audio_off,
         rad_audio_media,
         rad_audio_any,
@@ -2022,8 +1992,6 @@ pub(super) unsafe fn create_pages_and_controls(
         (controls.btn_pack_del_acc, false, None),
         (controls.lbl_pack_acc_empty, false, None),
         (controls.ed_pack_guide, false, None),
-        (controls.btn_pack_copy_guide, false, None),
-        (controls.btn_pack_copy_all, false, None),
     ] {
         capture(ctrl, controls.pack_viewport, is_combo, buddy_ed);
     }
@@ -2105,8 +2073,6 @@ pub(super) unsafe fn create_pages_and_controls(
             controls.btn_pack_del_acc,
             controls.lbl_pack_acc_empty,
             controls.ed_pack_guide,
-            controls.btn_pack_copy_guide,
-            controls.btn_pack_copy_all,
         ]
         .contains(&item.hwnd)
             || controls.chk_pack_acc.contains(&item.hwnd);
@@ -2463,8 +2429,6 @@ pub(super) unsafe fn sync_pages_from_snapshot(
     set_text(c.btn_pack_add_acc, t(lang, Key::PackAddAccessoryBtn));
     set_text(c.btn_pack_del_acc, t(lang, Key::PackDeleteAccessoryBtn));
     set_text(c.lbl_pack_acc_empty, t(lang, Key::PackAccEmptyHint));
-    set_text(c.btn_pack_copy_guide, t(lang, Key::PackCopyGuideBtn));
-    set_text(c.btn_pack_copy_all, t(lang, Key::PackCopyAllBtn));
     if guide_changed {
         let prompt_crlf =
             frame_pack_prompt_spec(Some(pack_edit_mode), active_desk_smooth).replace('\n', "\r\n");
@@ -2646,8 +2610,6 @@ pub(super) unsafe fn sync_pages_from_snapshot(
         c.btn_pack_grid,
         c.btn_pack_add_acc,
         c.btn_pack_del_acc,
-        c.btn_pack_copy_guide,
-        c.btn_pack_copy_all,
         c.rad_audio_off,
         c.rad_audio_media,
         c.rad_audio_any,

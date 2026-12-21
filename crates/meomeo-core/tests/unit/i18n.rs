@@ -97,9 +97,6 @@ fn settings_and_notification_i18n_keys_are_non_empty() {
         Key::PackAccEmptyHint,
         Key::PackSmoothToggle,
         Key::PackCardGuide,
-        Key::PackCopyGuideBtn,
-        Key::PackCopyAllBtn,
-        Key::PackCopiedOk,
         Key::PackSmoothWarning,
     ];
     for key in keys {

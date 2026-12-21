@@ -247,9 +247,6 @@ pub enum Key {
     PackAccEmptyHint,
     PackSmoothToggle,
     PackCardGuide,
-    PackCopyGuideBtn,
-    PackCopyAllBtn,
-    PackCopiedOk,
     PackSmoothWarning,
 }
 
@@ -807,12 +804,6 @@ pub fn t(lang: Lang, key: Key) -> &'static str {
         (Lang::En, Key::PackSmoothToggle) => "Smooth 5x4 (+5 mid cells)",
         (Lang::Vi, Key::PackCardGuide) => "HƯỚNG DẪN VẼ / PROMPT (EN)",
         (Lang::En, Key::PackCardGuide) => "ART PROMPT & SPEC (EN)",
-        (Lang::Vi, Key::PackCopyGuideBtn) => "Copy hướng dẫn",
-        (Lang::En, Key::PackCopyGuideBtn) => "Copy Guide",
-        (Lang::Vi, Key::PackCopyAllBtn) => "Copy tất cả (Desk+Roam)",
-        (Lang::En, Key::PackCopyAllBtn) => "Copy All (Desk+Roam)",
-        (Lang::Vi, Key::PackCopiedOk) => "Đã copy hướng dẫn vào Clipboard.",
-        (Lang::En, Key::PackCopiedOk) => "Copied guide to Clipboard.",
         (Lang::Vi, Key::PackSmoothWarning) => {
             "Lưu ý 5x4: vẽ đủ cả 5 ô 15..19 (nửa chớp mắt, tay lửng, nhạc giữa), thiếu ô sẽ khựng."
         }

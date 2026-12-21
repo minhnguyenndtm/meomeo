@@ -9,21 +9,19 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::UI::Controls::{DRAWITEMSTRUCT, ODT_STATIC};
 use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetClientRect, GetWindowRect, GetWindowTextW, SendMessageW, BN_CLICKED, EN_KILLFOCUS, MSG,
+    GetClientRect, GetDlgItem, GetWindowLongW, GetWindowRect, GetWindowTextLengthW, GetWindowTextW,
+    IsWindowVisible, SendMessageW, BN_CLICKED, EN_KILLFOCUS, ES_READONLY, GWL_STYLE, MSG,
     SB_BOTTOM, WM_COMMAND, WM_DPICHANGED, WM_DRAWITEM, WM_MOUSEWHEEL, WM_VSCROLL,
 };
 
-use super::controls::{
-    owner_button_label, read_edit_clamped, set_text, slider_val_from_x, slider_x_from_val,
-};
+use super::controls::{read_edit_clamped, set_text, slider_val_from_x, slider_x_from_val};
 use super::theme::{rgb, scale_px, CLIENT_H_DIP, COL_MINT_BG, HEADER_H_DIP, SIDEBAR_W_DIP};
 use super::{
     active_hwnd, close_if_open, compute_effective_dpi, open_or_focus, switch_page,
     sync_from_snapshot, SettingsSnapshot, ID_BTN_APP_SUB_PACK, ID_BTN_CHECK_UPDATES,
-    ID_BTN_HK_CLR_BASE, ID_BTN_PACK_COPY_ALL, ID_BTN_PACK_COPY_GUIDE, ID_BTN_PACK_DELETE,
-    ID_BTN_PACK_DEL_ACC, ID_BTN_PACK_GRID, ID_BTN_POMO_SKIP, ID_BTN_POMO_START_PAUSE,
-    ID_BTN_POMO_STOP, ID_BTN_SKIN_DELETE, ID_CHK_PACK_ACC_BASE, ID_ED_GENTLE_NUDGE_MINS,
-    ID_POMO_CHART, ID_SWATCH_BASE, SETTINGS,
+    ID_BTN_PACK_GRID, ID_BTN_PACK_MODE_ROAM, ID_BTN_POMO_SKIP, ID_BTN_POMO_START_PAUSE,
+    ID_BTN_POMO_STOP, ID_CHK_PACK_ACC_BASE, ID_ED_GENTLE_NUDGE_MINS, ID_POMO_CHART, ID_SWATCH_BASE,
+    SETTINGS,
 };
 use crate::tray::AppCommand;
 
@@ -669,8 +667,6 @@ fn test_settings_frame_pack_subtab_bounds_and_zero_gdi_leak() {
             btn_add_acc,
             chk0,
             ed_guide,
-            btn_copy_guide,
-            btn_copy_all,
         ) = SETTINGS.with(|cell| {
             let g = cell.borrow();
             let c = &g.as_ref().unwrap().controls;
@@ -687,8 +683,6 @@ fn test_settings_frame_pack_subtab_bounds_and_zero_gdi_leak() {
                 c.btn_pack_add_acc,
                 c.chk_pack_acc[0],
                 c.ed_pack_guide,
-                c.btn_pack_copy_guide,
-                c.btn_pack_copy_all,
             )
         });
 
@@ -701,14 +695,13 @@ fn test_settings_frame_pack_subtab_bounds_and_zero_gdi_leak() {
         );
         pump_test_msgs();
 
-        // No pack active: delete/import/smooth/grid/add_acc disabled, but guide & copy enabled
+        // No pack active: delete/import/smooth/grid/add_acc disabled, guide stays enabled
         assert!(!IsWindowEnabled(btn_del).as_bool());
         assert!(!IsWindowEnabled(btn_import).as_bool());
         assert!(!IsWindowEnabled(chk_smooth).as_bool());
         assert!(!IsWindowEnabled(btn_grid).as_bool());
         assert!(!IsWindowEnabled(btn_add_acc).as_bool());
-        assert!(IsWindowEnabled(btn_copy_guide).as_bool());
-        assert!(IsWindowEnabled(btn_copy_all).as_bool());
+        assert!(IsWindowEnabled(ed_guide).as_bool());
 
         // Activate a pack with 1 desk cell, smooth 5x4, and 1 accessory
         let sheet_rgba = vec![200u8; 150 * 5 * 120 * 4 * 4];
@@ -889,7 +882,8 @@ fn test_settings_frame_pack_subtab_bounds_and_zero_gdi_leak() {
         let _ = DeleteObject(win_bmp);
         let _ = DeleteDC(win_dc);
 
-        for ctrl in [ed_guide, btn_copy_guide, btn_copy_all] {
+        {
+            let ctrl = ed_guide;
             let mut r = RECT::default();
             GetWindowRect(ctrl, &mut r).unwrap();
             let mut pts = [
@@ -978,48 +972,8 @@ fn test_settings_frame_pack_subtab_bounds_and_zero_gdi_leak() {
 }
 
 #[test]
-fn test_settings_pack_copy_buttons_labels_and_distinct_ids() {
+fn test_settings_pack_guide_edit_readonly_and_mode_sync() {
     let _lock = TEST_WIN_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let delete_ids = [
-        ID_BTN_SKIN_DELETE,
-        ID_BTN_PACK_DELETE,
-        ID_BTN_PACK_DEL_ACC,
-        ID_BTN_HK_CLR_BASE,
-        ID_BTN_HK_CLR_BASE + 1,
-        ID_BTN_HK_CLR_BASE + 2,
-        ID_BTN_HK_CLR_BASE + 3,
-    ];
-    assert_ne!(ID_BTN_PACK_COPY_GUIDE, ID_BTN_PACK_COPY_ALL);
-    for del_id in delete_ids {
-        assert_ne!(ID_BTN_PACK_COPY_GUIDE, del_id);
-        assert_ne!(ID_BTN_PACK_COPY_ALL, del_id);
-    }
-
-    for lang in [Lang::Vi, Lang::En] {
-        let lbl_guide = owner_button_label(
-            lang,
-            ID_BTN_PACK_COPY_GUIDE,
-            false,
-            PomodoroPhase::Off,
-            false,
-            false,
-        );
-        let lbl_all = owner_button_label(
-            lang,
-            ID_BTN_PACK_COPY_ALL,
-            false,
-            PomodoroPhase::Off,
-            false,
-            false,
-        );
-        assert_eq!(lbl_guide, t(lang, Key::PackCopyGuideBtn));
-        assert_eq!(lbl_all, t(lang, Key::PackCopyAllBtn));
-        assert_ne!(lbl_guide, t(lang, Key::HotkeyClear));
-        assert_ne!(lbl_all, t(lang, Key::HotkeyClear));
-        assert_ne!(lbl_guide, t(lang, Key::SkinDelete));
-        assert_ne!(lbl_all, t(lang, Key::SkinDelete));
-    }
-
     unsafe {
         let hinst = test_hinst();
         let mut snap = make_test_snapshot();
@@ -1028,24 +982,61 @@ fn test_settings_pack_copy_buttons_labels_and_distinct_ids() {
         switch_page(1);
         pump_test_msgs();
 
-        let (btn_copy_guide, btn_copy_all) = SETTINGS.with(|cell| {
+        let (shwnd, viewport, btn_sub_pack, btn_mode_roam, ed_guide) = SETTINGS.with(|cell| {
             let g = cell.borrow();
             let c = &g.as_ref().unwrap().controls;
-            (c.btn_pack_copy_guide, c.btn_pack_copy_all)
+            (
+                c.hwnd,
+                c.pack_viewport,
+                c.btn_app_sub_pack,
+                c.btn_pack_mode_roam,
+                c.ed_pack_guide,
+            )
         });
-        let read_txt = |hwnd| -> String {
-            let mut buf = [0u16; 128];
+
+        let _ = SendMessageW(
+            shwnd,
+            WM_COMMAND,
+            WPARAM(((BN_CLICKED as usize) << 16) | (ID_BTN_APP_SUB_PACK as usize)),
+            LPARAM(btn_sub_pack.0 as isize),
+        );
+        pump_test_msgs();
+
+        // Legacy Copy button IDs must not exist inside Card D
+        assert!(GetDlgItem(viewport, 2257).is_err());
+        assert!(GetDlgItem(viewport, 2258).is_err());
+        assert!(IsWindowVisible(ed_guide).as_bool());
+        assert!(IsWindowEnabled(ed_guide).as_bool());
+
+        let style = GetWindowLongW(ed_guide, GWL_STYLE) as u32;
+        assert_ne!(style & (ES_READONLY as u32), 0);
+
+        let read_guide = |hwnd: HWND| -> String {
+            let len = GetWindowTextLengthW(hwnd).max(0) as usize;
+            let mut buf = vec![0u16; len + 1];
             let n = GetWindowTextW(hwnd, &mut buf).max(0) as usize;
             String::from_utf16_lossy(&buf[..n])
         };
-        assert_eq!(read_txt(btn_copy_guide), t(Lang::Vi, Key::PackCopyGuideBtn));
-        assert_eq!(read_txt(btn_copy_all), t(Lang::Vi, Key::PackCopyAllBtn));
 
-        snap.cfg.lang = Lang::En;
-        sync_from_snapshot(&snap);
+        let desk_txt = read_guide(ed_guide);
+        assert!(desk_txt.contains("\r\n"));
+        assert!(desk_txt.contains("DESK SPRITE SHEET"));
+        assert!(desk_txt.contains("=== APP NOTES (DO NOT PASTE TO AI) ==="));
+        assert!(!desk_txt.contains("ROAM SPRITE SHEET"));
+
+        // Switching to Roam updates the guide content
+        let _ = SendMessageW(
+            shwnd,
+            WM_COMMAND,
+            WPARAM(((BN_CLICKED as usize) << 16) | (ID_BTN_PACK_MODE_ROAM as usize)),
+            LPARAM(btn_mode_roam.0 as isize),
+        );
         pump_test_msgs();
-        assert_eq!(read_txt(btn_copy_guide), t(Lang::En, Key::PackCopyGuideBtn));
-        assert_eq!(read_txt(btn_copy_all), t(Lang::En, Key::PackCopyAllBtn));
+
+        let roam_txt = read_guide(ed_guide);
+        assert!(roam_txt.contains("ROAM SPRITE SHEET"));
+        assert!(roam_txt.contains("=== APP NOTES (DO NOT PASTE TO AI) ==="));
+        assert!(!roam_txt.contains("DESK SPRITE SHEET"));
 
         close_if_open();
         pump_test_msgs();

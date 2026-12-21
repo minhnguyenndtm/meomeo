@@ -245,9 +245,6 @@ const ALL_KEYS: &[Key] = &[
     Key::PackAccEmptyHint,
     Key::PackSmoothToggle,
     Key::PackCardGuide,
-    Key::PackCopyGuideBtn,
-    Key::PackCopyAllBtn,
-    Key::PackCopiedOk,
     Key::PackSmoothWarning,
 ];
 
@@ -491,9 +488,6 @@ fn key_name(key: Key) -> &'static str {
         Key::PackAccEmptyHint => "PackAccEmptyHint",
         Key::PackSmoothToggle => "PackSmoothToggle",
         Key::PackCardGuide => "PackCardGuide",
-        Key::PackCopyGuideBtn => "PackCopyGuideBtn",
-        Key::PackCopyAllBtn => "PackCopyAllBtn",
-        Key::PackCopiedOk => "PackCopiedOk",
         Key::PackSmoothWarning => "PackSmoothWarning",
     }
 }

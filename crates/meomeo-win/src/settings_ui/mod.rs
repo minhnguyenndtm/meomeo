@@ -23,11 +23,11 @@ use layout::{
     compute_initial_window_geometry, LayoutItem, SETTINGS_WINDOW_STYLE,
 };
 use meomeo_core::{
-    build_pomodoro_7day_bars, frame_pack_prompt_spec, palette_for_skin, t,
-    validate_and_slugify_pack_name, validate_custom_skin_name, AudioSyncMode, Config,
-    CustomPalette, FramePackManifest, FramePackMode, HotkeyAction, HotkeyBinding, Key,
-    PomodoroChartBar, PomodoroPhase, SkinId, SkinNameError, DESK_PACK_COLS, DESK_PACK_ROWS,
-    DESK_PACK_SMOOTH_ROWS, ROAM_PACK_COLS, ROAM_PACK_ROWS,
+    build_pomodoro_7day_bars, palette_for_skin, t, validate_and_slugify_pack_name,
+    validate_custom_skin_name, AudioSyncMode, Config, CustomPalette, FramePackManifest,
+    FramePackMode, HotkeyAction, HotkeyBinding, Key, PomodoroChartBar, PomodoroPhase, SkinId,
+    SkinNameError, DESK_PACK_COLS, DESK_PACK_ROWS, DESK_PACK_SMOOTH_ROWS, ROAM_PACK_COLS,
+    ROAM_PACK_ROWS,
 };
 use meomeo_render::{
     decode_png_rgba, LoadedFramePack, PomodoroChartLayout, Renderer, MAX_FRAME_PNG_BYTES,
@@ -139,8 +139,6 @@ const ID_CB_PACK_ACC: i32 = 2253;
 const ID_BTN_PACK_DEL_ACC: i32 = 2254;
 const ID_CHK_PACK_SMOOTH: i32 = 2255;
 const ID_ED_PACK_GUIDE: i32 = 2256;
-const ID_BTN_PACK_COPY_GUIDE: i32 = 2257;
-const ID_BTN_PACK_COPY_ALL: i32 = 2258;
 const ID_CHK_PACK_ACC_BASE: i32 = 2260;
 
 // Page 2 — Audio Sync
@@ -287,8 +285,6 @@ struct SettingsControls {
     chk_pack_acc: [HWND; 4],
     lbl_pack_acc_empty: HWND,
     ed_pack_guide: HWND,
-    btn_pack_copy_guide: HWND,
-    btn_pack_copy_all: HWND,
 
     // Audio Sync labels & controls
     rad_audio_off: HWND,
@@ -610,21 +606,6 @@ unsafe fn point_in_hwnd(hwnd: HWND, pt: POINT) -> bool {
         && pt.x < rc.right
         && pt.y >= rc.top
         && pt.y < rc.bottom
-}
-
-unsafe fn copy_prompt_via_edit(ed: HWND, text: &str, restore: Option<&str>) {
-    const EM_SETSEL: u32 = 0x00B1;
-    const WM_COPY: u32 = 0x0301;
-    let crlf = text.replace('\n', "\r\n");
-    if restore.is_some() {
-        set_text(ed, &crlf);
-    }
-    SendMessageW(ed, EM_SETSEL, WPARAM(0), LPARAM(-1));
-    SendMessageW(ed, WM_COPY, WPARAM(0), LPARAM(0));
-    if let Some(orig) = restore {
-        set_text(ed, &orig.replace('\n', "\r\n"));
-    }
-    SendMessageW(ed, EM_SETSEL, WPARAM(0), LPARAM(0));
 }
 
 fn active_pack_is_smooth(cfg: &Config, packs: &[FramePackManifest]) -> bool {
@@ -1803,36 +1784,6 @@ unsafe extern "system" fn settings_wnd_proc(
                     } else {
                         None
                     }
-                }
-                (ID_BTN_PACK_COPY_GUIDE | ID_BTN_PACK_COPY_ALL, BN_CLICKED) => {
-                    let info = SETTINGS.with(|cell| {
-                        cell.try_borrow_mut().ok().and_then(|mut g| {
-                            let s = g.as_mut()?;
-                            let smooth = active_pack_is_smooth(&s.cfg, &s.frame_packs);
-                            let mode = s.pack_edit_mode;
-                            let lang = s.cfg.lang;
-                            s.pack_status_key = Some((Key::PackCopiedOk, false));
-                            Some((
-                                s.controls.ed_pack_guide,
-                                s.controls.lbl_pack_hint,
-                                mode,
-                                smooth,
-                                lang,
-                            ))
-                        })
-                    });
-                    if let Some((ed, lbl_hint, mode, smooth, lang)) = info {
-                        let active_txt = frame_pack_prompt_spec(Some(mode), smooth);
-                        if id == ID_BTN_PACK_COPY_ALL {
-                            let all_txt = frame_pack_prompt_spec(None, smooth);
-                            copy_prompt_via_edit(ed, &all_txt, Some(&active_txt));
-                        } else {
-                            copy_prompt_via_edit(ed, &active_txt, None);
-                        }
-                        set_text(lbl_hint, t(lang, Key::PackCopiedOk));
-                        let _ = InvalidateRect(lbl_hint, None, true);
-                    }
-                    None
                 }
                 (ID_BTN_PACK_IMPORT_SHEET, BN_CLICKED) => {
                     if IsWindowEnabled(c.btn_pack_import_sheet).as_bool() {

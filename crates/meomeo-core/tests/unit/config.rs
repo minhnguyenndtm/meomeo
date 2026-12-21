@@ -722,3 +722,93 @@ skin = "calico"
     assert!(is_safe_single_segment(&id));
     assert_eq!(name, "Mèo Mướp!");
 }
+
+#[test]
+fn frame_pack_prompt_spec_v2_sections_constraints_and_honesty() {
+    let divider = "=== APP NOTES (DO NOT PASTE TO AI) ===";
+    let desk_std = frame_pack_prompt_spec(Some(FramePackMode::Desk), false);
+    let desk_smooth = frame_pack_prompt_spec(Some(FramePackMode::Desk), true);
+    let roam = frame_pack_prompt_spec(Some(FramePackMode::Roam), false);
+    let both = frame_pack_prompt_spec(None, true);
+
+    for (name, spec) in [
+        ("desk_std", &desk_std),
+        ("desk_smooth", &desk_smooth),
+        ("roam", &roam),
+        ("both", &both),
+    ] {
+        let (body, app_notes) = spec
+            .split_once(divider)
+            .unwrap_or_else(|| panic!("{name} missing APP NOTES divider"));
+        assert!(
+            body.contains("NO text, NO numbers, NO cell labels, NO borders/frames"),
+            "{name} missing AI no-text constraint"
+        );
+        assert!(
+            body.contains("NO fake checkerboard pattern"),
+            "{name} missing fake checkerboard ban"
+        );
+        assert!(
+            body.contains("NO ambient color bounce"),
+            "{name} missing ambient bounce ban"
+        );
+        assert!(
+            body.contains("00 IDLE") && body.contains("3x2") && body.contains("2x2"),
+            "{name} missing chunked workflow"
+        );
+        assert!(
+            body.contains("#00FF00") && body.contains("#FF00FF") && body.contains("#0000FF"),
+            "{name} missing chroma key guidance"
+        );
+        assert!(
+            body.contains("downscales it to 1x on load"),
+            "{name} must honestly note 1x downscale"
+        );
+        assert!(
+            body.contains("Cross-sheet consistency lock"),
+            "{name} missing cross-sheet lock"
+        );
+        assert!(
+            !body.contains("8 MiB")
+                && !body.contains("16,777,216")
+                && !body.contains("Custom Accessories")
+                && !body.contains("Smooth 5x4 Tip"),
+            "{name} leaked app notes above divider"
+        );
+        assert!(
+            app_notes.contains("8 MiB")
+                && app_notes.contains("4096x4096")
+                && app_notes.contains("16,777,216")
+                && app_notes.contains("Custom Accessories"),
+            "{name} missing file/accessory details in APP NOTES"
+        );
+    }
+
+    assert!(desk_std.contains("Smooth 5x4 Tip"));
+    assert!(!desk_smooth.contains("Smooth 5x4 Tip"));
+    assert!(!roam.contains("Smooth 5x4 Tip"));
+    assert!(!both.contains("Smooth 5x4 Tip"));
+
+    // Desk-specific constraints
+    assert!(desk_std.contains("strictly inside each cell, zero clipping"));
+    assert!(desk_std.contains("desk & keyboard LOCKED"));
+    assert!(desk_std.contains("both paws raised/tensed above keyboard"));
+    assert!(desk_std.contains("NO detached speech bubbles, KPM text, or HUD"));
+
+    // Roam physics, mirror, scruff honesty, and multi-frame beats
+    assert!(roam.contains("ONLY for grounded frames"));
+    assert!(roam.contains("19 JUMP1 is mid-air"));
+    assert!(roam.contains("NOT standing on Y=84"));
+    assert!(roam.contains("X=42, Y=20 ± 4 px"));
+    assert!(roam.contains("does NOT auto-snap to the scruff"));
+    assert!(roam.contains("flat top-down studio lighting"));
+    assert!(roam.contains("Biped 3-3 cycle") && roam.contains("Quadruped diagonal-pair cycle"));
+    assert!(roam.contains("06 raise paw -> 07 lick paw -> 08 wipe face/ear -> 09 lower paw"));
+    assert!(roam.contains("21 low crouch coil -> 22 forward lunge right -> 23 landing pounce"));
+
+    assert!(
+        both.len() < 12_000,
+        "combined prompt length {} exceeds safe Win32 Edit budget",
+        both.len()
+    );
+}
