@@ -5,6 +5,7 @@ use meomeo_core::Rect;
 use meomeo_render::rgba_to_bgra;
 use tiny_skia::Pixmap;
 use windows::Win32::Foundation::{HWND, POINT, RECT, SIZE};
+use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS};
 use windows::Win32::Graphics::Gdi::{
     CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetMonitorInfoW,
     MonitorFromPoint, MonitorFromWindow, SelectObject, AC_SRC_ALPHA, AC_SRC_OVER, BITMAPINFO,
@@ -18,8 +19,9 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     GetClassNameW, GetForegroundWindow, GetWindowLongPtrW, GetWindowRect, IsIconic, IsWindow,
-    SetWindowLongPtrW, SetWindowPos, UpdateLayeredWindow, GWL_EXSTYLE, HWND_TOPMOST,
-    SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, ULW_ALPHA, WS_EX_TRANSPARENT,
+    IsZoomed, SetWindowLongPtrW, SetWindowPos, UpdateLayeredWindow, GWL_EXSTYLE, GWL_STYLE,
+    HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, ULW_ALPHA, WS_CAPTION,
+    WS_EX_TRANSPARENT,
 };
 
 /// Cached GDI DIB surface for `UpdateLayeredWindow` to avoid per-frame DC/DIB allocations.
@@ -260,6 +262,41 @@ pub unsafe fn default_desk_pos(desk_w: i32, desk_h: i32) -> (i32, i32) {
     wa.clamp_window_pos(raw_x, raw_y, desk_w, desk_h)
 }
 
+pub(crate) fn is_fullscreen_window_candidate(
+    class_name: &str,
+    style: u32,
+    is_zoomed: bool,
+    win_rect: RECT,
+    mon_rect: RECT,
+) -> bool {
+    if matches!(
+        class_name,
+        "Progman"
+            | "WorkerW"
+            | "Shell_TrayWnd"
+            | "Shell_SecondaryTrayWnd"
+            | "MultitaskingViewFrame"
+            | "TaskListThumbnailWnd"
+            | "ForegroundStaging"
+            | "XamlExplorerHostIslandWindow"
+            | "NotifyIconOverflowWindow"
+            | "TopLevelWindowForOverflowXamlIsland"
+            | "Windows.UI.Core.CoreWindow"
+    ) {
+        return false;
+    }
+
+    // Maximized desktop windows with a standard title bar cover the entire monitor when the taskbar auto-hides.
+    if is_zoomed && (style & WS_CAPTION.0) == WS_CAPTION.0 {
+        return false;
+    }
+
+    win_rect.left <= mon_rect.left
+        && win_rect.top <= mon_rect.top
+        && win_rect.right >= mon_rect.right
+        && win_rect.bottom >= mon_rect.bottom
+}
+
 pub unsafe fn is_fullscreen_app_active(desk_hwnd: HWND, roam_hwnd: HWND) -> bool {
     if let Ok(state) = SHQueryUserNotificationState() {
         if state == QUNS_RUNNING_D3D_FULL_SCREEN || state == QUNS_PRESENTATION_MODE {
@@ -277,18 +314,24 @@ pub unsafe fn is_fullscreen_app_active(desk_hwnd: HWND, roam_hwnd: HWND) -> bool
 
     let mut class_buf = [0u16; 64];
     let len = GetClassNameW(fg, &mut class_buf);
-    if len > 0 {
-        let cls = String::from_utf16_lossy(&class_buf[..len as usize]);
-        if matches!(
-            cls.as_str(),
-            "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd"
-        ) {
-            return false;
-        }
-    }
+    let cls = if len > 0 {
+        String::from_utf16_lossy(&class_buf[..len as usize])
+    } else {
+        String::new()
+    };
+    let style = GetWindowLongPtrW(fg, GWL_STYLE) as u32;
+    let is_zoomed = IsZoomed(fg).as_bool();
 
     let mut wr = RECT::default();
-    if GetWindowRect(fg, &mut wr).is_err() {
+    let got_rect = DwmGetWindowAttribute(
+        fg,
+        DWMWA_EXTENDED_FRAME_BOUNDS,
+        (&mut wr as *mut RECT).cast(),
+        std::mem::size_of::<RECT>() as u32,
+    )
+    .is_ok()
+        || GetWindowRect(fg, &mut wr).is_ok();
+    if !got_rect {
         return false;
     }
     let hmon = MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST);
@@ -299,11 +342,14 @@ pub unsafe fn is_fullscreen_app_active(desk_hwnd: HWND, roam_hwnd: HWND) -> bool
     if !GetMonitorInfoW(hmon, &mut mi).as_bool() {
         return false;
     }
-    let mr = mi.rcMonitor;
-    wr.left <= mr.left && wr.top <= mr.top && wr.right >= mr.right && wr.bottom >= mr.bottom
+    is_fullscreen_window_candidate(&cls, style, is_zoomed, wr, mi.rcMonitor)
 }
 
 pub unsafe fn is_battery_saver_active() -> bool {
     let mut status = SYSTEM_POWER_STATUS::default();
     GetSystemPowerStatus(&mut status).is_ok() && status.SystemStatusFlag == 1
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/layered.rs"]
+mod tests;

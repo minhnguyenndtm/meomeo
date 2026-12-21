@@ -34,5 +34,6 @@ pub use pomodoro::{
     PomodoroChartBar, PomodoroEvent, PomodoroHud, PomodoroPhase, PomodoroPreset, PomodoroTimer,
 };
 pub use pose::{
-    BubbleKind, DeskSubPose, Facing, LeftPawMode, Pose, RightPawMode, RoamSubPose, ViewMode,
+    BubbleKind, DeskSubPose, Facing, LeftPawMode, PackTypingPose, Pose, RightPawMode, RoamSubPose,
+    ViewMode,
 };

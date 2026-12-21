@@ -60,10 +60,10 @@ mod win_app {
         GetCursorPos, GetMessageW, IsChild, IsDialogMessageW, IsWindow, KillTimer, PostMessageW,
         PostQuitMessage, RegisterClassExW, RegisterWindowMessageW, SetTimer, SetWindowPos,
         ShowWindow, TranslateMessage, WindowFromPoint, CS_HREDRAW, CS_VREDRAW, HWND_TOPMOST, MSG,
-        SWP_NOACTIVATE, SWP_NOSIZE, SW_HIDE, SW_SHOWNOACTIVATE, WM_CAPTURECHANGED, WM_COMMAND,
-        WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_HOTKEY, WM_INPUT, WM_LBUTTONDOWN,
-        WM_LBUTTONUP, WM_MOUSEMOVE, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_TIMER, WNDCLASSEXW,
-        WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+        SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_HIDE, SW_SHOWNOACTIVATE, WM_CAPTURECHANGED,
+        WM_COMMAND, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_HOTKEY, WM_INPUT,
+        WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_TIMER,
+        WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
     };
 
     use crate::audio_sync::{spawn_audio_monitor, AudioMonitorHandle};
@@ -414,7 +414,10 @@ mod win_app {
         let mut desk_show = None;
         let mut laser_temp_hide = None;
         if app.cfg.auto_hide_fullscreen {
-            if now.duration_since(app.last_fs_check).as_millis() >= FULLSCREEN_CHECK_INTERVAL_MS {
+            if !app.dragging_desk
+                && !app.dragging_roam
+                && now.duration_since(app.last_fs_check).as_millis() >= FULLSCREEN_CHECK_INTERVAL_MS
+            {
                 app.last_fs_check = now;
                 let fs = is_fullscreen_app_active(app.desk_hwnd, app.roam_hwnd);
                 if fs != app.hidden_by_fullscreen {
@@ -865,12 +868,34 @@ mod win_app {
             if !batch.desk_hwnd.0.is_null() && IsWindow(batch.desk_hwnd).as_bool() {
                 let cmd = if show { SW_SHOWNOACTIVATE } else { SW_HIDE };
                 let _ = ShowWindow(batch.desk_hwnd, cmd);
+                if show {
+                    let _ = SetWindowPos(
+                        batch.desk_hwnd,
+                        HWND_TOPMOST,
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                    );
+                }
             }
         }
         if let Some(show) = batch.roam_show {
             if !batch.roam_hwnd.0.is_null() && IsWindow(batch.roam_hwnd).as_bool() {
                 let cmd = if show { SW_SHOWNOACTIVATE } else { SW_HIDE };
                 let _ = ShowWindow(batch.roam_hwnd, cmd);
+                if show {
+                    let _ = SetWindowPos(
+                        batch.roam_hwnd,
+                        HWND_TOPMOST,
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                    );
+                }
             }
         }
         if let Some(ms) = batch.new_timer_ms {
@@ -1872,6 +1897,15 @@ mod win_app {
                     app.drag_offset = (pt.x - app.desk_x, pt.y - app.desk_y);
                 });
                 SetCapture(hwnd);
+                let _ = SetWindowPos(
+                    hwnd,
+                    HWND_TOPMOST,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                );
                 LRESULT(0)
             }
             WM_MOUSEMOVE => {
@@ -2154,6 +2188,15 @@ mod win_app {
                     app.drag_offset = (pt.x - rx.round() as i32, pt.y - ry.round() as i32);
                 });
                 SetCapture(hwnd);
+                let _ = SetWindowPos(
+                    hwnd,
+                    HWND_TOPMOST,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                );
                 LRESULT(0)
             }
             WM_MOUSEMOVE => {

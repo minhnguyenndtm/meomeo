@@ -2,8 +2,8 @@ use std::io::Cursor;
 
 use meomeo_core::pose::DeskSubPose;
 use meomeo_core::{
-    Facing, FramePackMode, LeftPawMode, Pose, RightPawMode, DESK_PACK_COLS, DESK_PACK_ROWS,
-    DESK_PACK_SMOOTH_ROWS, ROAM_PACK_COLS, ROAM_PACK_ROWS,
+    Facing, FramePackMode, LeftPawMode, PackTypingPose, Pose, RightPawMode, DESK_PACK_AWAY_CELL,
+    DESK_PACK_COLS, DESK_PACK_ROWS, DESK_PACK_SMOOTH_ROWS, ROAM_PACK_COLS, ROAM_PACK_ROWS,
 };
 use tiny_skia::{Color, Paint, Pixmap, Transform};
 
@@ -283,6 +283,39 @@ pub fn cell_has_visible_pixels(
     false
 }
 
+fn first_visible_desk_cell(desk: &LoadedFrameLayer, rows: u32) -> (u32, u32) {
+    if cell_has_visible_pixels(
+        &desk.premul_rgba,
+        desk.width,
+        0,
+        0,
+        DESK_CELL_W,
+        DESK_CELL_H,
+    ) {
+        return (0, 0);
+    }
+    let away_col = (DESK_PACK_AWAY_CELL as u32) % DESK_PACK_COLS;
+    let away_row = (DESK_PACK_AWAY_CELL as u32) / DESK_PACK_COLS;
+    for row in 0..rows {
+        for col in 0..DESK_PACK_COLS {
+            if col == away_col && row == away_row {
+                continue;
+            }
+            if cell_has_visible_pixels(
+                &desk.premul_rgba,
+                desk.width,
+                col,
+                row,
+                DESK_CELL_W,
+                DESK_CELL_H,
+            ) {
+                return (col, row);
+            }
+        }
+    }
+    (0, 0)
+}
+
 pub fn desk_pack_cell_for_pose(
     pose: &Pose,
     desk: &LoadedFrameLayer,
@@ -318,65 +351,117 @@ pub fn desk_pack_cell_for_pose(
         DeskSubPose::Typing | DeskSubPose::Idle => {
             if pose.petted_intensity > 0.35 {
                 (0, 2)
-            } else if pose.turbo_typing && has(3, 2) {
-                (3, 2)
-            } else if smooth_ready {
-                let l_mid = pose.left_paw_mode == LeftPawMode::Mid;
-                let r_mid = pose.right_paw_mode == RightPawMode::Mid;
-                let l_down = matches!(
-                    pose.left_paw_mode,
-                    LeftPawMode::SlapOuter | LeftPawMode::SlapInner
-                );
-                let r_down = matches!(
-                    pose.right_paw_mode,
-                    RightPawMode::SlapOuter | RightPawMode::SlapInner
-                );
-                if (l_mid && r_mid) || (l_mid && r_down) || (l_down && r_mid) {
-                    if has(3, 3) {
-                        (3, 3)
-                    } else {
-                        (4, 0)
+            } else {
+                match pose.pack_typing {
+                    PackTypingPose::Left => (2, 0),
+                    PackTypingPose::Right => (3, 0),
+                    PackTypingPose::Both => {
+                        if pose.turbo_typing && has(3, 2) {
+                            (3, 2)
+                        } else {
+                            (4, 0)
+                        }
                     }
-                } else if l_mid {
-                    if has(1, 3) {
-                        (1, 3)
-                    } else {
-                        (2, 0)
-                    }
-                } else if r_mid {
-                    if has(2, 3) {
-                        (2, 3)
-                    } else {
-                        (3, 0)
-                    }
-                } else {
-                    match (l_down, r_down) {
-                        (true, true) => (4, 0),
-                        (true, false) => (2, 0),
-                        (false, true) => (3, 0),
-                        (false, false) => {
-                            if pose.eye_open < 0.25 {
-                                (1, 0)
-                            } else if pose.eye_open < 0.72 && has(0, 3) {
-                                (0, 3)
+                    PackTypingPose::Rebound => {
+                        if pose.turbo_typing && has(3, 2) {
+                            (3, 2)
+                        } else if smooth_ready {
+                            let l = pose.left_paw_mode != LeftPawMode::Raised;
+                            let r = pose.right_paw_mode != RightPawMode::Raised;
+                            if l && r && has(3, 3) {
+                                (3, 3)
+                            } else if l && has(1, 3) {
+                                (1, 3)
+                            } else if r && has(2, 3) {
+                                (2, 3)
                             } else {
                                 (0, 0)
                             }
-                        }
-                    }
-                }
-            } else {
-                let left_down = pose.left_paw_mode != LeftPawMode::Raised;
-                let right_down = pose.right_paw_mode != RightPawMode::Raised;
-                match (left_down, right_down) {
-                    (true, true) => (4, 0),
-                    (true, false) => (2, 0),
-                    (false, true) => (3, 0),
-                    (false, false) => {
-                        if pose.eye_open < 0.5 {
-                            (1, 0)
                         } else {
                             (0, 0)
+                        }
+                    }
+                    PackTypingPose::Auto => {
+                        if smooth_ready {
+                            let l_mid = pose.left_paw_mode == LeftPawMode::Mid;
+                            let r_mid = pose.right_paw_mode == RightPawMode::Mid;
+                            let l_down = matches!(
+                                pose.left_paw_mode,
+                                LeftPawMode::SlapOuter | LeftPawMode::SlapInner
+                            );
+                            let r_down = matches!(
+                                pose.right_paw_mode,
+                                RightPawMode::SlapOuter | RightPawMode::SlapInner
+                            );
+                            if l_mid && r_mid {
+                                if has(3, 3) {
+                                    (3, 3)
+                                } else {
+                                    (4, 0)
+                                }
+                            } else if l_down && r_mid {
+                                (2, 0)
+                            } else if l_mid && r_down {
+                                (3, 0)
+                            } else if l_mid {
+                                if has(1, 3) {
+                                    (1, 3)
+                                } else {
+                                    (2, 0)
+                                }
+                            } else if r_mid {
+                                if has(2, 3) {
+                                    (2, 3)
+                                } else {
+                                    (3, 0)
+                                }
+                            } else {
+                                match (l_down, r_down) {
+                                    (true, true) => {
+                                        if pose.turbo_typing && has(3, 2) {
+                                            (3, 2)
+                                        } else {
+                                            (4, 0)
+                                        }
+                                    }
+                                    (true, false) => (2, 0),
+                                    (false, true) => (3, 0),
+                                    (false, false) => {
+                                        if pose.turbo_typing && has(3, 2) {
+                                            (3, 2)
+                                        } else if pose.eye_open < 0.25 {
+                                            (1, 0)
+                                        } else if pose.eye_open < 0.72 && has(0, 3) {
+                                            (0, 3)
+                                        } else {
+                                            (0, 0)
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            let left_down = pose.left_paw_mode != LeftPawMode::Raised;
+                            let right_down = pose.right_paw_mode != RightPawMode::Raised;
+                            match (left_down, right_down) {
+                                (true, true) => {
+                                    if pose.turbo_typing && has(3, 2) {
+                                        (3, 2)
+                                    } else {
+                                        (4, 0)
+                                    }
+                                }
+                                (true, false) => (2, 0),
+                                (false, true) => (3, 0),
+                                (false, false) => {
+                                    if pose.turbo_typing && has(3, 2) {
+                                        (3, 2)
+                                    } else if pose.eye_open < 0.5 {
+                                        (1, 0)
+                                    } else {
+                                        (0, 0)
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -386,7 +471,12 @@ pub fn desk_pack_cell_for_pose(
     if has(preferred.0, preferred.1) {
         preferred
     } else {
-        (0, 0)
+        let rows = if smooth_ready {
+            DESK_PACK_SMOOTH_ROWS
+        } else {
+            DESK_PACK_ROWS
+        };
+        first_visible_desk_cell(desk, rows)
     }
 }
 

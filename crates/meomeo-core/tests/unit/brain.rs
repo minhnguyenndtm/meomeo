@@ -1562,3 +1562,119 @@ fn gentle_nudge_returns_to_music_note_after_expiry() {
         "expected bubble to return to MusicNote immediately after 12s nudge"
     );
 }
+
+#[test]
+fn fast_alternating_typing_switches_pack_typing_between_left_and_right() {
+    let mut rng = Rng::new(711);
+    let mut brain = CatBrain::new();
+    let left_tap = InputSnapshot {
+        paw_strokes: vec![PawZone::LeftOuter],
+        pressed_count: 1,
+        any_activity: true,
+        wake_action: true,
+        had_keystroke: true,
+        ..Default::default()
+    };
+    let right_tap = InputSnapshot {
+        paw_strokes: vec![PawZone::RightOuter],
+        pressed_count: 1,
+        any_activity: true,
+        wake_action: true,
+        had_keystroke: true,
+        ..Default::default()
+    };
+    let idle = InputSnapshot::default();
+
+    let mut env = test_env(&mut rng);
+    let f1 = brain.tick(0.016, &left_tap, &mut env);
+    assert_eq!(f1.pose.left_paw_mode, LeftPawMode::SlapOuter);
+    assert_eq!(f1.pose.right_paw_mode, RightPawMode::Raised);
+
+    for _ in 0..3 {
+        let mut env = test_env(&mut rng);
+        brain.tick(0.016, &idle, &mut env);
+    }
+
+    // Left paw is still inside its 0.12s slap window when Right hits (64ms later)
+    let mut env = test_env(&mut rng);
+    let f2 = brain.tick(0.016, &right_tap, &mut env);
+    assert_eq!(f2.pose.pack_typing, PackTypingPose::Right);
+
+    for _ in 0..3 {
+        let mut env = test_env(&mut rng);
+        brain.tick(0.016, &idle, &mut env);
+    }
+
+    let mut env = test_env(&mut rng);
+    let f3 = brain.tick(0.016, &left_tap, &mut env);
+    assert_eq!(f3.pose.pack_typing, PackTypingPose::Left);
+}
+
+#[test]
+fn fast_same_hand_typing_triggers_pack_rebound_and_returns_down() {
+    let mut rng = Rng::new(712);
+    let mut brain = CatBrain::new();
+    let left_tap = InputSnapshot {
+        paw_strokes: vec![PawZone::LeftOuter],
+        pressed_count: 1,
+        any_activity: true,
+        wake_action: true,
+        had_keystroke: true,
+        ..Default::default()
+    };
+    let idle = InputSnapshot::default();
+
+    let mut env = test_env(&mut rng);
+    let f0 = brain.tick(0.016, &left_tap, &mut env);
+    assert_eq!(f0.pose.pack_typing, PackTypingPose::Auto);
+
+    for _ in 0..3 {
+        let mut env = test_env(&mut rng);
+        brain.tick(0.016, &idle, &mut env);
+    }
+
+    // Second stroke on the same side after >= 32ms enters brief Rebound then returns to Auto
+    let mut env = test_env(&mut rng);
+    let f_rebound = brain.tick(0.016, &left_tap, &mut env);
+    assert_eq!(f_rebound.pose.pack_typing, PackTypingPose::Rebound);
+
+    for _ in 0..3 {
+        let mut env = test_env(&mut rng);
+        brain.tick(0.016, &idle, &mut env);
+    }
+    let mut env = test_env(&mut rng);
+    let f_down = brain.tick(0.016, &idle, &mut env);
+    assert_eq!(f_down.pose.pack_typing, PackTypingPose::Auto);
+    assert_ne!(f_down.pose.left_paw_mode, LeftPawMode::Raised);
+}
+
+#[test]
+fn simultaneous_left_and_right_chord_sets_pack_typing_both_and_flip_mirrors() {
+    let mut rng = Rng::new(713);
+    let mut brain = CatBrain::new();
+    let chord = InputSnapshot {
+        paw_strokes: vec![PawZone::LeftInner, PawZone::RightInner],
+        pressed_count: 2,
+        any_activity: true,
+        wake_action: true,
+        had_keystroke: true,
+        ..Default::default()
+    };
+    let mut env = test_env(&mut rng);
+    let f = brain.tick(0.016, &chord, &mut env);
+    assert_eq!(f.pose.pack_typing, PackTypingPose::Both);
+
+    let mut pose_l = Pose {
+        pack_typing: PackTypingPose::Left,
+        ..Pose::default()
+    };
+    assert_eq!(
+        pose_l.for_desk_render(true).pack_typing,
+        PackTypingPose::Right
+    );
+    pose_l.pack_typing = PackTypingPose::Right;
+    assert_eq!(
+        pose_l.for_desk_render(true).pack_typing,
+        PackTypingPose::Left
+    );
+}

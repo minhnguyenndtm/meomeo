@@ -3,7 +3,8 @@ use crate::config::{BeatSensitivity, DeskIdleMode, RoamZone};
 use crate::input::{InputSnapshot, PawDepth, PawZone, PettingDetector, PettingOutput};
 use crate::math::{lerp, smoothstep, Rng, Spring};
 use crate::pose::{
-    BubbleKind, DeskSubPose, Facing, LeftPawMode, Pose, RightPawMode, RoamSubPose, ViewMode,
+    BubbleKind, DeskSubPose, Facing, LeftPawMode, PackTypingPose, Pose, RightPawMode, RoamSubPose,
+    ViewMode,
 };
 
 pub const DESK_CANVAS_W: f32 = 360.0;
@@ -29,6 +30,9 @@ const POUNCE_DURATION_S: f32 = 0.55;
 const POUNCE_COOLDOWN_S: f32 = 1.2;
 const PAW_SLAP_HOLD_S: f32 = 0.12;
 const PAW_MID_WINDOW_S: f32 = 0.04;
+const PAW_REBOUND_S: f32 = 0.035;
+const PAW_REBOUND_MIN_DOWN_S: f32 = 0.032;
+const PAW_SIMULTANEOUS_WINDOW_S: f32 = 0.025;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PawSide {
@@ -50,6 +54,9 @@ struct PawSlapState {
     hold_s: f32,
     depth: PawDepth,
     rest_s: f32,
+    strike_age_s: f32,
+    rebound_s: f32,
+    down_shown_s: f32,
 }
 
 impl PawSlapState {
@@ -58,22 +65,47 @@ impl PawSlapState {
             hold_s: 0.0,
             depth: PawDepth::Outer,
             rest_s: 0.0,
+            strike_age_s: 60.0,
+            rebound_s: 0.0,
+            down_shown_s: 0.0,
         }
     }
 
     fn advance(&mut self, dt: f32) {
         self.hold_s = (self.hold_s - dt).max(0.0);
+        self.strike_age_s = (self.strike_age_s + dt).min(60.0);
+        self.rebound_s = (self.rebound_s - dt).max(0.0);
         if self.hold_s > 0.0 {
             self.rest_s = 0.0;
+            if self.rebound_s <= 0.0 {
+                self.down_shown_s = (self.down_shown_s + dt).min(1.0);
+            }
         } else {
+            self.rebound_s = 0.0;
+            self.down_shown_s = 0.0;
             self.rest_s = (self.rest_s + dt).min(60.0);
         }
     }
 
-    fn trigger(&mut self, depth: PawDepth) {
+    fn trigger_held(&mut self, depth: PawDepth) {
         self.hold_s = PAW_SLAP_HOLD_S;
         self.depth = depth;
         self.rest_s = 0.0;
+    }
+
+    fn trigger_stroke(&mut self, depth: PawDepth, same_side_repeat: bool) {
+        if same_side_repeat
+            && self.hold_s > 0.0
+            && self.rebound_s <= 0.0
+            && self.down_shown_s >= PAW_REBOUND_MIN_DOWN_S
+        {
+            self.rebound_s = PAW_REBOUND_S;
+            self.down_shown_s = 0.0;
+        }
+        self.hold_s = PAW_SLAP_HOLD_S;
+        self.depth = depth;
+        self.rest_s = 0.0;
+        self.strike_age_s = 0.0;
     }
 
     fn is_slapping(&self) -> bool {
@@ -293,6 +325,7 @@ pub struct CatBrain {
     right_paw: PawSlapState,
     next_center_side: PawSide,
     space_active_side: Option<PawSide>,
+    last_stroke_side: Option<PawSide>,
 
     // Roam position (top-left of RoamWindow in screen coords)
     roam_x: f32,
@@ -368,6 +401,7 @@ impl CatBrain {
             right_paw: PawSlapState::new(),
             next_center_side: PawSide::Left,
             space_active_side: None,
+            last_stroke_side: None,
             roam_x: 0.0,
             roam_y: 0.0,
             facing: Facing::Right,
@@ -1498,11 +1532,20 @@ impl CatBrain {
         side
     }
 
-    fn trigger_paw(&mut self, side: PawSide, depth: PawDepth) {
+    fn trigger_held_paw(&mut self, side: PawSide, depth: PawDepth) {
         match side {
-            PawSide::Left => self.left_paw.trigger(depth),
-            PawSide::Right => self.right_paw.trigger(depth),
+            PawSide::Left => self.left_paw.trigger_held(depth),
+            PawSide::Right => self.right_paw.trigger_held(depth),
         }
+    }
+
+    fn trigger_stroke_paw(&mut self, side: PawSide, depth: PawDepth) {
+        let same_side_repeat = self.last_stroke_side == Some(side);
+        match side {
+            PawSide::Left => self.left_paw.trigger_stroke(depth, same_side_repeat),
+            PawSide::Right => self.right_paw.trigger_stroke(depth, same_side_repeat),
+        }
+        self.last_stroke_side = Some(side);
     }
 
     fn update_typing_paws(&mut self, dt: f32, snap: &InputSnapshot) {
@@ -1510,31 +1553,35 @@ impl CatBrain {
         self.right_paw.advance(dt);
 
         if let Some(depth) = snap.held_left_paw {
-            self.left_paw.trigger(depth);
+            self.left_paw.trigger_held(depth);
         }
         if let Some(depth) = snap.held_right_paw {
-            self.right_paw.trigger(depth);
+            self.right_paw.trigger_held(depth);
         }
         if !snap.space_held {
             self.space_active_side = None;
         } else if let Some(side) = self.space_active_side {
-            self.trigger_paw(side, PawDepth::Inner);
+            self.trigger_held_paw(side, PawDepth::Inner);
         }
 
         for &zone in &snap.paw_strokes {
             match zone {
-                PawZone::LeftOuter => self.left_paw.trigger(PawDepth::Outer),
-                PawZone::LeftInner => self.left_paw.trigger(PawDepth::Inner),
-                PawZone::RightInner => self.right_paw.trigger(PawDepth::Inner),
-                PawZone::RightOuter => self.right_paw.trigger(PawDepth::Outer),
+                PawZone::LeftOuter => self.trigger_stroke_paw(PawSide::Left, PawDepth::Outer),
+                PawZone::LeftInner => self.trigger_stroke_paw(PawSide::Left, PawDepth::Inner),
+                PawZone::RightInner => self.trigger_stroke_paw(PawSide::Right, PawDepth::Inner),
+                PawZone::RightOuter => self.trigger_stroke_paw(PawSide::Right, PawDepth::Outer),
                 PawZone::Center => {
                     let side = self.pick_center_paw_side();
-                    self.trigger_paw(side, PawDepth::Inner);
+                    self.trigger_stroke_paw(side, PawDepth::Inner);
                     if snap.space_held {
                         self.space_active_side = Some(side);
                     }
                 }
             }
+        }
+
+        if !self.left_paw.is_slapping() && !self.right_paw.is_slapping() {
+            self.last_stroke_side = None;
         }
     }
 
@@ -1679,6 +1726,76 @@ impl CatBrain {
                     (0.0, 0.0)
                 };
 
+                let pack_typing = if inactive_paws {
+                    PackTypingPose::Auto
+                } else {
+                    let l_active = left_paw_mode != LeftPawMode::Raised;
+                    let r_active = right_paw_mode != RightPawMode::Raised;
+                    let l_slap = matches!(
+                        left_paw_mode,
+                        LeftPawMode::SlapOuter | LeftPawMode::SlapInner
+                    );
+                    let r_slap = matches!(
+                        right_paw_mode,
+                        RightPawMode::SlapOuter | RightPawMode::SlapInner
+                    );
+                    let l_rebound = self.left_paw.rebound_s > 0.0;
+                    let r_rebound = self.right_paw.rebound_s > 0.0;
+                    match (l_active, r_active) {
+                        (false, false) => PackTypingPose::Auto,
+                        (true, false) => {
+                            if l_rebound {
+                                PackTypingPose::Rebound
+                            } else {
+                                PackTypingPose::Auto
+                            }
+                        }
+                        (false, true) => {
+                            if r_rebound {
+                                PackTypingPose::Rebound
+                            } else {
+                                PackTypingPose::Auto
+                            }
+                        }
+                        (true, true) => {
+                            if l_slap && !r_slap {
+                                if l_rebound {
+                                    PackTypingPose::Rebound
+                                } else {
+                                    PackTypingPose::Left
+                                }
+                            } else if r_slap && !l_slap {
+                                if r_rebound {
+                                    PackTypingPose::Rebound
+                                } else {
+                                    PackTypingPose::Right
+                                }
+                            } else if l_slap && r_slap {
+                                let diff = self.right_paw.strike_age_s - self.left_paw.strike_age_s;
+                                if diff > PAW_SIMULTANEOUS_WINDOW_S {
+                                    if l_rebound {
+                                        PackTypingPose::Rebound
+                                    } else {
+                                        PackTypingPose::Left
+                                    }
+                                } else if diff < -PAW_SIMULTANEOUS_WINDOW_S {
+                                    if r_rebound {
+                                        PackTypingPose::Rebound
+                                    } else {
+                                        PackTypingPose::Right
+                                    }
+                                } else if l_rebound || r_rebound {
+                                    PackTypingPose::Rebound
+                                } else {
+                                    PackTypingPose::Both
+                                }
+                            } else {
+                                PackTypingPose::Auto
+                            }
+                        }
+                    }
+                };
+
                 let pose = Pose {
                     view: ViewMode::Front3Q,
                     body_dy: (1.0 - squash) * 18.0 + (self.time_s * 2.2).sin() * 0.8,
@@ -1689,6 +1806,7 @@ impl CatBrain {
                     pupil_scale: pupil,
                     left_paw_mode,
                     right_paw_mode,
+                    pack_typing,
                     walk_phase: 0.0,
                     tail_phase: self.tail_phase,
                     groom_phase: 0.0,

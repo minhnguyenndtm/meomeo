@@ -8,8 +8,8 @@ use meomeo_core::brain::{DESK_CANVAS_H, DESK_CANVAS_W, ROAM_CANVAS_H, ROAM_CANVA
 use meomeo_core::pose::{DeskSubPose, Facing, LeftPawMode, RightPawMode, RoamSubPose, ViewMode};
 use meomeo_core::{
     BubbleKind, CustomPalette, DeskProp, HeadAccessory, KeyPopup, KeyboardState, KeyboardTheme,
-    PomodoroHud, PomodoroPhase, Pose, RgbLedMode, SkinId, DESK_PACK_AWAY_CELL, DESK_PACK_COLS,
-    ROAM_PACK_COLS, ROAM_PACK_ROWS,
+    PackTypingPose, PomodoroHud, PomodoroPhase, Pose, RgbLedMode, SkinId, DESK_PACK_AWAY_CELL,
+    DESK_PACK_COLS, ROAM_PACK_COLS, ROAM_PACK_ROWS,
 };
 use tiny_skia::{Color, Paint, Pixmap, Transform};
 
@@ -140,6 +140,7 @@ pub struct DeskVisualKey {
     pub gaze_qy: i8,
     pub left_paw: u8,
     pub right_paw: u8,
+    pub pack_typing: u8,
     pub skin: SkinId,
     pub custom_palette: Option<CustomPalette>,
     pub head_accessory: HeadAccessory,
@@ -218,6 +219,13 @@ impl DeskVisualKey {
             RightPawMode::SlapInner => 2,
             RightPawMode::Mid => 3,
         };
+        let pack_typing = match pose.pack_typing {
+            PackTypingPose::Auto => 0,
+            PackTypingPose::Left => 1,
+            PackTypingPose::Right => 2,
+            PackTypingPose::Both => 3,
+            PackTypingPose::Rebound => 4,
+        };
         let eye_state = if pose.eye_open >= 0.72 {
             0
         } else if pose.eye_open >= 0.25 {
@@ -278,6 +286,7 @@ impl DeskVisualKey {
             gaze_qy,
             left_paw,
             right_paw,
+            pack_typing,
             skin,
             custom_palette: opts.custom_palette,
             head_accessory: opts.head_accessory,
@@ -839,8 +848,35 @@ impl Renderer {
                     ROAM_CELL_W,
                     ROAM_CELL_H,
                 ) {
-                    col = 4;
-                    row = 1;
+                    if cell_has_visible_pixels(
+                        &roam_layer.premul_rgba,
+                        roam_layer.width,
+                        4,
+                        1,
+                        ROAM_CELL_W,
+                        ROAM_CELL_H,
+                    ) {
+                        col = 4;
+                        row = 1;
+                    } else {
+                        let mut found = None;
+                        'scan: for r in 0..ROAM_PACK_ROWS {
+                            for c in 0..ROAM_PACK_COLS {
+                                if cell_has_visible_pixels(
+                                    &roam_layer.premul_rgba,
+                                    roam_layer.width,
+                                    c,
+                                    r,
+                                    ROAM_CELL_W,
+                                    ROAM_CELL_H,
+                                ) {
+                                    found = Some((c, r));
+                                    break 'scan;
+                                }
+                            }
+                        }
+                        (col, row) = found.unwrap_or((4, 1));
+                    }
                 }
                 let pixmap = acquire_canvas(&mut self.roam_canvas, w, h)?;
                 if !matches!(pose.roam_sub, RoamSubPose::Dragged) {

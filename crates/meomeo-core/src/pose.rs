@@ -48,6 +48,16 @@ pub enum RightPawMode {
     SlapInner,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PackTypingPose {
+    #[default]
+    Auto,
+    Left,
+    Right,
+    Both,
+    Rebound,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RoamSubPose {
     Walk,
@@ -74,6 +84,7 @@ pub struct Pose {
     pub pupil_scale: f32,
     pub left_paw_mode: LeftPawMode,
     pub right_paw_mode: RightPawMode,
+    pub pack_typing: PackTypingPose,
     /// Roam walk phase in radians.
     pub walk_phase: f32,
     /// Tail wag phase in radians.
@@ -106,6 +117,7 @@ impl Default for Pose {
             pupil_scale: 1.0,
             left_paw_mode: LeftPawMode::Raised,
             right_paw_mode: RightPawMode::Raised,
+            pack_typing: PackTypingPose::Auto,
             walk_phase: 0.0,
             tail_phase: 0.0,
             groom_phase: 0.0,
@@ -152,6 +164,11 @@ impl Pose {
         };
         self.left_paw_mode = next_left;
         self.right_paw_mode = next_right;
+        self.pack_typing = match self.pack_typing {
+            PackTypingPose::Left => PackTypingPose::Right,
+            PackTypingPose::Right => PackTypingPose::Left,
+            other => other,
+        };
         self
     }
 }

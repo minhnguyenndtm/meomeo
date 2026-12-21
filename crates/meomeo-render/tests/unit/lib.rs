@@ -1498,3 +1498,139 @@ fn frame_pack_smooth_5x4_uses_intermediate_cells_and_falls_back() {
         (4, 3)
     );
 }
+
+#[test]
+fn frame_pack_fast_typing_and_turbo_never_freeze_on_single_cell() {
+    let cell_len = (DESK_CELL_W * DESK_CELL_H * 4) as usize;
+    let mut cells = vec![vec![0u8; cell_len]; 15];
+    let paint_cell = |buf: &mut [u8], rgb: [u8; 3]| {
+        let off = ((10 * DESK_CELL_W + 10) * 4) as usize;
+        buf[off..off + 4].copy_from_slice(&[rgb[0], rgb[1], rgb[2], 255]);
+    };
+    paint_cell(&mut cells[0], [200, 200, 200]); // 00 IDLE
+    paint_cell(&mut cells[2], [200, 50, 50]); // 02 L-PAW
+    paint_cell(&mut cells[3], [50, 200, 50]); // 03 R-PAW
+    paint_cell(&mut cells[4], [50, 50, 200]); // 04 BOTH
+    paint_cell(&mut cells[13], [240, 200, 40]); // 13 TURBO
+
+    let sheet = compose_cells_into_sheet(
+        &cells,
+        DESK_PACK_COLS,
+        DESK_PACK_ROWS,
+        DESK_CELL_W,
+        DESK_CELL_H,
+    );
+    let layer = premultiply_layer(
+        &sheet,
+        DESK_CELL_W * DESK_PACK_COLS,
+        DESK_CELL_H * DESK_PACK_ROWS,
+    );
+
+    let left_turbo = Pose {
+        desk_sub: DeskSubPose::Typing,
+        turbo_typing: true,
+        left_paw_mode: LeftPawMode::SlapOuter,
+        right_paw_mode: RightPawMode::SlapOuter,
+        pack_typing: PackTypingPose::Left,
+        ..Pose::default()
+    };
+    let right_turbo = Pose {
+        pack_typing: PackTypingPose::Right,
+        ..left_turbo
+    };
+    let rebound_turbo = Pose {
+        pack_typing: PackTypingPose::Rebound,
+        ..left_turbo
+    };
+    let both_turbo = Pose {
+        pack_typing: PackTypingPose::Both,
+        ..left_turbo
+    };
+
+    assert_eq!(
+        frame_pack::desk_pack_cell_for_pose(&left_turbo, &layer, false),
+        (2, 0)
+    );
+    assert_eq!(
+        frame_pack::desk_pack_cell_for_pose(&right_turbo, &layer, false),
+        (3, 0)
+    );
+    assert_eq!(
+        frame_pack::desk_pack_cell_for_pose(&rebound_turbo, &layer, false),
+        (3, 2)
+    );
+    assert_eq!(
+        frame_pack::desk_pack_cell_for_pose(&both_turbo, &layer, false),
+        (3, 2)
+    );
+
+    let opts = DeskRenderOpts::default();
+    let k_left = DeskVisualKey::from_state(
+        (0, 0),
+        255,
+        1.0,
+        true,
+        &left_turbo,
+        SkinId::Black,
+        BubbleKind::None,
+        0.0,
+        &opts,
+        true,
+    );
+    let k_right = DeskVisualKey::from_state(
+        (0, 0),
+        255,
+        1.0,
+        true,
+        &right_turbo,
+        SkinId::Black,
+        BubbleKind::None,
+        0.0,
+        &opts,
+        true,
+    );
+    let k_rebound = DeskVisualKey::from_state(
+        (0, 0),
+        255,
+        1.0,
+        true,
+        &rebound_turbo,
+        SkinId::Black,
+        BubbleKind::None,
+        0.0,
+        &opts,
+        true,
+    );
+    assert_ne!(k_left, k_right);
+    assert_ne!(k_left, k_rebound);
+}
+
+#[test]
+fn partial_desk_pack_with_empty_idle_falls_back_to_first_visible_non_away_cell() {
+    let cell_len = (DESK_CELL_W * DESK_CELL_H * 4) as usize;
+    let mut cells = vec![vec![0u8; cell_len]; 15];
+    let paint_cell = |buf: &mut [u8], rgb: [u8; 3]| {
+        let off = ((10 * DESK_CELL_W + 10) * 4) as usize;
+        buf[off..off + 4].copy_from_slice(&[rgb[0], rgb[1], rgb[2], 255]);
+    };
+    // Leave 00 IDLE blank, put content only in 02 L-PAW and 14 AWAY
+    paint_cell(&mut cells[2], [200, 50, 50]);
+    paint_cell(&mut cells[14], [100, 100, 100]);
+    let sheet = compose_cells_into_sheet(
+        &cells,
+        DESK_PACK_COLS,
+        DESK_PACK_ROWS,
+        DESK_CELL_W,
+        DESK_CELL_H,
+    );
+    let layer = premultiply_layer(
+        &sheet,
+        DESK_CELL_W * DESK_PACK_COLS,
+        DESK_CELL_H * DESK_PACK_ROWS,
+    );
+
+    assert_eq!(
+        frame_pack::desk_pack_cell_for_pose(&Pose::default(), &layer, false),
+        (2, 0)
+    );
+}
