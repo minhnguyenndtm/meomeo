@@ -1,6 +1,6 @@
 [package]
 name = "meomeo-win"
-version = "1.1.0"
+version = "1.2.0"
 edition = "2021"
 license = "MIT"
 # Unit tests live in `tests/unit/` and are compiled into the crate through
