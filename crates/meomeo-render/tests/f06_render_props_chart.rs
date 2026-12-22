@@ -8,8 +8,9 @@
 use meomeo_core::config::PomodoroDayRecord;
 use meomeo_core::{
     build_pomodoro_7day_bars, frame_pack_prompt_spec, BubbleKind, DeskProp, DeskSubPose, Facing,
-    FramePackMode, HeadAccessory, Lang, PomodoroChartBar, Pose, RoamSubPose, DESK_PACK_COLS,
-    DESK_PACK_ROWS, DESK_PACK_SMOOTH_ROWS, ROAM_PACK_COLS, ROAM_PACK_ROWS,
+    FramePackMode, HeadAccessory, KeyPopup, Lang, PomodoroChartBar, PomodoroHud, PomodoroPhase,
+    Pose, RoamSubPose, SkinId, DESK_PACK_COLS, DESK_PACK_ROWS, DESK_PACK_SMOOTH_ROWS,
+    ROAM_PACK_COLS, ROAM_PACK_ROWS,
 };
 use meomeo_render::chart::{render_pomodoro_chart_bgra, render_pomodoro_chart_bgra_with_layout};
 use meomeo_render::font;
@@ -21,9 +22,10 @@ use meomeo_render::frame_pack::{
 use meomeo_render::props::{draw_bubble, oval_path, rounded_rect_path};
 use meomeo_render::roam_sprite_cell;
 use meomeo_render::sprites::{
-    desk_prop_meta, head_accessory_meta, AccessoryLayer, DESK_CELL_H, DESK_CELL_W, DESK_PROP_TABLE,
-    HEAD_ACCESSORY_TABLE, ROAM_CELL_H, ROAM_CELL_W,
+    composite_premul_cell_onto, desk_prop_meta, head_accessory_meta, AccessoryLayer, DESK_CELL_H,
+    DESK_CELL_W, DESK_PROP_TABLE, HEAD_ACCESSORY_TABLE, ROAM_CELL_H, ROAM_CELL_W,
 };
+use meomeo_render::{DeskRenderOpts, Renderer};
 
 const CHART_W: u32 = 224;
 const CHART_H: u32 = 112;
@@ -742,4 +744,186 @@ fn roam_poses_map_into_the_6x4_atlas() {
             );
         }
     }
+}
+
+#[test]
+fn composite_premul_cell_onto_ignores_out_of_bounds_inputs() {
+    let mut dst = tiny_skia::Pixmap::new(DESK_CELL_W, DESK_CELL_H).expect("pixmap");
+    let before = dst.data().to_vec();
+    let short = vec![255u8; 16];
+    composite_premul_cell_onto(
+        &mut dst,
+        &short,
+        DESK_CELL_W,
+        0,
+        0,
+        DESK_CELL_W,
+        DESK_CELL_H,
+        0,
+        0,
+        false,
+        None,
+    );
+    assert_eq!(dst.data(), before.as_slice());
+    let full = vec![255u8; (DESK_CELL_W * DESK_CELL_H * 4) as usize];
+    composite_premul_cell_onto(
+        &mut dst,
+        &full,
+        DESK_CELL_W,
+        1,
+        0,
+        DESK_CELL_W,
+        DESK_CELL_H,
+        0,
+        0,
+        false,
+        None,
+    );
+    assert_eq!(dst.data(), before.as_slice());
+    composite_premul_cell_onto(
+        &mut dst,
+        &full,
+        DESK_CELL_W,
+        u32::MAX,
+        0,
+        DESK_CELL_W,
+        DESK_CELL_H,
+        0,
+        0,
+        true,
+        None,
+    );
+    assert_eq!(dst.data(), before.as_slice());
+}
+
+#[test]
+fn renderer_reuses_desk_and_roam_buffers_without_stale_pixels() {
+    let mut renderer = Renderer::new();
+    let pose = Pose::default();
+    let base_opts = DeskRenderOpts {
+        show_key_popups: false,
+        show_kpm_badge: false,
+        pomodoro_hud: None,
+        head_accessory: HeadAccessory::None,
+        desk_prop: DeskProp::None,
+        ..DeskRenderOpts::default()
+    };
+    let ref_desk = renderer
+        .render_desk_with_popups(
+            &pose,
+            &[],
+            SkinId::Orange,
+            true,
+            BubbleKind::None,
+            0.0,
+            1.0,
+            &base_opts,
+        )
+        .expect("ref desk")
+        .data()
+        .to_vec();
+
+    // Render a busy frame (popup + HUD + KPM + bubble + flip) to dirty margins & interior.
+    let busy_opts = DeskRenderOpts {
+        show_key_popups: true,
+        show_kpm_badge: true,
+        kpm: 120,
+        desk_flip_horizontal: true,
+        head_accessory: HeadAccessory::Crown,
+        desk_prop: DeskProp::CoffeeMug,
+        pomodoro_hud: Some(PomodoroHud {
+            phase: PomodoroPhase::Focus,
+            paused: false,
+            progress: 0.8,
+            label: "25:00".to_string(),
+        }),
+        ..DeskRenderOpts::default()
+    };
+    let popups = [KeyPopup {
+        label: "W".to_string(),
+        x: 150.0,
+        y: 200.0,
+        age: 0.1,
+        is_modifier_only: false,
+    }];
+    let _ = renderer.render_desk_with_popups(
+        &pose,
+        &popups,
+        SkinId::Orange,
+        true,
+        BubbleKind::Heart,
+        0.5,
+        1.0,
+        &busy_opts,
+    );
+    // Also render away frame (draw_cat = false) and come back.
+    let _ = renderer.render_desk_with_popups(
+        &pose,
+        &[],
+        SkinId::Orange,
+        false,
+        BubbleKind::None,
+        0.0,
+        1.0,
+        &base_opts,
+    );
+
+    let after_desk = renderer
+        .render_desk_with_popups(
+            &pose,
+            &[],
+            SkinId::Orange,
+            true,
+            BubbleKind::None,
+            0.0,
+            1.0,
+            &base_opts,
+        )
+        .expect("after desk")
+        .data()
+        .to_vec();
+    assert_eq!(after_desk, ref_desk, "stale pixels leaked on desk reuse");
+
+    // Verify 1.0x vs fresh Renderer pixel equality on roam (with flip/bubble/accessory).
+    let roam_pose = Pose {
+        roam_sub: RoamSubPose::Walk,
+        ..Pose::default()
+    };
+    let mut fresh = Renderer::new();
+    let ref_roam = fresh
+        .render_roam(
+            &roam_pose,
+            SkinId::Orange,
+            None,
+            HeadAccessory::None,
+            BubbleKind::None,
+            0.0,
+            1.0,
+        )
+        .expect("ref roam")
+        .data()
+        .to_vec();
+    let _ = renderer.render_roam(
+        &roam_pose,
+        SkinId::Orange,
+        None,
+        HeadAccessory::Crown,
+        BubbleKind::Heart,
+        1.0,
+        1.0,
+    );
+    let after_roam = renderer
+        .render_roam(
+            &roam_pose,
+            SkinId::Orange,
+            None,
+            HeadAccessory::None,
+            BubbleKind::None,
+            0.0,
+            1.0,
+        )
+        .expect("after roam")
+        .data()
+        .to_vec();
+    assert_eq!(after_roam, ref_roam, "stale pixels leaked on roam reuse");
 }

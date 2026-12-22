@@ -25,11 +25,11 @@ pub use frame_pack::{
 };
 use props::{draw_bubble, rounded_rect_path};
 use sprites::{
-    blit_roam_cell_with_accessory, composite_premul_cell_onto, desk_sheet, draw_dynamic_desk_eyes,
-    draw_morning_stretch_desk_eyes, draw_petting_desk_eyes, draw_pixel_ground_shadow,
-    draw_relaxed_music_eyes, draw_turbo_desk_overlay, draw_yawn_desk_overlay,
-    keyboard_off_strip_color, roam_sheet, DESK_CELL_H, DESK_CELL_W, DESK_ZOOM, ROAM_CELL_H,
-    ROAM_CELL_W, ROAM_ZOOM,
+    blit_roam_cell_with_accessory, composite_premul_cell_onto, copy_premul_cell_onto, desk_sheet,
+    draw_dynamic_desk_eyes, draw_morning_stretch_desk_eyes, draw_petting_desk_eyes,
+    draw_pixel_ground_shadow, draw_relaxed_music_eyes, draw_turbo_desk_overlay,
+    draw_yawn_desk_overlay, keyboard_off_strip_color, roam_sheet, DESK_CELL_H, DESK_CELL_W,
+    DESK_ZOOM, ROAM_CELL_H, ROAM_CELL_W, ROAM_ZOOM,
 };
 pub use sprites::{
     desk_prop_meta, head_accessory_meta, palette_for_skin, skin_static_accent, AccessoryLayer,
@@ -361,6 +361,150 @@ fn checked_canvas_dims(base_w: f32, base_h: f32, pixel_scale: f32) -> Option<(u3
     Some((w as u32, h as u32))
 }
 
+fn acquire_canvas_keep(slot: &mut Option<Pixmap>, w: u32, h: u32) -> Option<&mut Pixmap> {
+    if slot
+        .as_ref()
+        .is_none_or(|pm| pm.width() != w || pm.height() != h)
+    {
+        *slot = Pixmap::new(w, h);
+    }
+    slot.as_mut()
+}
+
+/// Zeros only the four strips outside `[x0..x1, y0..y1]` on `pixmap`.
+fn clear_canvas_margins(pixmap: &mut Pixmap, x0: u32, y0: u32, x1: u32, y1: u32) {
+    let w = pixmap.width() as usize;
+    let h = pixmap.height() as usize;
+    let x0 = (x0 as usize).min(w);
+    let x1 = (x1 as usize).min(w);
+    let y0 = (y0 as usize).min(h);
+    let y1 = (y1 as usize).min(h);
+    if x0 >= x1 || y0 >= y1 {
+        pixmap.data_mut().fill(0);
+        return;
+    }
+    let row_bytes = w * 4;
+    let data = pixmap.data_mut();
+    data[..y0 * row_bytes].fill(0);
+    data[y1 * row_bytes..h * row_bytes].fill(0);
+    let left_end = x0 * 4;
+    let right_start = x1 * 4;
+    if left_end > 0 || right_start < row_bytes {
+        for y in y0..y1 {
+            let base = y * row_bytes;
+            if left_end > 0 {
+                data[base..base + left_end].fill(0);
+            }
+            if right_start < row_bytes {
+                data[base + right_start..base + row_bytes].fill(0);
+            }
+        }
+    }
+}
+
+/// Blits the desk native buffer onto `slot`, skipping interior clears on Nearest paths.
+fn blit_desk_native<'a>(
+    slot: &'a mut Option<Pixmap>,
+    w: u32,
+    h: u32,
+    native: &Pixmap,
+    pixel_scale: f32,
+    zoom: f32,
+    quality: tiny_skia::FilterQuality,
+) -> Option<&'a mut Pixmap> {
+    let total_scale = pixel_scale * zoom;
+    let scale_int = total_scale.round();
+    let dx_f = 30.0 * pixel_scale;
+    let dy_f = 64.0 * pixel_scale;
+    let dx_i = dx_f.round();
+    let dy_i = dy_f.round();
+    let is_exact_int = quality == tiny_skia::FilterQuality::Nearest
+        && (total_scale - scale_int).abs() < 1e-4
+        && scale_int >= 1.0
+        && (dx_f - dx_i).abs() < 1e-4
+        && (dy_f - dy_i).abs() < 1e-4
+        && dx_i >= 0.0
+        && dy_i >= 0.0;
+
+    if is_exact_int {
+        let s = scale_int as u32;
+        let dx = dx_i as u32;
+        let dy = dy_i as u32;
+        let sw = native.width();
+        let sh = native.height();
+        let x1 = dx.saturating_add(sw.saturating_mul(s));
+        let y1 = dy.saturating_add(sh.saturating_mul(s));
+        if x1 <= w && y1 <= h {
+            let pixmap = acquire_canvas_keep(slot, w, h)?;
+            clear_canvas_margins(pixmap, dx, dy, x1, y1);
+            let dst_stride = (w as usize) * 4;
+            let src_stride = (sw as usize) * 4;
+            let s_usize = s as usize;
+            let dst_x_off = (dx as usize) * 4;
+            let span_bytes = (sw as usize) * s_usize * 4;
+            let src_data = native.data();
+            let dst_data = pixmap.data_mut();
+            for sy in 0..sh as usize {
+                let srow = &src_data[sy * src_stride..(sy + 1) * src_stride];
+                let dy0 = (dy as usize) + sy * s_usize;
+                let first_start = dy0 * dst_stride + dst_x_off;
+                if s_usize == 1 {
+                    dst_data[first_start..first_start + src_stride].copy_from_slice(srow);
+                } else {
+                    let first_row = &mut dst_data[first_start..first_start + span_bytes];
+                    let (dst_px, _) = first_row.as_chunks_mut::<4>();
+                    let (src_px, _) = srow.as_chunks::<4>();
+                    if s_usize == 2 {
+                        for (i, &px) in src_px.iter().enumerate() {
+                            dst_px[i * 2] = px;
+                            dst_px[i * 2 + 1] = px;
+                        }
+                    } else {
+                        for (i, &px) in src_px.iter().enumerate() {
+                            dst_px[i * s_usize..(i + 1) * s_usize].fill(px);
+                        }
+                    }
+                    for ry in 1..s_usize {
+                        let dst_start = (dy0 + ry) * dst_stride + dst_x_off;
+                        dst_data.copy_within(first_start..first_start + span_bytes, dst_start);
+                    }
+                }
+            }
+            return Some(pixmap);
+        }
+    }
+
+    let tf = Transform::from_scale(pixel_scale, pixel_scale);
+    let draw_tf = tf.pre_translate(30.0, 64.0).pre_scale(zoom, zoom);
+    if quality == tiny_skia::FilterQuality::Nearest {
+        let x0 = (30.0 * pixel_scale).ceil().max(0.0) as u32;
+        let y0 = (64.0 * pixel_scale).ceil().max(0.0) as u32;
+        let x1 = ((30.0 + native.width() as f32 * zoom) * pixel_scale)
+            .floor()
+            .max(0.0) as u32;
+        let y1 = ((64.0 + native.height() as f32 * zoom) * pixel_scale)
+            .floor()
+            .max(0.0) as u32;
+        let pixmap = acquire_canvas_keep(slot, w, h)?;
+        clear_canvas_margins(pixmap, x0, y0, x1, y1);
+        let paint = tiny_skia::PixmapPaint {
+            quality,
+            blend_mode: tiny_skia::BlendMode::Source,
+            ..Default::default()
+        };
+        pixmap.draw_pixmap(0, 0, native.as_ref(), &paint, draw_tf, None);
+        Some(pixmap)
+    } else {
+        let pixmap = acquire_canvas(slot, w, h)?;
+        let paint = tiny_skia::PixmapPaint {
+            quality,
+            ..Default::default()
+        };
+        pixmap.draw_pixmap(0, 0, native.as_ref(), &paint, draw_tf, None);
+        Some(pixmap)
+    }
+}
+
 fn acquire_canvas(slot: &mut Option<Pixmap>, w: u32, h: u32) -> Option<&mut Pixmap> {
     let needs_alloc = slot
         .as_ref()
@@ -535,9 +679,8 @@ impl Renderer {
                 let cw = DESK_CELL_W * s;
                 let ch = DESK_CELL_H * s;
                 let native: &mut Pixmap = if s > 1 {
-                    acquire_canvas(&mut self.desk_pack_hd, cw, ch)?
+                    acquire_canvas_keep(&mut self.desk_pack_hd, cw, ch)?
                 } else {
-                    self.desk_native.data_mut().fill(0);
                     &mut self.desk_native
                 };
                 if draw_cat {
@@ -546,7 +689,7 @@ impl Renderer {
                         desk_layer,
                         pack.desk_smooth,
                     );
-                    composite_premul_cell_onto(
+                    if !copy_premul_cell_onto(
                         native,
                         &desk_layer.premul_rgba,
                         desk_layer.width,
@@ -554,11 +697,9 @@ impl Renderer {
                         row,
                         cw,
                         ch,
-                        0,
-                        0,
-                        false,
-                        None,
-                    );
+                    ) {
+                        native.data_mut().fill(0);
+                    }
                     for acc in &pack.desk_accessories {
                         composite_pack_accessory(
                             native,
@@ -577,7 +718,7 @@ impl Renderer {
                 } else if pack.has_desk_away {
                     let away_col = (DESK_PACK_AWAY_CELL as u32) % DESK_PACK_COLS;
                     let away_row = (DESK_PACK_AWAY_CELL as u32) / DESK_PACK_COLS;
-                    composite_premul_cell_onto(
+                    if !copy_premul_cell_onto(
                         native,
                         &desk_layer.premul_rgba,
                         desk_layer.width,
@@ -585,29 +726,31 @@ impl Renderer {
                         away_row,
                         cw,
                         ch,
-                        0,
-                        0,
-                        false,
-                        None,
-                    );
+                    ) {
+                        native.data_mut().fill(0);
+                    }
+                } else {
+                    native.data_mut().fill(0);
                 }
                 if opts.desk_flip_horizontal {
                     flip_rgba_horizontal_in_place(native.data_mut(), cw, ch);
                 }
 
-                let pixmap = acquire_canvas(&mut self.desk_canvas, w, h)?;
                 let quality = if s > 1 && pixel_scale * DESK_ZOOM < s as f32 {
                     tiny_skia::FilterQuality::Bilinear
                 } else {
                     tiny_skia::FilterQuality::Nearest
                 };
-                let paint = tiny_skia::PixmapPaint {
-                    quality,
-                    ..Default::default()
-                };
                 let zoom = DESK_ZOOM / s as f32;
-                let draw_tf = tf.pre_translate(30.0, 64.0).pre_scale(zoom, zoom);
-                pixmap.draw_pixmap(0, 0, native.as_ref(), &paint, draw_tf, None);
+                let pixmap = blit_desk_native(
+                    &mut self.desk_canvas,
+                    w,
+                    h,
+                    native,
+                    pixel_scale,
+                    zoom,
+                    quality,
+                )?;
 
                 if draw_cat {
                     if opts.show_key_popups {
@@ -636,7 +779,6 @@ impl Renderer {
         let desk_raw_premul = &desk_sheet.premul_rgba;
 
         let native = &mut self.desk_native;
-        native.data_mut().fill(0);
 
         if draw_cat {
             let is_petted = effective_pose.petted_intensity > 0.35;
@@ -683,19 +825,34 @@ impl Renderer {
             }
 
             // Layer 1: Cat body + head (bobbing with beat in ListeningMusic; clipped strictly above y=68)
-            composite_premul_cell_onto(
-                native,
-                desk_cat_premul,
-                desk_sheet_w,
-                body_col,
-                body_row,
-                DESK_CELL_W,
-                DESK_CELL_H,
-                head_dx,
-                head_dy,
-                flip_body,
-                Some(75),
-            );
+            if !flip_body && head_dx == 0 && head_dy == 0 {
+                if !copy_premul_cell_onto(
+                    native,
+                    desk_cat_premul,
+                    desk_sheet_w,
+                    body_col,
+                    body_row,
+                    DESK_CELL_W,
+                    DESK_CELL_H,
+                ) {
+                    native.data_mut().fill(0);
+                }
+            } else {
+                native.data_mut().fill(0);
+                composite_premul_cell_onto(
+                    native,
+                    desk_cat_premul,
+                    desk_sheet_w,
+                    body_col,
+                    body_row,
+                    DESK_CELL_W,
+                    DESK_CELL_H,
+                    head_dx,
+                    head_dy,
+                    flip_body,
+                    Some(75),
+                );
+            }
 
             // Layer 2: Eyes + optional LED headphones overlay + Turbo Typing overlay
             if is_music {
@@ -767,6 +924,8 @@ impl Renderer {
                     );
                 }
             }
+        } else {
+            native.data_mut().fill(0);
         }
 
         // Layer 3: Desk edge + large horizontal RGB keyboard (drawn from themed cache)
@@ -879,15 +1038,16 @@ impl Renderer {
             flip_rgba_horizontal_in_place(native.data_mut(), DESK_CELL_W, DESK_CELL_H);
         }
 
-        let pixmap = acquire_canvas(&mut self.desk_canvas, w, h)?;
-
         // 150x120 at exact 2x zoom -> 300x240 centered on 360x320 at (30, 64)
-        let paint = tiny_skia::PixmapPaint {
-            quality: tiny_skia::FilterQuality::Nearest,
-            ..Default::default()
-        };
-        let draw_tf = tf.pre_translate(30.0, 64.0).pre_scale(DESK_ZOOM, DESK_ZOOM);
-        pixmap.draw_pixmap(0, 0, native.as_ref(), &paint, draw_tf, None);
+        let pixmap = blit_desk_native(
+            &mut self.desk_canvas,
+            w,
+            h,
+            native,
+            pixel_scale,
+            DESK_ZOOM,
+            tiny_skia::FilterQuality::Nearest,
+        )?;
 
         if draw_cat {
             if opts.show_key_popups {
@@ -993,12 +1153,11 @@ impl Renderer {
                 };
 
                 let cell_pm: &mut Pixmap = if s > 1 {
-                    acquire_canvas(&mut self.roam_pack_hd, cw, ch)?
+                    acquire_canvas_keep(&mut self.roam_pack_hd, cw, ch)?
                 } else {
-                    self.roam_cell.data_mut().fill(0);
                     &mut self.roam_cell
                 };
-                composite_premul_cell_onto(
+                if !copy_premul_cell_onto(
                     cell_pm,
                     &roam_layer.premul_rgba,
                     roam_layer.width,
@@ -1006,11 +1165,9 @@ impl Renderer {
                     row,
                     cw,
                     ch,
-                    0,
-                    0,
-                    false,
-                    None,
-                );
+                ) {
+                    cell_pm.data_mut().fill(0);
+                }
                 for acc in &pack.roam_accessories {
                     composite_pack_accessory(
                         cell_pm,
