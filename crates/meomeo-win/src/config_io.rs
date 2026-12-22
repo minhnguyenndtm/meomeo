@@ -527,6 +527,82 @@ pub fn create_frame_pack(paths: &DataPaths, raw_name: &str) -> Result<FramePackM
     Ok(manifest)
 }
 
+pub fn rename_frame_pack(
+    paths: &DataPaths,
+    pack_id: &str,
+    raw_new_name: &str,
+) -> Result<FramePackManifest, String> {
+    let dir = pack_dir_safe(paths, pack_id)?;
+    let mut manifest = load_pack_manifest(&dir, pack_id).ok_or("frame pack not found")?;
+    let existing = list_frame_packs(paths);
+    let other_ids: Vec<String> = existing
+        .iter()
+        .filter(|m| m.id != pack_id)
+        .map(|m| m.id.clone())
+        .collect();
+    let other_names: Vec<String> = existing
+        .iter()
+        .filter(|m| m.id != pack_id)
+        .map(|m| m.name.clone())
+        .collect();
+    let (_, clean_name) = validate_and_slugify_pack_name(raw_new_name, &other_ids, &other_names)
+        .map_err(|e| format!("invalid frame pack name: {e:?}"))?;
+    // Keep pack_id stable so config.toml references and Windows directory handles stay intact.
+    manifest.name = clean_name;
+    save_pack_manifest(&dir, &manifest)?;
+    Ok(manifest)
+}
+
+pub fn duplicate_frame_pack(
+    paths: &DataPaths,
+    pack_id: &str,
+    raw_new_name: &str,
+) -> Result<FramePackManifest, String> {
+    let src_dir = pack_dir_safe(paths, pack_id)?;
+    let src_manifest = load_pack_manifest(&src_dir, pack_id).ok_or("frame pack not found")?;
+    let existing = list_frame_packs(paths);
+    let ids: Vec<String> = existing.iter().map(|m| m.id.clone()).collect();
+    let names: Vec<String> = existing.iter().map(|m| m.name.clone()).collect();
+    let (new_id, clean_name) = validate_and_slugify_pack_name(raw_new_name, &ids, &names)
+        .map_err(|e| format!("invalid frame pack name: {e:?}"))?;
+    let dst_dir = pack_dir_safe(paths, &new_id)?;
+    if dst_dir.exists() {
+        return Err("frame pack directory already exists".to_string());
+    }
+    let tmp_dir = frame_packs_dir(paths).join(format!("_dup_{new_id}.tmp"));
+    if tmp_dir.exists() {
+        let _ = fs::remove_dir_all(&tmp_dir);
+    }
+    let res = (|| -> Result<FramePackManifest, String> {
+        fs::create_dir_all(&tmp_dir).map_err(|e| format!("create temp pack dir: {e}"))?;
+        let entries = fs::read_dir(&src_dir).map_err(|e| format!("read source pack dir: {e}"))?;
+        for entry in entries {
+            let entry = entry.map_err(|e| format!("read pack entry: {e}"))?;
+            let ft = entry
+                .file_type()
+                .map_err(|e| format!("stat pack entry: {e}"))?;
+            if !ft.is_file() {
+                continue;
+            }
+            let file_name = entry.file_name();
+            fs::copy(entry.path(), tmp_dir.join(file_name))
+                .map_err(|e| format!("copy pack file: {e}"))?;
+        }
+        let manifest = FramePackManifest {
+            id: new_id.clone(),
+            name: clean_name,
+            ..src_manifest
+        };
+        save_pack_manifest(&tmp_dir, &manifest)?;
+        fs::rename(&tmp_dir, &dst_dir).map_err(|e| format!("commit duplicated pack: {e}"))?;
+        Ok(manifest)
+    })();
+    if res.is_err() {
+        let _ = fs::remove_dir_all(&tmp_dir);
+    }
+    res
+}
+
 pub fn set_frame_pack_desk_smooth(
     paths: &DataPaths,
     pack_id: &str,

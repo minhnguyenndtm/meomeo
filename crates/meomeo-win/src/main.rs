@@ -70,11 +70,12 @@ mod win_app {
     use crate::chime::{play_chime_async, ChimeKind};
     use crate::config_io::{
         cleanup_old_exe, crash_log_path, create_frame_pack, create_skin_template, data_paths,
-        delete_custom_skin, delete_frame_pack, delete_pack_accessory, import_pack_accessory,
-        import_pack_sheet, import_pack_single_cell, init_data_paths, list_frame_packs,
-        load_config_with_status, load_custom_skins, load_frame_pack_assets, local_date_and_hour,
-        local_date_yyyy_mm_dd, open_skins_folder, save_config, save_custom_skin,
-        set_frame_pack_desk_smooth, set_launch_at_login, toggle_pack_accessory,
+        delete_custom_skin, delete_frame_pack, delete_pack_accessory, duplicate_frame_pack,
+        import_pack_accessory, import_pack_sheet, import_pack_single_cell, init_data_paths,
+        list_frame_packs, load_config_with_status, load_custom_skins, load_frame_pack_assets,
+        local_date_and_hour, local_date_yyyy_mm_dd, open_skins_folder, rename_frame_pack,
+        save_config, save_custom_skin, set_frame_pack_desk_smooth, set_launch_at_login,
+        toggle_pack_accessory,
     };
     use crate::display::compute_display_topology_hash;
     use crate::hotkeys;
@@ -1322,6 +1323,25 @@ mod win_app {
             }
             AppCommand::CreateFramePack(name) => {
                 if let Ok(created) = create_frame_pack(data_paths(), &name) {
+                    app.cfg.active_frame_pack = Some(created.id);
+                    let loaded = reload_frame_packs_in_app(app);
+                    eff.update_frame_pack = Some(loaded);
+                } else {
+                    eff.need_render = false;
+                    skip_save = true;
+                }
+            }
+            AppCommand::RenameFramePack(pack_id, new_name) => {
+                if rename_frame_pack(data_paths(), &pack_id, &new_name).is_ok() {
+                    let loaded = reload_frame_packs_in_app(app);
+                    eff.update_frame_pack = Some(loaded);
+                } else {
+                    eff.need_render = false;
+                    skip_save = true;
+                }
+            }
+            AppCommand::DuplicateFramePack(pack_id, new_name) => {
+                if let Ok(created) = duplicate_frame_pack(data_paths(), &pack_id, &new_name) {
                     app.cfg.active_frame_pack = Some(created.id);
                     let loaded = reload_frame_packs_in_app(app);
                     eff.update_frame_pack = Some(loaded);

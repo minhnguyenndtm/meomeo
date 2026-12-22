@@ -257,6 +257,8 @@ const ALL_KEYS: &[Key] = &[
     Key::SpecPoseTyping,
     Key::SpecPoseMusic,
     Key::SpecPoseRoam,
+    Key::PackRenameBtn,
+    Key::PackDuplicateBtn,
 ];
 
 /// Exhaustive mirror of the enum so the inventory above cannot silently drift.
@@ -511,6 +513,8 @@ fn key_name(key: Key) -> &'static str {
         Key::SpecPoseTyping => "SpecPoseTyping",
         Key::SpecPoseMusic => "SpecPoseMusic",
         Key::SpecPoseRoam => "SpecPoseRoam",
+        Key::PackRenameBtn => "PackRenameBtn",
+        Key::PackDuplicateBtn => "PackDuplicateBtn",
     }
 }
 

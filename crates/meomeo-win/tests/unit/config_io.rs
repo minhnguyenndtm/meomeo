@@ -662,3 +662,86 @@ fn export_frame_pack_templates_writes_decodable_pngs_with_expected_dims() {
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn rename_and_duplicate_frame_pack_are_atomic_and_validated() {
+    let uniq = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(204);
+    let dir = std::env::temp_dir().join(format!(
+        "meomeo_pack_rename_dup_{}_{uniq}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).expect("create temp dir");
+    let paths = resolve_data_paths_with(
+        false,
+        true,
+        true,
+        Some(dir.clone()),
+        PathBuf::from(r"C:\Unused"),
+    );
+
+    let src = create_frame_pack(&paths, "Alpha Pack").expect("create alpha");
+    let other = create_frame_pack(&paths, "Beta Pack").expect("create beta");
+    let w = DESK_CELL_W * DESK_PACK_COLS;
+    let h = DESK_CELL_H * DESK_PACK_ROWS;
+    let mut rgba = vec![0u8; (w * h * 4) as usize];
+    rgba[0..4].copy_from_slice(&[20, 180, 220, 255]);
+    let desk_png = encode_rgba_png(&rgba, w, h).expect("desk sheet png");
+    import_pack_sheet(&paths, &src.id, FramePackMode::Desk, &desk_png).expect("import desk");
+    let src_dir = frame_packs_dir(&paths).join(&src.id);
+    let src_desk_bytes = fs::read(src_dir.join("desk.png")).expect("read src desk");
+
+    // Rename keeps pack_id and desk.png intact, and allows case-only self-rename.
+    let renamed = rename_frame_pack(&paths, &src.id, "Alpha Renamed").expect("rename");
+    assert_eq!(renamed.id, src.id);
+    assert_eq!(renamed.name, "Alpha Renamed");
+    assert_eq!(
+        fs::read(src_dir.join("desk.png")).expect("desk after rename"),
+        src_desk_bytes
+    );
+    let recased = rename_frame_pack(&paths, &src.id, "ALPHA RENAMED").expect("case-only rename");
+    assert_eq!(recased.id, src.id);
+    assert_eq!(recased.name, "ALPHA RENAMED");
+
+    // Duplicate name, empty name, and path-traversal pack_id are rejected.
+    assert!(rename_frame_pack(&paths, &src.id, &other.name).is_err());
+    assert!(rename_frame_pack(&paths, &src.id, "   ").is_err());
+    assert!(rename_frame_pack(&paths, "../escape", "Safe Name").is_err());
+
+    // Duplicate creates an independent directory with copied desk.png and pack.toml.
+    let dup = duplicate_frame_pack(&paths, &src.id, "Alpha Copy").expect("duplicate");
+    assert_ne!(dup.id, src.id);
+    assert_eq!(dup.name, "Alpha Copy");
+    assert!(dup.has_desk);
+    let dup_dir = frame_packs_dir(&paths).join(&dup.id);
+    assert_eq!(
+        fs::read(dup_dir.join("desk.png")).expect("dup desk"),
+        src_desk_bytes
+    );
+    assert!(dup_dir.join("pack.toml").is_file());
+    fs::write(dup_dir.join("desk.png"), b"modified-copy").expect("mutate copy");
+    assert_eq!(
+        fs::read(src_dir.join("desk.png")).expect("src desk untouched"),
+        src_desk_bytes
+    );
+
+    // Collision is rejected and leaves no _dup_*.tmp directory behind.
+    assert!(duplicate_frame_pack(&paths, &src.id, "Alpha Copy").is_err());
+    assert!(duplicate_frame_pack(&paths, "../escape", "Bad Copy").is_err());
+    for entry in fs::read_dir(frame_packs_dir(&paths)).expect("list packs dir") {
+        let name = entry
+            .expect("entry")
+            .file_name()
+            .to_string_lossy()
+            .into_owned();
+        assert!(
+            !name.starts_with("_dup_") && !name.ends_with(".tmp"),
+            "leftover temp directory: {name}"
+        );
+    }
+
+    let _ = fs::remove_dir_all(&dir);
+}

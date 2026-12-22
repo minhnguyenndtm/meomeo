@@ -140,6 +140,8 @@ const ID_CB_PACK_ACC: i32 = 2253;
 const ID_BTN_PACK_DEL_ACC: i32 = 2254;
 const ID_CHK_PACK_SMOOTH: i32 = 2255;
 const ID_ED_PACK_GUIDE: i32 = 2256;
+const ID_BTN_PACK_RENAME: i32 = 2257;
+const ID_BTN_PACK_DUPLICATE: i32 = 2258;
 const ID_CHK_PACK_ACC_BASE: i32 = 2260;
 const ID_BTN_SPEC_POSE_BASE: i32 = 2270;
 
@@ -275,6 +277,8 @@ struct SettingsControls {
     ed_pack_name: HWND,
     btn_pack_create: HWND,
     btn_pack_reload: HWND,
+    btn_pack_rename: HWND,
+    btn_pack_duplicate: HWND,
     lbl_pack_hint: HWND,
     btn_pack_mode_desk: HWND,
     btn_pack_mode_roam: HWND,
@@ -1710,6 +1714,108 @@ unsafe extern "system" fn settings_wnd_proc(
                             None
                         }
                         None => None,
+                    }
+                }
+                (ID_BTN_PACK_RENAME, BN_CLICKED) => {
+                    if IsWindowEnabled(c.btn_pack_rename).as_bool() {
+                        let mut buf = [0u16; 96];
+                        let len = GetWindowTextW(c.ed_pack_name, &mut buf).max(0) as usize;
+                        let raw_name = String::from_utf16_lossy(&buf[..len]);
+                        let check = SETTINGS.with(|cell| {
+                            cell.try_borrow().ok().and_then(|g| {
+                                let s = g.as_ref()?;
+                                let pack_id = s.cfg.active_frame_pack.clone()?;
+                                let other_ids: Vec<String> = s
+                                    .frame_packs
+                                    .iter()
+                                    .filter(|p| p.id != pack_id)
+                                    .map(|p| p.id.clone())
+                                    .collect();
+                                let other_names: Vec<String> = s
+                                    .frame_packs
+                                    .iter()
+                                    .filter(|p| p.id != pack_id)
+                                    .map(|p| p.name.clone())
+                                    .collect();
+                                Some((
+                                    pack_id,
+                                    validate_and_slugify_pack_name(
+                                        &raw_name,
+                                        &other_ids,
+                                        &other_names,
+                                    ),
+                                    s.cfg.lang,
+                                ))
+                            })
+                        });
+                        match check {
+                            Some((pack_id, Ok((_, clean_name)), _)) => {
+                                set_text(c.ed_pack_name, "");
+                                Some(AppCommand::RenameFramePack(pack_id, clean_name))
+                            }
+                            Some((_, Err(err), lang)) => {
+                                let err_key = skin_name_error_to_key(err);
+                                SETTINGS.with(|cell| {
+                                    if let Ok(mut g) = cell.try_borrow_mut() {
+                                        if let Some(s) = g.as_mut() {
+                                            s.pack_status_key = Some((err_key, true));
+                                        }
+                                    }
+                                });
+                                set_text(c.lbl_pack_hint, t(lang, err_key));
+                                let _ = InvalidateRect(c.lbl_pack_hint, None, true);
+                                let _ = SetFocus(c.ed_pack_name);
+                                None
+                            }
+                            None => None,
+                        }
+                    } else {
+                        None
+                    }
+                }
+                (ID_BTN_PACK_DUPLICATE, BN_CLICKED) => {
+                    if IsWindowEnabled(c.btn_pack_duplicate).as_bool() {
+                        let mut buf = [0u16; 96];
+                        let len = GetWindowTextW(c.ed_pack_name, &mut buf).max(0) as usize;
+                        let raw_name = String::from_utf16_lossy(&buf[..len]);
+                        let check = SETTINGS.with(|cell| {
+                            cell.try_borrow().ok().and_then(|g| {
+                                let s = g.as_ref()?;
+                                let pack_id = s.cfg.active_frame_pack.clone()?;
+                                let ids: Vec<String> =
+                                    s.frame_packs.iter().map(|p| p.id.clone()).collect();
+                                let names: Vec<String> =
+                                    s.frame_packs.iter().map(|p| p.name.clone()).collect();
+                                Some((
+                                    pack_id,
+                                    validate_and_slugify_pack_name(&raw_name, &ids, &names),
+                                    s.cfg.lang,
+                                ))
+                            })
+                        });
+                        match check {
+                            Some((pack_id, Ok((_, clean_name)), _)) => {
+                                set_text(c.ed_pack_name, "");
+                                Some(AppCommand::DuplicateFramePack(pack_id, clean_name))
+                            }
+                            Some((_, Err(err), lang)) => {
+                                let err_key = skin_name_error_to_key(err);
+                                SETTINGS.with(|cell| {
+                                    if let Ok(mut g) = cell.try_borrow_mut() {
+                                        if let Some(s) = g.as_mut() {
+                                            s.pack_status_key = Some((err_key, true));
+                                        }
+                                    }
+                                });
+                                set_text(c.lbl_pack_hint, t(lang, err_key));
+                                let _ = InvalidateRect(c.lbl_pack_hint, None, true);
+                                let _ = SetFocus(c.ed_pack_name);
+                                None
+                            }
+                            None => None,
+                        }
+                    } else {
+                        None
                     }
                 }
                 (ID_BTN_PACK_DELETE, BN_CLICKED) => {

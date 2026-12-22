@@ -259,6 +259,8 @@ pub enum Key {
     SpecPoseTyping,
     SpecPoseMusic,
     SpecPoseRoam,
+    PackRenameBtn,
+    PackDuplicateBtn,
 }
 
 pub fn weekday_short(lang: Lang, weekday_idx: u8) -> &'static str {
@@ -847,6 +849,10 @@ pub fn t(lang: Lang, key: Key) -> &'static str {
         (Lang::En, Key::SpecPoseMusic) => "Music",
         (Lang::Vi, Key::SpecPoseRoam) => "Dạo",
         (Lang::En, Key::SpecPoseRoam) => "Roam",
+        (Lang::Vi, Key::PackRenameBtn) => "Đổi tên",
+        (Lang::En, Key::PackRenameBtn) => "Rename",
+        (Lang::Vi, Key::PackDuplicateBtn) => "Nhân bản",
+        (Lang::En, Key::PackDuplicateBtn) => "Duplicate",
     }
 }
 

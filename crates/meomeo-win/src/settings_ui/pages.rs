@@ -37,27 +37,28 @@ use super::{
     ID_BTN_APP_SUB_PACK, ID_BTN_APP_SUB_SKIN, ID_BTN_CHECK_UPDATES, ID_BTN_CLOSE,
     ID_BTN_CREATE_TEMPLATE, ID_BTN_HK_CLR_BASE, ID_BTN_HK_REC_BASE, ID_BTN_HK_RESET,
     ID_BTN_OPEN_SKINS, ID_BTN_PACK_ADD_ACC, ID_BTN_PACK_CREATE, ID_BTN_PACK_DELETE,
-    ID_BTN_PACK_DEL_ACC, ID_BTN_PACK_GRID, ID_BTN_PACK_IMPORT_SHEET, ID_BTN_PACK_MODE_DESK,
-    ID_BTN_PACK_MODE_ROAM, ID_BTN_PACK_RELOAD, ID_BTN_PACK_TEMPLATE, ID_BTN_POMO_SKIP,
-    ID_BTN_POMO_START_PAUSE, ID_BTN_POMO_STOP, ID_BTN_RELOAD_SKINS, ID_BTN_SKIN_DELETE,
-    ID_BTN_SKIN_RESET, ID_BTN_SKIN_SAVE_NEW, ID_BTN_SPEC_POSE_BASE, ID_CB_ACCESSORY,
-    ID_CB_BEAT_SENS, ID_CB_IDLE, ID_CB_IDLE_MODE, ID_CB_KB_THEME, ID_CB_LANG, ID_CB_PACK_ACC,
-    ID_CB_PACK_SELECT, ID_CB_POMO_PRESET, ID_CB_PROP, ID_CB_RGB_LED, ID_CB_ROAM_ZONE, ID_CB_SKIN,
-    ID_CHK_AUTOHIDE, ID_CHK_AUTO_UPDATE, ID_CHK_BEAT_VISUALS, ID_CHK_CLICKTHROUGH,
-    ID_CHK_DAILY_RHYTHM, ID_CHK_DESK_FLIP, ID_CHK_GENTLE_NUDGE, ID_CHK_KEY_POPUPS,
-    ID_CHK_KPM_BADGE, ID_CHK_LAUNCH_LOGIN, ID_CHK_MUTE_ALL_SOUNDS, ID_CHK_PACK_ACC_BASE,
-    ID_CHK_PACK_SMOOTH, ID_CHK_PETTING, ID_CHK_PETTING_SOUND, ID_CHK_POMO_AUTOREPEAT,
-    ID_CHK_POMO_SOUND, ID_CHK_TURBO_TYPING, ID_CHK_WINDOW_PERCH, ID_ED_GENTLE_NUDGE_MINS,
-    ID_ED_PACK_GUIDE, ID_ED_PACK_NAME, ID_ED_POMO_FOCUS, ID_ED_POMO_LONG, ID_ED_POMO_SESSIONS,
-    ID_ED_POMO_SHORT, ID_ED_SKIN_NAME, ID_ED_TURBO_KPM, ID_NAV_BASE, ID_POMO_CHART,
-    ID_RAD_AUDIO_ANY, ID_RAD_AUDIO_MEDIA, ID_RAD_AUDIO_OFF, ID_SWATCH_BASE, ID_TB_OPACITY,
-    ID_TB_SCALE, ID_UD_GENTLE_NUDGE_MINS, ID_UD_POMO_FOCUS, ID_UD_POMO_LONG, ID_UD_POMO_SESSIONS,
-    ID_UD_POMO_SHORT, ID_UD_TURBO_KPM, PAGE_CLASS,
+    ID_BTN_PACK_DEL_ACC, ID_BTN_PACK_DUPLICATE, ID_BTN_PACK_GRID, ID_BTN_PACK_IMPORT_SHEET,
+    ID_BTN_PACK_MODE_DESK, ID_BTN_PACK_MODE_ROAM, ID_BTN_PACK_RELOAD, ID_BTN_PACK_RENAME,
+    ID_BTN_PACK_TEMPLATE, ID_BTN_POMO_SKIP, ID_BTN_POMO_START_PAUSE, ID_BTN_POMO_STOP,
+    ID_BTN_RELOAD_SKINS, ID_BTN_SKIN_DELETE, ID_BTN_SKIN_RESET, ID_BTN_SKIN_SAVE_NEW,
+    ID_BTN_SPEC_POSE_BASE, ID_CB_ACCESSORY, ID_CB_BEAT_SENS, ID_CB_IDLE, ID_CB_IDLE_MODE,
+    ID_CB_KB_THEME, ID_CB_LANG, ID_CB_PACK_ACC, ID_CB_PACK_SELECT, ID_CB_POMO_PRESET, ID_CB_PROP,
+    ID_CB_RGB_LED, ID_CB_ROAM_ZONE, ID_CB_SKIN, ID_CHK_AUTOHIDE, ID_CHK_AUTO_UPDATE,
+    ID_CHK_BEAT_VISUALS, ID_CHK_CLICKTHROUGH, ID_CHK_DAILY_RHYTHM, ID_CHK_DESK_FLIP,
+    ID_CHK_GENTLE_NUDGE, ID_CHK_KEY_POPUPS, ID_CHK_KPM_BADGE, ID_CHK_LAUNCH_LOGIN,
+    ID_CHK_MUTE_ALL_SOUNDS, ID_CHK_PACK_ACC_BASE, ID_CHK_PACK_SMOOTH, ID_CHK_PETTING,
+    ID_CHK_PETTING_SOUND, ID_CHK_POMO_AUTOREPEAT, ID_CHK_POMO_SOUND, ID_CHK_TURBO_TYPING,
+    ID_CHK_WINDOW_PERCH, ID_ED_GENTLE_NUDGE_MINS, ID_ED_PACK_GUIDE, ID_ED_PACK_NAME,
+    ID_ED_POMO_FOCUS, ID_ED_POMO_LONG, ID_ED_POMO_SESSIONS, ID_ED_POMO_SHORT, ID_ED_SKIN_NAME,
+    ID_ED_TURBO_KPM, ID_NAV_BASE, ID_POMO_CHART, ID_RAD_AUDIO_ANY, ID_RAD_AUDIO_MEDIA,
+    ID_RAD_AUDIO_OFF, ID_SWATCH_BASE, ID_TB_OPACITY, ID_TB_SCALE, ID_UD_GENTLE_NUDGE_MINS,
+    ID_UD_POMO_FOCUS, ID_UD_POMO_LONG, ID_UD_POMO_SESSIONS, ID_UD_POMO_SHORT, ID_UD_TURBO_KPM,
+    PAGE_CLASS,
 };
 
 pub(super) const PACK_VIEWPORT_Y_DIP: i32 = 40;
 pub(super) const PACK_VIEWPORT_H_DIP: i32 = 506;
-pub(super) const PACK_SUBTAB_CONTENT_H_DIP: i32 = 822;
+pub(super) const PACK_SUBTAB_CONTENT_H_DIP: i32 = 850;
 pub(super) const PACK_MAX_SCROLL_DIP: i32 = PACK_SUBTAB_CONTENT_H_DIP - PACK_VIEWPORT_H_DIP;
 use crate::tray::AppCommand;
 
@@ -1140,6 +1141,34 @@ pub(super) unsafe fn create_pages_and_controls(
         s(102),
         s(22),
     );
+    let btn_pack_rename = create_ctrl(
+        pack_viewport,
+        hinst,
+        theme.font_ui_bold,
+        w!("BUTTON"),
+        "",
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | WINDOW_STYLE(BS_OWNERDRAW as u32),
+        Default::default(),
+        ID_BTN_PACK_RENAME,
+        lbl_x,
+        s(84),
+        s(86),
+        s(22),
+    );
+    let btn_pack_duplicate = create_ctrl(
+        pack_viewport,
+        hinst,
+        theme.font_ui_bold,
+        w!("BUTTON"),
+        "",
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | WINDOW_STYLE(BS_OWNERDRAW as u32),
+        Default::default(),
+        ID_BTN_PACK_DUPLICATE,
+        lbl_x + s(92),
+        s(84),
+        s(86),
+        s(22),
+    );
     let lbl_pack_hint = create_ctrl(
         pack_viewport,
         hinst,
@@ -1150,12 +1179,12 @@ pub(super) unsafe fn create_pages_and_controls(
         Default::default(),
         0,
         lbl_x,
-        s(84),
+        s(112),
         pack_w,
         s(28),
     );
 
-    // Card B: FRAME GRID & IMPORT (y=130, h=282)
+    // Card B: FRAME GRID & IMPORT (y=158, h=282)
     let btn_pack_mode_desk = create_ctrl(
         pack_viewport,
         hinst,
@@ -1166,7 +1195,7 @@ pub(super) unsafe fn create_pages_and_controls(
         Default::default(),
         ID_BTN_PACK_MODE_DESK,
         lbl_x,
-        s(144),
+        s(172),
         s(84),
         s(22),
     );
@@ -1180,7 +1209,7 @@ pub(super) unsafe fn create_pages_and_controls(
         Default::default(),
         ID_BTN_PACK_MODE_ROAM,
         lbl_x + s(90),
-        s(144),
+        s(172),
         s(84),
         s(22),
     );
@@ -1194,7 +1223,7 @@ pub(super) unsafe fn create_pages_and_controls(
         Default::default(),
         ID_BTN_PACK_IMPORT_SHEET,
         lbl_x + s(182),
-        s(144),
+        s(172),
         s(192),
         s(22),
     );
@@ -1208,7 +1237,7 @@ pub(super) unsafe fn create_pages_and_controls(
         Default::default(),
         ID_CHK_PACK_SMOOTH,
         lbl_x,
-        s(170),
+        s(198),
         pack_w,
         s(20),
     );
@@ -1222,7 +1251,7 @@ pub(super) unsafe fn create_pages_and_controls(
         Default::default(),
         ID_BTN_PACK_GRID,
         lbl_x,
-        s(194),
+        s(222),
         pack_w,
         s(180),
     );
@@ -1236,12 +1265,12 @@ pub(super) unsafe fn create_pages_and_controls(
         Default::default(),
         0,
         lbl_x,
-        s(378),
+        s(406),
         pack_w,
         s(28),
     );
 
-    // Card C: CUSTOM ACCESSORIES (y=424, h=142)
+    // Card C: CUSTOM ACCESSORIES (y=452, h=142)
     let btn_pack_add_acc = create_ctrl(
         pack_viewport,
         hinst,
@@ -1252,7 +1281,7 @@ pub(super) unsafe fn create_pages_and_controls(
         Default::default(),
         ID_BTN_PACK_ADD_ACC,
         lbl_x,
-        s(438),
+        s(466),
         s(146),
         s(24),
     );
@@ -1266,7 +1295,7 @@ pub(super) unsafe fn create_pages_and_controls(
         Default::default(),
         ID_CB_PACK_ACC,
         lbl_x + s(152),
-        s(438),
+        s(466),
         s(150),
         cb_drop_h,
     );
@@ -1280,7 +1309,7 @@ pub(super) unsafe fn create_pages_and_controls(
         Default::default(),
         ID_BTN_PACK_DEL_ACC,
         lbl_x + s(308),
-        s(438),
+        s(466),
         s(66),
         s(24),
     );
@@ -1296,7 +1325,7 @@ pub(super) unsafe fn create_pages_and_controls(
             Default::default(),
             ID_CHK_PACK_ACC_BASE + i as i32,
             lbl_x,
-            s(468) + (i as i32) * s(22),
+            s(496) + (i as i32) * s(22),
             pack_w,
             s(21),
         );
@@ -1311,12 +1340,12 @@ pub(super) unsafe fn create_pages_and_controls(
         Default::default(),
         0,
         lbl_x,
-        s(474),
+        s(502),
         pack_w,
         s(18),
     );
 
-    // Card D: ART PROMPT & SPEC GUIDE (y=578, h=228)
+    // Card D: ART PROMPT & SPEC GUIDE (y=606, h=228)
     let ed_pack_guide = create_ctrl(
         pack_viewport,
         hinst,
@@ -1332,7 +1361,7 @@ pub(super) unsafe fn create_pages_and_controls(
         Default::default(),
         ID_ED_PACK_GUIDE,
         lbl_x,
-        s(594),
+        s(622),
         pack_w,
         s(198),
     );
@@ -1862,6 +1891,8 @@ pub(super) unsafe fn create_pages_and_controls(
         ed_pack_name,
         btn_pack_create,
         btn_pack_reload,
+        btn_pack_rename,
+        btn_pack_duplicate,
         lbl_pack_hint,
         btn_pack_mode_desk,
         btn_pack_mode_roam,
@@ -2009,6 +2040,8 @@ pub(super) unsafe fn create_pages_and_controls(
         (controls.ed_pack_name, false, None),
         (controls.btn_pack_create, false, None),
         (controls.btn_pack_reload, false, None),
+        (controls.btn_pack_rename, false, None),
+        (controls.btn_pack_duplicate, false, None),
         (controls.lbl_pack_hint, false, None),
         (controls.btn_pack_mode_desk, false, None),
         (controls.btn_pack_mode_roam, false, None),
@@ -2090,6 +2123,8 @@ pub(super) unsafe fn create_pages_and_controls(
             controls.ed_pack_name,
             controls.btn_pack_create,
             controls.btn_pack_reload,
+            controls.btn_pack_rename,
+            controls.btn_pack_duplicate,
             controls.lbl_pack_hint,
             controls.btn_pack_mode_desk,
             controls.btn_pack_mode_roam,
@@ -2439,6 +2474,8 @@ pub(super) unsafe fn sync_pages_from_snapshot(
     set_text(c.btn_pack_template, t(lang, Key::PackExportTemplateBtn));
     set_text(c.btn_pack_create, t(lang, Key::PackCreateBtn));
     set_text(c.btn_pack_reload, t(lang, Key::PackReloadBtn));
+    set_text(c.btn_pack_rename, t(lang, Key::PackRenameBtn));
+    set_text(c.btn_pack_duplicate, t(lang, Key::PackDuplicateBtn));
     let pack_hint_txt = pack_status_key.map(|(k, _)| t(lang, k)).unwrap_or_else(|| {
         if cfg.active_frame_pack.is_none() {
             t(lang, Key::PackNoPackSelected)
@@ -2641,6 +2678,8 @@ pub(super) unsafe fn sync_pages_from_snapshot(
         c.btn_pack_template,
         c.btn_pack_create,
         c.btn_pack_reload,
+        c.btn_pack_rename,
+        c.btn_pack_duplicate,
         c.btn_pack_mode_desk,
         c.btn_pack_mode_roam,
         c.btn_pack_import_sheet,
@@ -2995,7 +3034,7 @@ pub(super) unsafe fn paint_page(hwnd: HWND, hdc: HDC) {
                 mem_dc,
                 dpi,
                 theme,
-                mk_pack_rc(14, 104),
+                mk_pack_rc(14, 132),
                 t(lang, Key::PackCardPacks),
                 theme.br_amber,
                 COL_INK,
@@ -3004,7 +3043,7 @@ pub(super) unsafe fn paint_page(hwnd: HWND, hdc: HDC) {
                 mem_dc,
                 dpi,
                 theme,
-                mk_pack_rc(130, 282),
+                mk_pack_rc(158, 282),
                 t(lang, Key::PackCardGrid),
                 theme.br_tag_mint,
                 COL_INK,
@@ -3013,7 +3052,7 @@ pub(super) unsafe fn paint_page(hwnd: HWND, hdc: HDC) {
                 mem_dc,
                 dpi,
                 theme,
-                mk_pack_rc(424, 142),
+                mk_pack_rc(452, 142),
                 t(lang, Key::PackCardAccessories),
                 theme.br_green,
                 COL_WHITE,
@@ -3022,7 +3061,7 @@ pub(super) unsafe fn paint_page(hwnd: HWND, hdc: HDC) {
                 mem_dc,
                 dpi,
                 theme,
-                mk_pack_rc(578, 228),
+                mk_pack_rc(606, 228),
                 t(lang, Key::PackCardGuide),
                 theme.br_amber,
                 COL_INK,

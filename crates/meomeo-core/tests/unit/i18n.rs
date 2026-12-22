@@ -109,6 +109,8 @@ fn settings_and_notification_i18n_keys_are_non_empty() {
         Key::SpecPoseTyping,
         Key::SpecPoseMusic,
         Key::SpecPoseRoam,
+        Key::PackRenameBtn,
+        Key::PackDuplicateBtn,
     ];
     for key in keys {
         assert!(!t(Lang::Vi, key).is_empty(), "empty Vi for {key:?}");
