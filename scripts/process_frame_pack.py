@@ -1,28 +1,20 @@
 import argparse
 import logging
-sys
+import sys
 from pathlib import Path
 from PIL import Image
 
-# Setup logging
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s [%(levelname)s] %(message)s",
-    handlers=[
-        logging.FileHandler("process_frame_pack.log"),
-        logging.StreamHandler(),
-    ],
-)
 logger = logging.getLogger(__name__)
 
-def process_image(input_path: Path, output_dir: Path, chroma_key: tuple[int, int, int]):
+
+def process_image(input_path: Path, output_dir: Path, chroma_key: tuple[int, int, int] | None):
     try:
         image = Image.open(input_path)
         if image.mode != "RGBA":
             image = image.convert("RGBA")
     except Exception as e:
         logger.error(f"Error opening image: {e}")
-        sys.exit(1)
+        raise OSError(f"Error opening image: {e}") from e
 
     # Chroma key removal
     if chroma_key:
@@ -70,34 +62,67 @@ def process_image(input_path: Path, output_dir: Path, chroma_key: tuple[int, int
 
     return image
 
-def generate_exports(image: Image.Image, output_dir: Path, scales: list[int]):
-    base_name = Path(image.filename).stem
+
+def generate_exports(
+    image: Image.Image,
+    output_dir: Path,
+    scales: list[int],
+    base_name: str | None = None,
+):
+    if base_name is None:
+        base_name = Path(getattr(image, "filename", "") or "frame_pack").stem
     for scale in scales:
         scaled = image.resize(
             (int(image.width * scale), int(image.height * scale)),
-            Image.Resampling.NEAREST
+            Image.Resampling.NEAREST,
         )
         scaled_path = output_dir / f"processed_{scale}x_{base_name}.png"
         scaled.save(scaled_path)
         logger.info(f"Generated {scale}x export: {scaled_path}")
 
-def qa_report(image: Image.Image):
-    blank_count = sum(1 for pixel in image.getdata() if pixel[3] == 0)
-    blank_ratio = blank_count / len(image.getdata())
 
-    ghost_alpha_count = sum(1 for pixel in image.getdata() if 1 <= pixel[3] < 16)
+def qa_report(image: Image.Image) -> dict:
+    pixels = list(image.getdata())
+    total_pixels = len(pixels)
 
-    max_channel = max(pixel[0] for pixel in image.getdata())
-    clipping_found = max_channel > 255
+    if total_pixels == 0:
+        blank_ratio = 0.0
+        ghost_alpha_count = 0
+        clipping_found = False
+        drag_anchor_count = 0
+    else:
+        blank_count = sum(1 for pixel in pixels if pixel[3] == 0)
+        blank_ratio = blank_count / total_pixels
+        ghost_alpha_count = sum(1 for pixel in pixels if 1 <= pixel[3] < 16)
+        max_channel = max(pixel[0] for pixel in pixels)
+        clipping_found = max_channel > 255
+        drag_anchor_count = sum(1 for pixel in pixels if pixel[:3] == (255, 0, 255))
 
-    drag_anchor_count = sum(1 for pixel in image.getdata() if pixel[:3] == (255, 0, 255))
+    report = {
+        "blank_ratio": blank_ratio,
+        "ghost_alpha_count": ghost_alpha_count,
+        "clipping_found": clipping_found,
+        "drag_anchor_count": drag_anchor_count,
+        "width": image.width,
+        "height": image.height,
+    }
 
     logger.info(f"QA Report - Blank Ratio: {blank_ratio:.2%}")
     logger.info(f"QA Report - Ghost Alpha: {ghost_alpha_count} pixels")
     logger.info(f"QA Report - Clipping Detected: {clipping_found}")
     logger.info(f"QA Report - DRAG Anchors: {drag_anchor_count}")
+    logger.info(f"QA Report - Size: {image.width}x{image.height}")
+
+    return report
+
 
 def main():
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s [%(levelname)s] %(message)s",
+        handlers=[logging.StreamHandler()],
+    )
+
     parser = argparse.ArgumentParser(description="Frame Pack Processor")
     parser.add_argument("--in", dest="input", type=Path, required=True, help="Input PNG")
     parser.add_argument("--out", dest="output", type=Path, required=True, help="Output directory")
@@ -106,16 +131,19 @@ def main():
                         type=int,
                         metavar=("R", "G", "B"),
                         help="Chroma key lower bounds (RGB)")
-    parser.add_argument("--1x", action="store_true", help="Export 1x")
-    parser.add_argument("--2x", action="store_true", help="Export 2x")
-    parser.add_argument("--4x", action="store_true", help="Export 4x")
+    parser.add_argument("--1x", dest="scale_1x", action="store_true", help="Export 1x")
+    parser.add_argument("--2x", dest="scale_2x", action="store_true", help="Export 2x")
+    parser.add_argument("--4x", dest="scale_4x", action="store_true", help="Export 4x")
     parser.add_argument("--qa", action="store_true", help="Generate QA report")
     args = parser.parse_args()
 
     output_dir = args.output
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    processed_image = process_image(args.input, output_dir, args.chroma_key)
+    try:
+        processed_image = process_image(args.input, output_dir, args.chroma_key)
+    except OSError:
+        sys.exit(1)
 
     # Save main processed image
     processed_path = output_dir / f"processed_{args.input.stem}.png"
@@ -124,18 +152,19 @@ def main():
 
     # Generate scaled exports
     scales = []
-    if args.lax:
+    if args.scale_1x:
         scales.append(1)
-    if args.2x:
+    if args.scale_2x:
         scales.append(2)
-    if args.4x:
+    if args.scale_4x:
         scales.append(4)
     if scales:
-        generate_exports(processed_image, output_dir, scales)
+        generate_exports(processed_image, output_dir, scales, base_name=args.input.stem)
 
     # QA Report
     if args.qa:
         qa_report(processed_image)
+
 
 if __name__ == "__main__":
     main()
