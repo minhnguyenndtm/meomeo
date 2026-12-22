@@ -110,13 +110,6 @@ mod win_app {
                 .location()
                 .map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column()))
                 .unwrap_or_else(|| "unknown".to_string());
-            let msg = if let Some(s) = info.payload().downcast_ref::<&str>() {
-                *s
-            } else if let Some(s) = info.payload().downcast_ref::<String>() {
-                s.as_str()
-            } else {
-                "<non-string panic>"
-            };
             let path = crash_log_path();
             if let Some(parent) = path.parent() {
                 let _ = create_dir_all(parent);
@@ -124,8 +117,8 @@ mod win_app {
             if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(&path) {
                 let _ = writeln!(
                     file,
-                    "[unix={ts}] [v{}] panic at {loc}: {msg}",
-                    env!("CARGO_PKG_VERSION")
+                    "{}",
+                    crate::format_crash_log_line(ts, env!("CARGO_PKG_VERSION"), &loc)
                 );
             }
         }));
@@ -813,7 +806,17 @@ mod win_app {
         }
     }
 
+    struct PendingPresent {
+        hwnd: HWND,
+        surface: LayeredSurface,
+        size: (i32, i32),
+        pos: (i32, i32),
+        alpha: u8,
+    }
+
     unsafe fn apply_render_batch(batch: RenderBatch) {
+        let mut desk_pending: Option<PendingPresent> = None;
+        let mut roam_pending: Option<PendingPresent> = None;
         RENDER_CTX.with(|cell| {
             let Ok(mut guard) = cell.try_borrow_mut() else {
                 return;
@@ -835,9 +838,21 @@ mod win_app {
                         job.pscale,
                         &job.opts,
                     ) {
-                        ctx.desk_surface
-                            .present(batch.desk_hwnd, pm, Some(job.pos), batch.alpha);
-                        ctx.last_desk_key = Some(job.key);
+                        // Take the surface out so no RENDER_CTX borrow is held
+                        // across the synchronous UpdateLayeredWindow call.
+                        let mut surf = std::mem::take(&mut ctx.desk_surface);
+                        if let Some(size) = surf.prepare_pixmap(batch.desk_hwnd, pm) {
+                            ctx.last_desk_key = Some(job.key);
+                            desk_pending = Some(PendingPresent {
+                                hwnd: batch.desk_hwnd,
+                                surface: surf,
+                                size,
+                                pos: job.pos,
+                                alpha: batch.alpha,
+                            });
+                        } else {
+                            ctx.desk_surface = surf;
+                        }
                     }
                 }
             }
@@ -854,15 +869,48 @@ mod win_app {
                         job.bubble_phase,
                         job.pscale,
                     ) {
-                        ctx.roam_surface
-                            .present(batch.roam_hwnd, pm, Some(job.pos), batch.alpha);
-                        ctx.last_roam_key = Some(job.key);
+                        let mut surf = std::mem::take(&mut ctx.roam_surface);
+                        if let Some(size) = surf.prepare_pixmap(batch.roam_hwnd, pm) {
+                            ctx.last_roam_key = Some(job.key);
+                            roam_pending = Some(PendingPresent {
+                                hwnd: batch.roam_hwnd,
+                                surface: surf,
+                                size,
+                                pos: job.pos,
+                                alpha: batch.alpha,
+                            });
+                        } else {
+                            ctx.roam_surface = surf;
+                        }
                     }
                 }
             } else if batch.roam_show == Some(false) {
                 ctx.last_roam_key = None;
             }
         });
+
+        // Commit outside the borrow; a re-entrant frame may have replaced the
+        // context, so only refill a slot that is still empty.
+        for (desk, pending) in [(true, desk_pending), (false, roam_pending)] {
+            let Some(mut p) = pending else { continue };
+            p.surface
+                .commit_present(p.hwnd, p.size, Some(p.pos), p.alpha);
+            let surface = std::mem::take(&mut p.surface);
+            RENDER_CTX.with(|cell| {
+                if let Ok(mut guard) = cell.try_borrow_mut() {
+                    if let Some(ctx) = guard.as_mut() {
+                        let slot = if desk {
+                            &mut ctx.desk_surface
+                        } else {
+                            &mut ctx.roam_surface
+                        };
+                        if !slot.is_allocated() {
+                            *slot = surface;
+                        }
+                    }
+                }
+            });
+        }
 
         if let Some(show) = batch.desk_show {
             if !batch.desk_hwnd.0.is_null() && IsWindow(batch.desk_hwnd).as_bool() {
@@ -2641,6 +2689,12 @@ pub(crate) fn should_sync_settings_on_pomo_event(ev: meomeo_core::PomodoroEvent)
         meomeo_core::PomodoroEvent::FocusComplete { .. }
             | meomeo_core::PomodoroEvent::BreakComplete { .. }
     )
+}
+
+/// One crash.log line. The panic message is redacted on purpose: payloads can
+/// embed user input, so only timestamp, version and location are kept.
+pub(crate) fn format_crash_log_line(ts: u64, version: &str, loc: &str) -> String {
+    format!("[unix={ts}] [v{version}] panic at {loc}: <redacted>")
 }
 
 pub(crate) fn compute_desired_timer_ms(

@@ -2265,11 +2265,11 @@ unsafe extern "system" fn settings_wnd_proc(
             LRESULT(0)
         }
         WM_NCDESTROY => {
-            let taken = SETTINGS.with(|cell| {
-                let mut guard = cell.borrow_mut();
-                guard
+            let taken = SETTINGS.with(|cell| match cell.try_borrow_mut() {
+                Ok(mut guard) => guard
                     .take()
-                    .map(|s| (s.theme, s.recording_action.is_some(), s.on_command))
+                    .map(|s| (s.theme, s.recording_action.is_some(), s.on_command)),
+                Err(_) => None,
             });
             if let Some((theme, was_recording, on_command)) = taken {
                 if was_recording {

@@ -54,3 +54,14 @@ fn test_sync_settings_on_pomodoro_phase_complete_events() {
         }
     ));
 }
+
+#[test]
+fn test_crash_log_line_redacts_panic_payload() {
+    assert_eq!(
+        super::format_crash_log_line(123, "1.2.0", "foo.rs:1:2"),
+        "[unix=123] [v1.2.0] panic at foo.rs:1:2: <redacted>"
+    );
+    // The panic message must never reach crash.log, only the location.
+    let source = include_str!("../../src/main.rs");
+    assert!(!source.contains("info.payload()"));
+}

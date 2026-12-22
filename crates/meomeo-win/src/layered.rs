@@ -129,36 +129,51 @@ impl LayeredSurface {
         true
     }
 
-    pub unsafe fn present(
+    pub(crate) fn is_allocated(&self) -> bool {
+        !self.mem_dc.is_invalid() && !self.bitmap.0.is_null() && !self.bits.is_null()
+    }
+
+    /// Copies `pixmap` into the cached DIB and returns its size on success.
+    /// Split from `commit_present` so callers can drop their state borrow
+    /// across the synchronous `UpdateLayeredWindow` call.
+    pub(crate) unsafe fn prepare_pixmap(
         &mut self,
         hwnd: HWND,
         pixmap: &Pixmap,
-        dst_pos: Option<(i32, i32)>,
-        alpha: u8,
-    ) {
+    ) -> Option<(i32, i32)> {
         if hwnd.0.is_null() || !IsWindow(hwnd).as_bool() {
-            return;
+            return None;
         }
         let w = pixmap.width() as i32;
         let h = pixmap.height() as i32;
         if w <= 0 || h <= 0 {
-            return;
+            return None;
         }
-        let Some(byte_len) = (w as usize)
-            .checked_mul(h as usize)
-            .and_then(|n| n.checked_mul(4))
-        else {
-            return;
-        };
+        let byte_len = (w as usize).checked_mul(h as usize)?.checked_mul(4)?;
         if pixmap.data().len() < byte_len || !self.ensure_size(w, h) {
-            return;
+            return None;
         }
 
         let dst_slice = std::slice::from_raw_parts_mut(self.bits, byte_len);
         rgba_to_bgra(pixmap.data(), dst_slice);
+        Some((w, h))
+    }
 
+    pub(crate) unsafe fn commit_present(
+        &self,
+        hwnd: HWND,
+        size: (i32, i32),
+        dst_pos: Option<(i32, i32)>,
+        alpha: u8,
+    ) {
+        if hwnd.0.is_null() || !IsWindow(hwnd).as_bool() || !self.is_allocated() {
+            return;
+        }
         let src_pt = POINT { x: 0, y: 0 };
-        let dst_size = SIZE { cx: w, cy: h };
+        let dst_size = SIZE {
+            cx: size.0,
+            cy: size.1,
+        };
         let ppt_dst = dst_pos.map(|(x, y)| POINT { x, y });
         let blend = BLENDFUNCTION {
             BlendOp: AC_SRC_OVER as u8,
@@ -178,6 +193,19 @@ impl LayeredSurface {
             Some(&blend),
             ULW_ALPHA,
         );
+    }
+
+    pub unsafe fn present(
+        &mut self,
+        hwnd: HWND,
+        pixmap: &Pixmap,
+        dst_pos: Option<(i32, i32)>,
+        alpha: u8,
+    ) {
+        let Some(size) = self.prepare_pixmap(hwnd, pixmap) else {
+            return;
+        };
+        self.commit_present(hwnd, size, dst_pos, alpha);
     }
 }
 
