@@ -1,3 +1,7 @@
+mod audio;
+
+use self::audio::{create_audio_controls, paint_audio_page, sync_audio_page, AudioPageHwnds};
+
 use meomeo_core::{
     build_pomodoro_7day_bars, format_streak, frame_pack_prompt_spec, t, AudioSyncMode,
     BeatSensitivity, DeskIdleMode, DeskProp, FramePackMode, HeadAccessory, HotkeyAction, Key,
@@ -1367,107 +1371,16 @@ pub(super) unsafe fn create_pages_and_controls(
     );
 
     // --- Page 2: Audio Sync ---
-    let p2 = pages[2];
-    // Card 1: SYNC MODE (y=14, h=136)
-    let rad_audio_off = create_ctrl(
-        p2,
-        hinst,
-        font_ui,
-        w!("BUTTON"),
-        "",
-        WS_CHILD | WS_VISIBLE | WS_TABSTOP | WINDOW_STYLE(BS_OWNERDRAW as u32),
-        Default::default(),
-        ID_RAD_AUDIO_OFF,
-        lbl_x,
-        s(32),
-        full_chk_w,
-        s(30),
-    );
-    let rad_audio_media = create_ctrl(
-        p2,
-        hinst,
-        font_ui,
-        w!("BUTTON"),
-        "",
-        WS_CHILD | WS_VISIBLE | WS_TABSTOP | WINDOW_STYLE(BS_OWNERDRAW as u32),
-        Default::default(),
-        ID_RAD_AUDIO_MEDIA,
-        lbl_x,
-        s(68),
-        full_chk_w,
-        s(30),
-    );
-    let rad_audio_any = create_ctrl(
-        p2,
-        hinst,
-        font_ui,
-        w!("BUTTON"),
-        "",
-        WS_CHILD | WS_VISIBLE | WS_TABSTOP | WINDOW_STYLE(BS_OWNERDRAW as u32),
-        Default::default(),
-        ID_RAD_AUDIO_ANY,
-        lbl_x,
-        s(104),
-        full_chk_w,
-        s(30),
-    );
-
-    // Card 2: BEAT & SOUND (y=164, h=150)
-    let chk_beat_visuals = create_ctrl(
-        p2,
-        hinst,
-        font_ui,
-        w!("BUTTON"),
-        "",
-        WS_CHILD | WS_VISIBLE | WS_TABSTOP | WINDOW_STYLE(BS_OWNERDRAW as u32),
-        Default::default(),
-        ID_CHK_BEAT_VISUALS,
-        lbl_x,
-        s(182),
-        full_chk_w,
-        s(24),
-    );
-    let lbl_beat_sens = create_ctrl(
-        p2,
-        hinst,
-        font_ui,
-        w!("STATIC"),
-        "",
-        WS_CHILD | WS_VISIBLE,
-        Default::default(),
-        0,
-        lbl_x,
-        s(219),
-        lbl_w,
-        s(18),
-    );
-    let cb_beat_sens = create_ctrl(
-        p2,
-        hinst,
-        font_ui,
-        w!("COMBOBOX"),
-        "",
-        WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL | WINDOW_STYLE(CBS_DROPDOWNLIST as u32),
-        Default::default(),
-        ID_CB_BEAT_SENS,
-        ctrl_x,
-        s(216),
-        ctrl_w,
-        cb_drop_h,
-    );
-    let chk_mute_all_sounds = create_ctrl(
-        p2,
-        hinst,
-        font_ui,
-        w!("BUTTON"),
-        "",
-        WS_CHILD | WS_VISIBLE | WS_TABSTOP | WINDOW_STYLE(BS_OWNERDRAW as u32),
-        Default::default(),
-        ID_CHK_MUTE_ALL_SOUNDS,
-        lbl_x,
-        s(262),
-        full_chk_w,
-        s(28),
+    let AudioPageHwnds {
+        rad_audio_off,
+        rad_audio_media,
+        rad_audio_any,
+        chk_beat_visuals,
+        lbl_beat_sens,
+        cb_beat_sens,
+        chk_mute_all_sounds,
+    } = create_audio_controls(
+        pages[2], hinst, font_ui, real_dpi, lbl_x, lbl_w, ctrl_x, ctrl_w, full_chk_w, cb_drop_h,
     );
 
     // --- Page 3: Pomodoro ---
@@ -2525,26 +2438,7 @@ pub(super) unsafe fn sync_pages_from_snapshot(
     populate_combo(c.cb_pack_acc, &acc_names, cur_acc_sel);
 
     // Page 2 — Audio Sync
-    set_text(c.rad_audio_off, t(lang, Key::AudioSyncOff));
-    set_text(c.rad_audio_media, t(lang, Key::AudioSyncMediaOnly));
-    set_text(c.rad_audio_any, t(lang, Key::AudioSyncAnyAudio));
-    set_text(c.chk_beat_visuals, t(lang, Key::AudioReactiveVisuals));
-    set_text(c.lbl_beat_sens, t(lang, Key::BeatSensitivity));
-    let sens_sel = match cfg.audio_beat_sensitivity {
-        BeatSensitivity::Low => 0,
-        BeatSensitivity::Normal => 1,
-        BeatSensitivity::High => 2,
-    };
-    populate_combo(
-        c.cb_beat_sens,
-        &[
-            t(lang, Key::BeatSensitivityLow),
-            t(lang, Key::BeatSensitivityNormal),
-            t(lang, Key::BeatSensitivityHigh),
-        ],
-        sens_sel,
-    );
-    set_text(c.chk_mute_all_sounds, t(lang, Key::MuteAllSounds));
+    sync_audio_page(c, snap);
 
     // Page 3 — Pomodoro
     set_text(c.lbl_pomo_preset, t(lang, Key::PomodoroPreset));
@@ -3145,27 +3039,7 @@ pub(super) unsafe fn paint_page(hwnd: HWND, hdc: HDC) {
                         frame_child_control(mem_dc, hwnd, c.ed_skin_name, dpi, theme, 0);
                     }
                 }
-                2 => {
-                    draw_card_with_tab(
-                        mem_dc,
-                        dpi,
-                        theme,
-                        mk_rc(14, 136),
-                        t(lang, Key::SettingsCardSyncMode),
-                        theme.br_amber,
-                        COL_INK,
-                    );
-                    draw_card_with_tab(
-                        mem_dc,
-                        dpi,
-                        theme,
-                        mk_rc(164, 150),
-                        t(lang, Key::SettingsCardBeatSound),
-                        theme.br_tag_mint,
-                        COL_INK,
-                    );
-                    frame_child_control(mem_dc, hwnd, c.cb_beat_sens, dpi, theme, 0);
-                }
+                2 => paint_audio_page(mem_dc, hwnd, dpi, theme, lang, &mk_rc, &c),
                 3 => {
                     draw_card_with_tab(
                         mem_dc,
