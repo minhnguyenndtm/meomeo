@@ -731,6 +731,7 @@ fn test_settings_frame_pack_subtab_bounds_and_zero_gdi_leak() {
             desk_accessories: vec![],
             roam_accessories: vec![],
             state_hash: 42,
+            source_scale: 1,
         });
         sync_from_snapshot(&snap);
         pump_test_msgs();

@@ -36,6 +36,47 @@ pub struct LoadedFramePack {
     pub desk_accessories: Vec<LoadedFrameLayer>,
     pub roam_accessories: Vec<LoadedFrameLayer>,
     pub state_hash: u64,
+    pub source_scale: u8,
+}
+
+/// Returns `4` or `2` when sheet dimensions match an exact HiDPI multiple of the 1x grid, else `1`.
+pub fn detect_pack_source_scale(
+    w: u32,
+    h: u32,
+    cols: u32,
+    rows: u32,
+    cell_w: u32,
+    cell_h: u32,
+) -> u8 {
+    let (Some(base_w), Some(base_h)) = (cols.checked_mul(cell_w), rows.checked_mul(cell_h)) else {
+        return 1;
+    };
+    if base_w == 0 || base_h == 0 {
+        return 1;
+    }
+    for s in [4u32, 2u32] {
+        if base_w.checked_mul(s) == Some(w) && base_h.checked_mul(s) == Some(h) {
+            return s as u8;
+        }
+    }
+    1
+}
+
+pub(crate) fn pack_layer_scale(
+    w: u32,
+    h: u32,
+    cols: u32,
+    rows_opts: &[u32],
+    cell_w: u32,
+    cell_h: u32,
+) -> u32 {
+    for &rows in rows_opts {
+        let s = detect_pack_source_scale(w, h, cols, rows, cell_w, cell_h);
+        if s > 1 {
+            return u32::from(s);
+        }
+    }
+    1
 }
 
 pub fn premultiply_layer(rgba: &[u8], width: u32, height: u32) -> LoadedFrameLayer {
@@ -238,12 +279,32 @@ pub fn compose_cells_into_sheet(
     cell_w: u32,
     cell_h: u32,
 ) -> Vec<u8> {
-    let sheet_w = cols * cell_w;
-    let sheet_h = rows * cell_h;
-    let mut sheet = vec![0u8; (sheet_w as usize) * (sheet_h as usize) * 4];
+    let (Some(sheet_w), Some(sheet_h)) = (cols.checked_mul(cell_w), rows.checked_mul(cell_h))
+    else {
+        return Vec::new();
+    };
+    let Some(total_cells) = cols.checked_mul(rows) else {
+        return Vec::new();
+    };
+    let Some(cell_bytes) = (cell_w as usize)
+        .checked_mul(cell_h as usize)
+        .and_then(|px| px.checked_mul(4))
+    else {
+        return Vec::new();
+    };
+    let Some(sheet_bytes) = (sheet_w as usize)
+        .checked_mul(sheet_h as usize)
+        .and_then(|px| px.checked_mul(4))
+    else {
+        return Vec::new();
+    };
+    if sheet_bytes == 0 || total_cells == 0 {
+        return Vec::new();
+    }
+    let mut sheet = vec![0u8; sheet_bytes];
     let row_bytes = (cell_w as usize) * 4;
-    for (idx, cell) in cells.iter().take((cols * rows) as usize).enumerate() {
-        if cell.len() < (cell_w as usize) * (cell_h as usize) * 4 {
+    for (idx, cell) in cells.iter().take(total_cells as usize).enumerate() {
+        if cell.len() < cell_bytes {
             continue;
         }
         let col = (idx as u32) % cols;
@@ -267,14 +328,30 @@ pub fn cell_has_visible_pixels(
     cell_w: u32,
     cell_h: u32,
 ) -> bool {
-    let ox = col * cell_w;
-    let oy = row * cell_h;
-    if ox + cell_w > sheet_w {
+    let (Some(ox), Some(oy)) = (col.checked_mul(cell_w), row.checked_mul(cell_h)) else {
+        return false;
+    };
+    let Some(ox_end) = ox.checked_add(cell_w) else {
+        return false;
+    };
+    if ox_end > sheet_w || cell_w == 0 || cell_h == 0 {
         return false;
     }
+    let Some(row_bytes) = (cell_w as usize).checked_mul(4) else {
+        return false;
+    };
     for y in 0..cell_h {
-        let row_start = (((oy + y) * sheet_w + ox) * 4) as usize;
-        let row_end = row_start + (cell_w as usize) * 4;
+        let Some(row_start) = oy
+            .checked_add(y)
+            .and_then(|ry| ry.checked_mul(sheet_w))
+            .and_then(|px| px.checked_add(ox))
+            .and_then(|px| (px as usize).checked_mul(4))
+        else {
+            return false;
+        };
+        let Some(row_end) = row_start.checked_add(row_bytes) else {
+            return false;
+        };
         if row_end > rgba.len() {
             return false;
         }
@@ -287,15 +364,8 @@ pub fn cell_has_visible_pixels(
     false
 }
 
-fn first_visible_desk_cell(desk: &LoadedFrameLayer, rows: u32) -> (u32, u32) {
-    if cell_has_visible_pixels(
-        &desk.premul_rgba,
-        desk.width,
-        0,
-        0,
-        DESK_CELL_W,
-        DESK_CELL_H,
-    ) {
+fn first_visible_desk_cell(desk: &LoadedFrameLayer, rows: u32, cw: u32, ch: u32) -> (u32, u32) {
+    if cell_has_visible_pixels(&desk.premul_rgba, desk.width, 0, 0, cw, ch) {
         return (0, 0);
     }
     let away_col = (DESK_PACK_AWAY_CELL as u32) % DESK_PACK_COLS;
@@ -305,14 +375,7 @@ fn first_visible_desk_cell(desk: &LoadedFrameLayer, rows: u32) -> (u32, u32) {
             if col == away_col && row == away_row {
                 continue;
             }
-            if cell_has_visible_pixels(
-                &desk.premul_rgba,
-                desk.width,
-                col,
-                row,
-                DESK_CELL_W,
-                DESK_CELL_H,
-            ) {
+            if cell_has_visible_pixels(&desk.premul_rgba, desk.width, col, row, cw, ch) {
                 return (col, row);
             }
         }
@@ -325,16 +388,22 @@ pub fn desk_pack_cell_for_pose(
     desk: &LoadedFrameLayer,
     desk_smooth: bool,
 ) -> (u32, u32) {
-    let smooth_ready = desk_smooth && desk.height >= DESK_CELL_H * DESK_PACK_SMOOTH_ROWS;
+    let scale = pack_layer_scale(
+        desk.width,
+        desk.height,
+        DESK_PACK_COLS,
+        &[DESK_PACK_SMOOTH_ROWS, DESK_PACK_ROWS],
+        DESK_CELL_W,
+        DESK_CELL_H,
+    );
+    let cw = DESK_CELL_W.checked_mul(scale).unwrap_or(DESK_CELL_W);
+    let ch = DESK_CELL_H.checked_mul(scale).unwrap_or(DESK_CELL_H);
+    let smooth_ready = desk_smooth
+        && ch
+            .checked_mul(DESK_PACK_SMOOTH_ROWS)
+            .is_some_and(|h| desk.height >= h);
     let has = |col: u32, row: u32| -> bool {
-        cell_has_visible_pixels(
-            &desk.premul_rgba,
-            desk.width,
-            col,
-            row,
-            DESK_CELL_W,
-            DESK_CELL_H,
-        )
+        cell_has_visible_pixels(&desk.premul_rgba, desk.width, col, row, cw, ch)
     };
     let preferred = match pose.desk_sub {
         DeskSubPose::Hunting(Facing::Left) => (3, 1),
@@ -480,7 +549,7 @@ pub fn desk_pack_cell_for_pose(
         } else {
             DESK_PACK_ROWS
         };
-        first_visible_desk_cell(desk, rows)
+        first_visible_desk_cell(desk, rows, cw, ch)
     }
 }
 

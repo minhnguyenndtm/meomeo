@@ -19,8 +19,9 @@ pub use chart::{
 };
 pub use frame_pack::{
     cell_has_visible_pixels, compose_cells_into_sheet, cut_sheet_into_cells,
-    decode_and_normalize_png, decode_png_rgba, encode_rgba_png, generate_template_grid_png,
-    premultiply_layer, scale_rgba_nearest, LoadedFrameLayer, LoadedFramePack, MAX_FRAME_PNG_BYTES,
+    decode_and_normalize_png, decode_png_rgba, detect_pack_source_scale, encode_rgba_png,
+    generate_template_grid_png, premultiply_layer, scale_rgba_nearest, LoadedFrameLayer,
+    LoadedFramePack, MAX_FRAME_PNG_BYTES,
 };
 use props::{draw_bubble, rounded_rect_path};
 use sprites::{
@@ -377,9 +378,71 @@ pub struct Renderer {
     atlas_cache: SkinnedAtlasCache,
     active_frame_pack: Option<LoadedFramePack>,
     desk_native: Pixmap,
+    desk_pack_hd: Option<Pixmap>,
     desk_canvas: Option<Pixmap>,
     roam_cell: Pixmap,
+    roam_pack_hd: Option<Pixmap>,
     roam_canvas: Option<Pixmap>,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn composite_pack_accessory(
+    dst: &mut Pixmap,
+    acc: &LoadedFrameLayer,
+    base_cw: u32,
+    base_ch: u32,
+    cols: u32,
+    col: u32,
+    row: u32,
+    target_rows: u32,
+    dst_cw: u32,
+    dst_ch: u32,
+    scale: u32,
+) {
+    let acc_scale = if (acc.width == base_cw * cols * scale && acc.height >= base_ch * scale)
+        || (acc.width == base_cw * scale && acc.height == base_ch * scale)
+    {
+        scale
+    } else {
+        1
+    };
+    let acc_cw = base_cw * acc_scale;
+    let acc_ch = base_ch * acc_scale;
+    let is_sheet = acc.width >= acc_cw * cols && acc.height >= acc_ch * target_rows;
+    let (ac, ar) = if is_sheet { (col, row) } else { (0, 0) };
+    if acc_cw == dst_cw && acc_ch == dst_ch {
+        composite_premul_cell_onto(
+            dst,
+            &acc.premul_rgba,
+            acc.width,
+            ac,
+            ar,
+            dst_cw,
+            dst_ch,
+            0,
+            0,
+            false,
+            None,
+        );
+    } else if let Some(mut cell_pm) = Pixmap::new(acc_cw, acc_ch) {
+        composite_premul_cell_onto(
+            &mut cell_pm,
+            &acc.premul_rgba,
+            acc.width,
+            ac,
+            ar,
+            acc_cw,
+            acc_ch,
+            0,
+            0,
+            false,
+            None,
+        );
+        let scaled = scale_rgba_nearest(cell_pm.data(), acc_cw, acc_ch, dst_cw, dst_ch);
+        composite_premul_cell_onto(
+            dst, &scaled, dst_cw, 0, 0, dst_cw, dst_ch, 0, 0, false, None,
+        );
+    }
 }
 
 impl Default for Renderer {
@@ -394,8 +457,10 @@ impl Renderer {
             atlas_cache: SkinnedAtlasCache::new(),
             active_frame_pack: None,
             desk_native: Pixmap::new(DESK_CELL_W, DESK_CELL_H).expect("desk native pixmap"),
+            desk_pack_hd: None,
             desk_canvas: None,
             roam_cell: Pixmap::new(ROAM_CELL_W, ROAM_CELL_H).expect("roam cell pixmap"),
+            roam_pack_hd: None,
             roam_canvas: None,
         }
     }
@@ -456,8 +521,25 @@ impl Renderer {
         // Chốt 2A & 3B: Full-scene Frame Pack Desk mode when pack provides desk.png
         if let Some(pack) = self.active_frame_pack.as_ref() {
             if let Some(desk_layer) = pack.desk.as_ref() {
-                let native = &mut self.desk_native;
-                native.data_mut().fill(0);
+                let s = frame_pack::pack_layer_scale(
+                    desk_layer.width,
+                    desk_layer.height,
+                    DESK_PACK_COLS,
+                    &[
+                        meomeo_core::DESK_PACK_SMOOTH_ROWS,
+                        meomeo_core::DESK_PACK_ROWS,
+                    ],
+                    DESK_CELL_W,
+                    DESK_CELL_H,
+                );
+                let cw = DESK_CELL_W * s;
+                let ch = DESK_CELL_H * s;
+                let native: &mut Pixmap = if s > 1 {
+                    acquire_canvas(&mut self.desk_pack_hd, cw, ch)?
+                } else {
+                    self.desk_native.data_mut().fill(0);
+                    &mut self.desk_native
+                };
                 if draw_cat {
                     let (col, row) = frame_pack::desk_pack_cell_for_pose(
                         &effective_pose,
@@ -470,29 +552,26 @@ impl Renderer {
                         desk_layer.width,
                         col,
                         row,
-                        DESK_CELL_W,
-                        DESK_CELL_H,
+                        cw,
+                        ch,
                         0,
                         0,
                         false,
                         None,
                     );
                     for acc in &pack.desk_accessories {
-                        let is_sheet = acc.width >= DESK_CELL_W * DESK_PACK_COLS
-                            && acc.height >= DESK_CELL_H * (row + 1);
-                        let (ac, ar) = if is_sheet { (col, row) } else { (0, 0) };
-                        composite_premul_cell_onto(
+                        composite_pack_accessory(
                             native,
-                            &acc.premul_rgba,
-                            acc.width,
-                            ac,
-                            ar,
+                            acc,
                             DESK_CELL_W,
                             DESK_CELL_H,
-                            0,
-                            0,
-                            false,
-                            None,
+                            DESK_PACK_COLS,
+                            col,
+                            row,
+                            row + 1,
+                            cw,
+                            ch,
+                            s,
                         );
                     }
                 } else if pack.has_desk_away {
@@ -504,8 +583,8 @@ impl Renderer {
                         desk_layer.width,
                         away_col,
                         away_row,
-                        DESK_CELL_W,
-                        DESK_CELL_H,
+                        cw,
+                        ch,
                         0,
                         0,
                         false,
@@ -513,15 +592,21 @@ impl Renderer {
                     );
                 }
                 if opts.desk_flip_horizontal {
-                    flip_rgba_horizontal_in_place(native.data_mut(), DESK_CELL_W, DESK_CELL_H);
+                    flip_rgba_horizontal_in_place(native.data_mut(), cw, ch);
                 }
 
                 let pixmap = acquire_canvas(&mut self.desk_canvas, w, h)?;
+                let quality = if s > 1 && pixel_scale * DESK_ZOOM < s as f32 {
+                    tiny_skia::FilterQuality::Bilinear
+                } else {
+                    tiny_skia::FilterQuality::Nearest
+                };
                 let paint = tiny_skia::PixmapPaint {
-                    quality: tiny_skia::FilterQuality::Nearest,
+                    quality,
                     ..Default::default()
                 };
-                let draw_tf = tf.pre_translate(30.0, 64.0).pre_scale(DESK_ZOOM, DESK_ZOOM);
+                let zoom = DESK_ZOOM / s as f32;
+                let draw_tf = tf.pre_translate(30.0, 64.0).pre_scale(zoom, zoom);
                 pixmap.draw_pixmap(0, 0, native.as_ref(), &paint, draw_tf, None);
 
                 if draw_cat {
@@ -840,21 +925,31 @@ impl Renderer {
 
         if let Some(pack) = self.active_frame_pack.as_ref() {
             if let Some(roam_layer) = pack.roam.as_ref() {
+                let s = frame_pack::pack_layer_scale(
+                    roam_layer.width,
+                    roam_layer.height,
+                    ROAM_PACK_COLS,
+                    &[ROAM_PACK_ROWS],
+                    ROAM_CELL_W,
+                    ROAM_CELL_H,
+                );
+                let cw = ROAM_CELL_W * s;
+                let ch = ROAM_CELL_H * s;
                 if !cell_has_visible_pixels(
                     &roam_layer.premul_rgba,
                     roam_layer.width,
                     col,
                     row,
-                    ROAM_CELL_W,
-                    ROAM_CELL_H,
+                    cw,
+                    ch,
                 ) {
                     if cell_has_visible_pixels(
                         &roam_layer.premul_rgba,
                         roam_layer.width,
                         4,
                         1,
-                        ROAM_CELL_W,
-                        ROAM_CELL_H,
+                        cw,
+                        ch,
                     ) {
                         col = 4;
                         row = 1;
@@ -867,8 +962,8 @@ impl Renderer {
                                     roam_layer.width,
                                     c,
                                     r,
-                                    ROAM_CELL_W,
-                                    ROAM_CELL_H,
+                                    cw,
+                                    ch,
                                 ) {
                                     found = Some((c, r));
                                     break 'scan;
@@ -897,53 +992,55 @@ impl Renderer {
                     _ => (0.0, 0.0),
                 };
 
-                self.roam_cell.data_mut().fill(0);
+                let cell_pm: &mut Pixmap = if s > 1 {
+                    acquire_canvas(&mut self.roam_pack_hd, cw, ch)?
+                } else {
+                    self.roam_cell.data_mut().fill(0);
+                    &mut self.roam_cell
+                };
                 composite_premul_cell_onto(
-                    &mut self.roam_cell,
+                    cell_pm,
                     &roam_layer.premul_rgba,
                     roam_layer.width,
                     col,
                     row,
-                    ROAM_CELL_W,
-                    ROAM_CELL_H,
+                    cw,
+                    ch,
                     0,
                     0,
                     false,
                     None,
                 );
                 for acc in &pack.roam_accessories {
-                    let is_sheet = acc.width >= ROAM_CELL_W * ROAM_PACK_COLS
-                        && acc.height >= ROAM_CELL_H * ROAM_PACK_ROWS;
-                    let (ac, ar) = if is_sheet { (col, row) } else { (0, 0) };
-                    composite_premul_cell_onto(
-                        &mut self.roam_cell,
-                        &acc.premul_rgba,
-                        acc.width,
-                        ac,
-                        ar,
+                    composite_pack_accessory(
+                        cell_pm,
+                        acc,
                         ROAM_CELL_W,
                         ROAM_CELL_H,
-                        0,
-                        0,
-                        false,
-                        None,
+                        ROAM_PACK_COLS,
+                        col,
+                        row,
+                        ROAM_PACK_ROWS,
+                        cw,
+                        ch,
+                        s,
                     );
                 }
                 if flip_x {
-                    flip_rgba_horizontal_in_place(
-                        self.roam_cell.data_mut(),
-                        ROAM_CELL_W,
-                        ROAM_CELL_H,
-                    );
+                    flip_rgba_horizontal_in_place(cell_pm.data_mut(), cw, ch);
                 }
+                let quality = if s > 1 && pixel_scale * ROAM_ZOOM < s as f32 {
+                    tiny_skia::FilterQuality::Bilinear
+                } else {
+                    tiny_skia::FilterQuality::Nearest
+                };
                 let paint = tiny_skia::PixmapPaint {
-                    quality: tiny_skia::FilterQuality::Nearest,
+                    quality,
                     ..Default::default()
                 };
-                let draw_tf = tf
-                    .pre_translate(16.0 + dx, 4.0 + dy)
-                    .pre_scale(ROAM_ZOOM, ROAM_ZOOM);
-                pixmap.draw_pixmap(0, 0, self.roam_cell.as_ref(), &paint, draw_tf, None);
+                let zoom = ROAM_ZOOM / s as f32;
+                let draw_tf = tf.pre_translate(16.0 + dx, 4.0 + dy).pre_scale(zoom, zoom);
+                pixmap.draw_pixmap(0, 0, cell_pm.as_ref(), &paint, draw_tf, None);
 
                 let bx = if flip_x { 68.0 } else { 132.0 };
                 let by = if matches!(pose.roam_sub, RoamSubPose::Loaf | RoamSubPose::Sleep) {

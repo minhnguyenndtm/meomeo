@@ -1365,6 +1365,7 @@ fn frame_pack_independent_fallback_and_accessory_layers() {
         desk_accessories: vec![],
         roam_accessories: vec![],
         state_hash: 1,
+        source_scale: 1,
     }));
 
     let pose = Pose::default();
@@ -1416,6 +1417,7 @@ fn frame_pack_independent_fallback_and_accessory_layers() {
         desk_accessories: vec![acc_layer],
         roam_accessories: vec![],
         state_hash: 2,
+        source_scale: 1,
     }));
     let with_acc = renderer
         .render_desk(

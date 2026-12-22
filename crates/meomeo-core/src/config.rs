@@ -649,7 +649,7 @@ const PROMPT_HEADER: &str = "\
 Character: <describe your character / pet / mascot here>
 Art style: <e.g. crisp 2D pixel art (1x native, Nearest-Neighbor, no anti-aliasing) or clean chibi illustration>
 Cross-sheet consistency lock: Keep the EXACT same color palette, outline thickness, and head-to-body proportions across both Desk and Roam sheets.
-Native resolution (1x): Desk 5x3 = 750x360 px (Smooth 5x4 = 750x480 px, cell 150x120 px); Roam 6x4 = 504x384 px (cell 84x96 px). If you draw at 2x/4x (<= 4096x4096 px), the app currently downscales it to 1x on load using Nearest-Neighbor.
+Native resolution (1x): Desk 5x3 = 750x360 px (Smooth 5x4 = 750x480 px, cell 150x120 px); Roam 6x4 = 504x384 px (cell 84x96 px). Exact 2x/4x sheets (<= 4096x4096 px) preserve source resolution and downscale smoothly when displayed smaller; 1x keeps Nearest-Neighbor.
 ";
 
 const PROMPT_AI_RULES: &str = "\
@@ -750,7 +750,7 @@ fn app_notes_section(mode: Option<FramePackMode>, desk_smooth: bool) -> String {
 === APP NOTES (DO NOT PASTE TO AI) ===
 {smooth_tip}- Custom Accessories: Optional overlay PNG matching 1 single cell (150x120 Desk / 84x96 Roam) or the full sheet grid. Leave character areas transparent.
 - PNG requirements: standard .png (RGBA/RGB with alpha background), max file size 8 MiB, max dimensions 4096x4096 px (<= 16,777,216 pixels).
-- Current loader behavior: oversized 2x/4x sheets (within 4096x4096 px) are downscaled to 1x on load using Nearest-Neighbor; leave cell 14 AWAY completely clean (alpha 0) to trigger desk auto-hide during Roam."
+- Current loader behavior: exact 2x/4x sheets (within 4096x4096 px, 16,777,216 px, 8 MiB) preserve source resolution and downscale smoothly when displayed smaller while 1x keeps Nearest-Neighbor; leave cell 14 AWAY completely clean (alpha 0) to trigger desk auto-hide during Roam."
     )
 }
 

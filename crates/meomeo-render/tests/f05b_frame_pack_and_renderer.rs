@@ -12,8 +12,9 @@ use meomeo_core::{
     DESK_PACK_SMOOTH_ROWS, ROAM_PACK_COLS, ROAM_PACK_ROWS,
 };
 use meomeo_render::frame_pack::{
-    decode_png_rgba, premultiply_layer, scale_rgba_nearest, LoadedFrameLayer, LoadedFramePack,
-    MAX_FRAME_PNG_BYTES, MAX_FRAME_PNG_DIM, MAX_FRAME_PNG_PIXELS,
+    cell_has_visible_pixels, compose_cells_into_sheet, decode_png_rgba, detect_pack_source_scale,
+    premultiply_layer, scale_rgba_nearest, LoadedFrameLayer, LoadedFramePack, MAX_FRAME_PNG_BYTES,
+    MAX_FRAME_PNG_DIM, MAX_FRAME_PNG_PIXELS,
 };
 use meomeo_render::sprites::{DESK_CELL_H, DESK_CELL_W, ROAM_CELL_H, ROAM_CELL_W};
 use meomeo_render::{DeskRenderOpts, Renderer};
@@ -179,6 +180,7 @@ fn pack(
         desk_accessories: Vec::new(),
         roam_accessories: Vec::new(),
         state_hash: id.len() as u64,
+        source_scale: 1,
     }
 }
 
@@ -657,6 +659,7 @@ fn custom_pack_accessory_layers_toggle_and_follow_the_selected_cell() {
             desk_accessories: vec![sheet_acc.into_layer(), cell_acc.into_layer()],
             roam_accessories: Vec::new(),
             state_hash: 7,
+            source_scale: 1,
         }
     };
 
@@ -764,4 +767,127 @@ fn head_accessories_hide_in_music_and_sleep_poses() {
         walk_none.rgba
     );
     assert_ne!(walk_none.rgba, sleep_none.rgba);
+}
+
+#[test]
+fn detect_pack_source_scale_matches_exact_hidpi_grids_and_checked_math() {
+    assert_eq!(detect_pack_source_scale(750, 360, 5, 3, 150, 120), 1);
+    assert_eq!(detect_pack_source_scale(1500, 720, 5, 3, 150, 120), 2);
+    assert_eq!(detect_pack_source_scale(3000, 1440, 5, 3, 150, 120), 4);
+    assert_eq!(detect_pack_source_scale(750, 480, 5, 4, 150, 120), 1);
+    assert_eq!(detect_pack_source_scale(1500, 960, 5, 4, 150, 120), 2);
+    assert_eq!(detect_pack_source_scale(3000, 1920, 5, 4, 150, 120), 4);
+    assert_eq!(detect_pack_source_scale(504, 384, 6, 4, 84, 96), 1);
+    assert_eq!(detect_pack_source_scale(1008, 768, 6, 4, 84, 96), 2);
+    assert_eq!(detect_pack_source_scale(2016, 1536, 6, 4, 84, 96), 4);
+    assert_eq!(detect_pack_source_scale(1500, 480, 5, 4, 150, 120), 1);
+    assert_eq!(detect_pack_source_scale(0, 0, 5, 3, 0, 0), 1);
+    assert_eq!(detect_pack_source_scale(100, 100, u32::MAX, 3, 150, 120), 1);
+    assert!(!cell_has_visible_pixels(
+        &[255; 16],
+        u32::MAX,
+        u32::MAX,
+        1,
+        10,
+        10
+    ));
+    assert!(compose_cells_into_sheet(&[], u32::MAX, 2, 10, 10).is_empty());
+}
+
+#[test]
+fn hidpi_2x_and_4x_frame_packs_render_cleanly_and_keep_1x_nearest() {
+    let paint_stripes = |rgba: &mut [u8], sheet_w: u32, col: u32, row: u32, cw: u32, ch: u32| {
+        let ox = col * cw;
+        let oy = row * ch;
+        for y in 0..ch {
+            for x in 0..cw {
+                let px = if x % 2 == 0 { RED } else { BLUE };
+                let i = (((oy + y) * sheet_w + (ox + x)) * 4) as usize;
+                rgba[i..i + 4].copy_from_slice(&px);
+            }
+        }
+    };
+
+    // 1x desk stays crisp Nearest-Neighbor (each 1x pixel doubles into 2 identical canvas pixels).
+    let (w1, h1) = (DESK_CELL_W * DESK_PACK_COLS, DESK_CELL_H * DESK_PACK_ROWS);
+    let mut d1 = vec![0u8; (w1 * h1 * 4) as usize];
+    paint_stripes(&mut d1, w1, 0, 0, DESK_CELL_W, DESK_CELL_H);
+    let p1 = pack(
+        "d1",
+        Some(premultiply_layer(&d1, w1, h1)),
+        false,
+        false,
+        None,
+    );
+    let f1 = desk_pack_render(p1, &Pose::default(), true);
+    assert_eq!(f1.px(30, 64), RED);
+    assert_eq!(f1.px(31, 64), RED);
+    assert_eq!(f1.px(32, 64), BLUE);
+    assert_eq!(f1.px(33, 64), BLUE);
+
+    // 2x desk renders 1:1 with canvas pixels at pixel_scale=1.0, supports AWAY cell at 2x,
+    // and scales a 1x single-cell accessory up cleanly to 2x.
+    let (cw2, ch2) = (DESK_CELL_W * 2, DESK_CELL_H * 2);
+    let (w2, h2) = (cw2 * DESK_PACK_COLS, ch2 * DESK_PACK_ROWS);
+    let mut d2 = vec![0u8; (w2 * h2 * 4) as usize];
+    paint_stripes(&mut d2, w2, 0, 0, cw2, ch2);
+    let away_col = (DESK_PACK_AWAY_CELL as u32) % DESK_PACK_COLS;
+    let away_row = (DESK_PACK_AWAY_CELL as u32) / DESK_PACK_COLS;
+    for y in 0..ch2 {
+        for x in 0..cw2 {
+            let i = (((away_row * ch2 + y) * w2 + (away_col * cw2 + x)) * 4) as usize;
+            d2[i..i + 4].copy_from_slice(&GREEN);
+        }
+    }
+    let mut acc1 = Sheet::desk(1, 1);
+    acc1.fill_cell_rect(0, 0, (10, 10, 4, 4), YELLOW);
+
+    // Roam stays 1x while desk is 2x to verify per-layer scale handling.
+    let mut r1 = Sheet::roam(ROAM_PACK_COLS, ROAM_PACK_ROWS);
+    r1.fill_cell(4, 1, ORANGE);
+    let p2 = LoadedFramePack {
+        id: "d2-r1".to_string(),
+        desk: Some(premultiply_layer(&d2, w2, h2)),
+        has_desk_away: true,
+        desk_smooth: false,
+        roam: Some(r1.into_layer()),
+        desk_accessories: vec![acc1.into_layer()],
+        roam_accessories: Vec::new(),
+        state_hash: 22,
+        source_scale: 2,
+    };
+    let mut renderer = Renderer::new();
+    renderer.set_frame_pack(Some(p2));
+    let opts = desk_opts(false, false, None, HeadAccessory::None);
+    let f2 = desk_render(&mut renderer, &Pose::default(), &[], true, &opts);
+    assert_eq!(f2.px(30, 64), RED);
+    assert_eq!(f2.px(31, 64), BLUE);
+    assert_eq!(f2.px(32, 64), RED);
+    // 1x accessory (10..14, 10..14) scaled 2x -> canvas (50..58, 84..92).
+    assert_eq!(f2.px(52, 86), YELLOW);
+    let f2_away = desk_render(&mut renderer, &Pose::default(), &[], false, &opts);
+    assert_eq!(f2_away.px(30, 64), GREEN);
+    assert_eq!(f2_away.px(30 + 299, 64 + 239), GREEN);
+    let fr1 = roam_render(&mut renderer, &Pose::default(), HeadAccessory::None);
+    assert_eq!(fr1.px(16 + 20, 4 + 20), ORANGE);
+
+    // 4x desk downscales smoothly via Bilinear when pixel_scale * DESK_ZOOM < 4.0.
+    let (cw4, ch4) = (DESK_CELL_W * 4, DESK_CELL_H * 4);
+    let (w4, h4) = (cw4 * DESK_PACK_COLS, ch4 * DESK_PACK_ROWS);
+    let mut d4 = vec![0u8; (w4 * h4 * 4) as usize];
+    paint_stripes(&mut d4, w4, 0, 0, cw4, ch4);
+    let mut p4 = pack(
+        "d4",
+        Some(premultiply_layer(&d4, w4, h4)),
+        false,
+        false,
+        None,
+    );
+    p4.source_scale = 4;
+    let f4 = desk_pack_render(p4, &Pose::default(), true);
+    let sample = f4.px(31, 65);
+    assert_eq!(sample[3], 255);
+    assert_ne!(sample, RED);
+    assert_ne!(sample, BLUE);
+    assert!(sample[0] > 0 && sample[2] > 0);
 }

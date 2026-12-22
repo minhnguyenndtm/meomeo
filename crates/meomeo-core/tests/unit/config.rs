@@ -761,8 +761,8 @@ fn frame_pack_prompt_spec_v2_sections_constraints_and_honesty() {
             "{name} missing chroma key guidance"
         );
         assert!(
-            body.contains("downscales it to 1x on load"),
-            "{name} must honestly note 1x downscale"
+            body.contains("Exact 2x/4x sheets") && body.contains("preserve source resolution"),
+            "{name} must document HiDPI 2x/4x preservation"
         );
         assert!(
             body.contains("Cross-sheet consistency lock"),

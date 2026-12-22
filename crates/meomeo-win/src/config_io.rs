@@ -14,8 +14,8 @@ use meomeo_core::{
 use meomeo_render::sprites::{DESK_CELL_H, DESK_CELL_W, ROAM_CELL_H, ROAM_CELL_W};
 use meomeo_render::{
     cell_has_visible_pixels, compose_cells_into_sheet, cut_sheet_into_cells,
-    decode_and_normalize_png, decode_png_rgba, encode_rgba_png, premultiply_layer,
-    LoadedFrameLayer, LoadedFramePack, MAX_FRAME_PNG_BYTES,
+    decode_and_normalize_png, decode_png_rgba, detect_pack_source_scale, encode_rgba_png,
+    premultiply_layer, scale_rgba_nearest, LoadedFrameLayer, LoadedFramePack, MAX_FRAME_PNG_BYTES,
 };
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::HWND;
@@ -346,19 +346,6 @@ fn read_png_bytes_guarded(path: &Path) -> Option<Vec<u8>> {
     fs::read(path).ok()
 }
 
-fn load_pack_sheet_layer(
-    path: &Path,
-    expected_w: u32,
-    expected_h: u32,
-    hash: &mut u64,
-) -> Option<(LoadedFrameLayer, Vec<u8>)> {
-    let bytes = read_png_bytes_guarded(path)?;
-    fnv1a_extend(hash, &bytes);
-    let rgba = decode_and_normalize_png(&bytes, expected_w, expected_h).ok()?;
-    let layer = premultiply_layer(&rgba, expected_w, expected_h);
-    Some((layer, rgba))
-}
-
 fn load_pack_accessories_layers(
     pack_dir: &Path,
     accs: &[FramePackAccessory],
@@ -404,40 +391,81 @@ pub fn load_frame_pack_assets(paths: &DataPaths, pack_id: &str) -> Option<Loaded
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     fnv1a_extend(&mut hash, pack_id.as_bytes());
 
-    let desk_w = DESK_CELL_W * DESK_PACK_COLS;
-    let (desk, has_desk_away) = if let Some(bytes) = read_png_bytes_guarded(&dir.join("desk.png")) {
-        let actual_rows = decode_png_rgba(&bytes)
-            .ok()
-            .filter(|(w, h, _)| *w == desk_w && *h == DESK_CELL_H * DESK_PACK_SMOOTH_ROWS)
-            .map(|_| DESK_PACK_SMOOTH_ROWS)
-            .unwrap_or(DESK_PACK_ROWS);
-        let desk_h = DESK_CELL_H * actual_rows;
-        fnv1a_extend(&mut hash, &bytes);
-        if let Ok(rgba) = decode_and_normalize_png(&bytes, desk_w, desk_h) {
-            let layer = premultiply_layer(&rgba, desk_w, desk_h);
-            let away_col = (DESK_PACK_AWAY_CELL as u32) % DESK_PACK_COLS;
-            let away_row = (DESK_PACK_AWAY_CELL as u32) / DESK_PACK_COLS;
-            let has_away = cell_has_visible_pixels(
-                &rgba,
-                desk_w,
-                away_col,
-                away_row,
-                DESK_CELL_W,
-                DESK_CELL_H,
-            );
-            (Some(layer), has_away)
+    let (desk, has_desk_away, desk_scale) =
+        if let Some(bytes) = read_png_bytes_guarded(&dir.join("desk.png")) {
+            fnv1a_extend(&mut hash, &bytes);
+            if let Ok((sw, sh, raw_rgba)) = decode_png_rgba(&bytes) {
+                let s4 = detect_pack_source_scale(
+                    sw,
+                    sh,
+                    DESK_PACK_COLS,
+                    DESK_PACK_SMOOTH_ROWS,
+                    DESK_CELL_W,
+                    DESK_CELL_H,
+                );
+                let s3 = detect_pack_source_scale(
+                    sw,
+                    sh,
+                    DESK_PACK_COLS,
+                    DESK_PACK_ROWS,
+                    DESK_CELL_W,
+                    DESK_CELL_H,
+                );
+                let is_smooth_sheet = s4 > 1
+                    || (sw == DESK_CELL_W * DESK_PACK_COLS
+                        && sh == DESK_CELL_H * DESK_PACK_SMOOTH_ROWS);
+                let (scale, actual_rows) = if is_smooth_sheet {
+                    (s4, DESK_PACK_SMOOTH_ROWS)
+                } else {
+                    (s3, DESK_PACK_ROWS)
+                };
+                let cw = DESK_CELL_W * u32::from(scale);
+                let ch = DESK_CELL_H * u32::from(scale);
+                let desk_w = cw * DESK_PACK_COLS;
+                let desk_h = ch * actual_rows;
+                let rgba = if sw == desk_w && sh == desk_h {
+                    raw_rgba
+                } else {
+                    scale_rgba_nearest(&raw_rgba, sw, sh, desk_w, desk_h)
+                };
+                let layer = premultiply_layer(&rgba, desk_w, desk_h);
+                let away_col = (DESK_PACK_AWAY_CELL as u32) % DESK_PACK_COLS;
+                let away_row = (DESK_PACK_AWAY_CELL as u32) / DESK_PACK_COLS;
+                let has_away = cell_has_visible_pixels(&rgba, desk_w, away_col, away_row, cw, ch);
+                (Some(layer), has_away, scale)
+            } else {
+                (None, false, 1)
+            }
         } else {
-            (None, false)
-        }
-    } else {
-        (None, false)
-    };
+            (None, false, 1)
+        };
     fnv1a_extend(&mut hash, &[u8::from(manifest.desk_smooth)]);
 
-    let roam_w = ROAM_CELL_W * ROAM_PACK_COLS;
-    let roam_h = ROAM_CELL_H * ROAM_PACK_ROWS;
-    let roam = load_pack_sheet_layer(&dir.join("roam.png"), roam_w, roam_h, &mut hash)
-        .map(|(layer, _)| layer);
+    let (roam, roam_scale) = if let Some(bytes) = read_png_bytes_guarded(&dir.join("roam.png")) {
+        fnv1a_extend(&mut hash, &bytes);
+        if let Ok((sw, sh, raw_rgba)) = decode_png_rgba(&bytes) {
+            let scale = detect_pack_source_scale(
+                sw,
+                sh,
+                ROAM_PACK_COLS,
+                ROAM_PACK_ROWS,
+                ROAM_CELL_W,
+                ROAM_CELL_H,
+            );
+            let roam_w = ROAM_CELL_W * ROAM_PACK_COLS * u32::from(scale);
+            let roam_h = ROAM_CELL_H * ROAM_PACK_ROWS * u32::from(scale);
+            let rgba = if sw == roam_w && sh == roam_h {
+                raw_rgba
+            } else {
+                scale_rgba_nearest(&raw_rgba, sw, sh, roam_w, roam_h)
+            };
+            (Some(premultiply_layer(&rgba, roam_w, roam_h)), scale)
+        } else {
+            (None, 1)
+        }
+    } else {
+        (None, 1)
+    };
 
     let desk_acc_rows = manifest.desk_rows();
     let desk_accessories = load_pack_accessories_layers(
@@ -472,6 +500,7 @@ pub fn load_frame_pack_assets(paths: &DataPaths, pack_id: &str) -> Option<Loaded
         desk_accessories,
         roam_accessories,
         state_hash: hash,
+        source_scale: desk_scale.max(roam_scale),
     })
 }
 
@@ -565,9 +594,11 @@ pub fn import_pack_sheet(
     let mut manifest = load_pack_manifest(&dir, pack_id).ok_or("frame pack not found")?;
     let (cols, rows, cw, ch, _, file_name) = pack_grid_dims(mode, manifest.desk_smooth);
     let (sw, sh, raw_rgba) = decode_png_rgba(png_bytes)?;
-    let cells = cut_sheet_into_cells(&raw_rgba, sw, sh, cols, rows, cw, ch);
-    let sheet_rgba = compose_cells_into_sheet(&cells, cols, rows, cw, ch);
-    let out_png = encode_rgba_png(&sheet_rgba, cols * cw, rows * ch)?;
+    let s = u32::from(detect_pack_source_scale(sw, sh, cols, rows, cw, ch));
+    let (scw, sch) = (cw * s, ch * s);
+    let cells = cut_sheet_into_cells(&raw_rgba, sw, sh, cols, rows, scw, sch);
+    let sheet_rgba = compose_cells_into_sheet(&cells, cols, rows, scw, sch);
+    let out_png = encode_rgba_png(&sheet_rgba, cols * scw, rows * sch)?;
     write_bytes_atomic(&dir.join(file_name), &out_png)?;
 
     match mode {
@@ -576,7 +607,7 @@ pub fn import_pack_sheet(
             let ac = (DESK_PACK_AWAY_CELL as u32) % DESK_PACK_COLS;
             let ar = (DESK_PACK_AWAY_CELL as u32) / DESK_PACK_COLS;
             manifest.has_desk_away =
-                cell_has_visible_pixels(&sheet_rgba, cols * cw, ac, ar, cw, ch);
+                cell_has_visible_pixels(&sheet_rgba, cols * scw, ac, ar, scw, sch);
         }
         FramePackMode::Roam => manifest.has_roam = true,
     }
