@@ -828,6 +828,16 @@ impl CatBrain {
     }
 
     pub fn tick(&mut self, dt: f32, snap: &InputSnapshot, env: &mut Env<'_>) -> CatFrame {
+        if !dt.is_finite() || dt <= 0.0 {
+            return CatFrame {
+                active_window: ActiveWindow::Desk,
+                roam_pos: (self.roam_x, self.roam_y),
+                pose: Pose::default(),
+                bubble: BubbleKind::None,
+                bubble_phase: self.bubble_phase,
+                high_activity: false,
+            };
+        }
         let dt = dt.clamp(0.001, 0.1);
         self.time_s += dt;
         self.last_work_area = env.work_area;
