@@ -1370,3 +1370,62 @@ fn test_spec_pose_preset_keys_and_i18n() {
         }
     }
 }
+
+#[test]
+fn test_spec_preview_renders_all_pose_presets_cleanly_and_distinctly() {
+    use super::spec_sheet::PreviewPosePreset;
+
+    let snap = make_test_snapshot();
+    let mut renderer = Renderer::new();
+
+    let renders: Vec<(Vec<u8>, u32, u32)> = PreviewPosePreset::ALL
+        .into_iter()
+        .map(|preset| render_cat_preview_bgra(&mut renderer, &snap, None, preset))
+        .collect();
+    assert_eq!(renders.len(), 4, "all four pose presets must be rendered");
+
+    // BGRA mint background used by the preview canvas.
+    let background: [u8; 4] = [0xEA, 0xF4, 0xE8, 255];
+    for (idx, (bgra, w, h)) in renders.iter().enumerate() {
+        assert!(*w > 0, "preset {idx} returned an empty width");
+        assert!(*h > 0, "preset {idx} returned an empty height");
+        assert_eq!(
+            bgra.len(),
+            (*w as usize) * (*h as usize) * 4,
+            "preset {idx} buffer size must match its dimensions"
+        );
+        assert!(
+            bgra.as_chunks::<4>().0.iter().any(|px| *px != background),
+            "preset {idx} must draw the cat over the background"
+        );
+    }
+
+    let idle = renders[0].0.as_slice();
+    let typing = renders[1].0.as_slice();
+    let music = renders[2].0.as_slice();
+    let roam = renders[3].0.as_slice();
+    assert_ne!(idle, typing, "Idle and Typing previews must differ");
+    assert_ne!(idle, music, "Idle and Music previews must differ");
+    assert_ne!(idle, roam, "Idle and Roam previews must differ");
+    assert_ne!(roam, music, "Roam and Music previews must differ");
+}
+
+#[test]
+fn test_wm_ncdestroy_uses_try_borrow_mut_not_panicking_borrow_mut() {
+    let src = include_str!("../../src/settings_ui/mod.rs");
+    let start = src
+        .find("WM_NCDESTROY =>")
+        .expect("settings UI must handle WM_NCDESTROY");
+    // A panicking `borrow_mut()` here would unwind inside a window procedure, so
+    // the teardown path must use `try_borrow_mut()` instead. Inspect a bounded
+    // window right after the match arm to keep the assertion focused.
+    let window: String = src[start..].chars().take(600).collect();
+    assert!(
+        window.contains("try_borrow_mut()"),
+        "WM_NCDESTROY must take the settings state with try_borrow_mut()"
+    );
+    assert!(
+        !window.contains(".borrow_mut()"),
+        "WM_NCDESTROY must not call the panicking borrow_mut()"
+    );
+}
