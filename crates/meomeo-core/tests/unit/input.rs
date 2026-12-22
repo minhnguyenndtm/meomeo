@@ -495,3 +495,28 @@ fn petting_detector_rejects_non_finite_and_non_positive_dt() {
     let out = det.update(0.05, true, 10.0, 0.0, true);
     assert!(out.intensity.is_finite());
 }
+
+#[test]
+fn petting_detector_bad_dt_preserves_prior_accumulated_state() {
+    let mut det = PettingDetector::new();
+    let mut out = det.update(0.05, true, 10.0, 0.0, true);
+    for _ in 0..100 {
+        out = det.update(0.05, true, 10.0, 0.0, true);
+        if out.active && out.intensity > 0.0 {
+            break;
+        }
+    }
+    assert!(out.active && out.intensity > 0.0, "warmup did not activate");
+    let prev_intensity = out.intensity;
+    for dt in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 0.0, -0.016] {
+        let bad = det.update(dt, true, 10.0, 0.0, true);
+        assert!(bad.active, "dt = {dt}");
+        assert!(!bad.heart_trigger, "dt = {dt}");
+        assert!(!bad.chime_trigger, "dt = {dt}");
+        assert!(
+            (bad.intensity - prev_intensity).abs() < 1e-6,
+            "dt = {dt}: {} vs {prev_intensity}",
+            bad.intensity
+        );
+    }
+}

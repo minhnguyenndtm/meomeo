@@ -927,3 +927,77 @@ fn renderer_reuses_desk_and_roam_buffers_without_stale_pixels() {
         .to_vec();
     assert_eq!(after_roam, ref_roam, "stale pixels leaked on roam reuse");
 }
+
+#[test]
+fn renderer_desk_flip_horizontal_reuses_buffers_deterministically() {
+    let mut renderer = Renderer::new();
+    let pose = Pose::default();
+    let flip_opts = DeskRenderOpts {
+        desk_flip_horizontal: true,
+        show_key_popups: false,
+        show_kpm_badge: false,
+        pomodoro_hud: None,
+        head_accessory: HeadAccessory::None,
+        desk_prop: DeskProp::None,
+        ..DeskRenderOpts::default()
+    };
+    let ref_flip = renderer
+        .render_desk_with_popups(
+            &pose,
+            &[],
+            SkinId::Orange,
+            true,
+            BubbleKind::None,
+            0.0,
+            1.0,
+            &flip_opts,
+        )
+        .expect("ref flip desk")
+        .data()
+        .to_vec();
+
+    // Render a different Desk frame (unflipped + bubble + popup) to reuse the buffers.
+    let other_opts = DeskRenderOpts {
+        desk_flip_horizontal: false,
+        show_key_popups: true,
+        ..DeskRenderOpts::default()
+    };
+    let popups = [KeyPopup {
+        label: "W".to_string(),
+        x: 150.0,
+        y: 200.0,
+        age: 0.1,
+        is_modifier_only: false,
+    }];
+    let _ = renderer
+        .render_desk_with_popups(
+            &pose,
+            &popups,
+            SkinId::Orange,
+            true,
+            BubbleKind::Heart,
+            0.5,
+            1.0,
+            &other_opts,
+        )
+        .expect("other desk");
+
+    let after_flip = renderer
+        .render_desk_with_popups(
+            &pose,
+            &[],
+            SkinId::Orange,
+            true,
+            BubbleKind::None,
+            0.0,
+            1.0,
+            &flip_opts,
+        )
+        .expect("after flip desk")
+        .data()
+        .to_vec();
+    assert_eq!(
+        after_flip, ref_flip,
+        "flipped desk buffer reuse not deterministic"
+    );
+}
