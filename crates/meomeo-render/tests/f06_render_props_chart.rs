@@ -534,12 +534,47 @@ fn cell_visibility_tracks_the_alpha_channel() {
     assert!(!cell_has_visible_pixels(&sheet, cw * 2, 0, 0, cw, ch));
     // Paint one pixel inside the second column.
     let idx = (((ch - 1) * cw * 2) + (cw + cw - 1)) * 4;
-    sheet[idx as usize + 3] = 1;
+    sheet[idx as usize + 3] = 255;
     assert!(cell_has_visible_pixels(&sheet, cw * 2, 1, 0, cw, ch));
     assert!(!cell_has_visible_pixels(&sheet, cw * 2, 0, 0, cw, ch));
     // Out-of-range cells report "empty" instead of reading out of bounds.
     assert!(!cell_has_visible_pixels(&sheet, cw * 2, 9, 9, cw, ch));
     assert!(!cell_has_visible_pixels(&sheet, cw * 2, 0, 0, cw * 8, ch));
+}
+
+#[test]
+fn cell_visibility_filters_ghost_alpha_haze_but_keeps_tiny_real_art() {
+    let (cw, ch) = (4u32, 3u32);
+    let mut sheet = vec![0u8; (cw * 2 * ch * 4) as usize];
+
+    // Fully transparent pixel: not visible.
+    assert!(!cell_has_visible_pixels(&sheet, cw * 2, 0, 0, cw, ch));
+
+    // Ghost-alpha haze below the threshold (alpha 8) is filtered out.
+    let ghost_idx = (((ch - 1) * cw * 2) + (cw + cw - 1)) * 4;
+    sheet[ghost_idx as usize + 3] = 8;
+    assert!(!cell_has_visible_pixels(&sheet, cw * 2, 1, 0, cw, ch));
+
+    // A real pixel at exactly the threshold (alpha 16) still counts.
+    sheet[ghost_idx as usize + 3] = 16;
+    assert!(cell_has_visible_pixels(&sheet, cw * 2, 1, 0, cw, ch));
+
+    // Reset and paint a tiny single-pixel dot with alpha 32 — still visible art.
+    sheet.iter_mut().for_each(|b| *b = 0);
+    let dot_idx = 4;
+    sheet[dot_idx as usize..][..4].copy_from_slice(&[10, 20, 30, 32]);
+    assert!(cell_has_visible_pixels(&sheet, cw * 2, 0, 0, cw, ch));
+}
+
+#[test]
+fn desk_pack_ignores_only_the_away_cell_and_falls_back() {
+    // Cell 14 AWAY is at col 4, row 2 (DESK_PACK_COLS = 5).
+    let layer = pack_layer(DESK_PACK_COLS, DESK_PACK_ROWS, &[(4, 2)]);
+    // Nothing besides AWAY is painted -> no visible non-away cell.
+    assert_eq!(
+        desk_pack_cell_for_pose(&Pose::default(), &layer, false),
+        (0, 0)
+    );
 }
 
 #[test]

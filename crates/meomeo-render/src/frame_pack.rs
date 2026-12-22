@@ -15,6 +15,10 @@ pub const MAX_FRAME_PNG_DIM: u32 = 4096;
 pub const MAX_FRAME_PNG_PIXELS: u64 = 16_777_216;
 const MAX_PNG_DECODE_ALLOC_BYTES: usize = 64 * 1024 * 1024;
 
+// Pixels below this alpha are treated as ghost-alpha haze (compression/defringe
+// residue) rather than visible art. Tiny real pixel art with alpha >= 16 counts.
+const GHOST_ALPHA_THRESHOLD: u8 = 16;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LoadedFrameLayer {
     pub width: u32,
@@ -275,7 +279,7 @@ pub fn cell_has_visible_pixels(
             return false;
         }
         for px in rgba[row_start..row_end].as_chunks::<4>().0 {
-            if px[3] > 0 {
+            if px[3] >= GHOST_ALPHA_THRESHOLD {
                 return true;
             }
         }
