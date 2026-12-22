@@ -1221,6 +1221,14 @@ impl PettingDetector {
         dy: f32,
         enabled: bool,
     ) -> PettingOutput {
+        if !dt.is_finite() || dt <= 0.0 {
+            return PettingOutput {
+                intensity: self.intensity.value.clamp(0.0, 1.0),
+                heart_trigger: false,
+                chime_trigger: false,
+                active: self.petted_timer_s > 0.0,
+            };
+        }
         let dt = dt.clamp(0.001, 0.1);
         self.petted_timer_s = (self.petted_timer_s - dt).max(0.0);
         self.heart_cooldown_s = (self.heart_cooldown_s - dt).max(0.0);
@@ -1229,7 +1237,7 @@ impl PettingDetector {
         if !enabled {
             self.stroke_distance_px = 0.0;
             self.petted_timer_s = 0.0;
-        } else if in_hitbox {
+        } else if in_hitbox && dx.is_finite() && dy.is_finite() {
             let dist = (dx * dx + dy * dy).sqrt();
             let speed = dist / dt;
             if (60.0..=1400.0).contains(&speed) {
