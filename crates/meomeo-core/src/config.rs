@@ -734,7 +734,7 @@ fn roam_prompt_section() -> &'static str {
   10..11 SIT0..SIT1: 2-frame sitting idle (subtle breathing/tail/ear motion, bottom near Y=84).
   12..13 LOAF0..LOAF1: 2-frame loaf/lying relaxed pose (bottom near Y=84).
   14..15 SLEEP0..SLEEP1: 2-frame curled up sleeping pose (eyes closed, bottom near Y=84).
-  16..17 DRAG0..DRAG1: 2-frame dangling/picked-up pose held by cursor (legs hanging freely, subtle sway; keep scruff area steadily near X=42, Y=20 ± 4 px for consistent motion — note: the app currently drags by click-point offset and does NOT auto-snap to the scruff).
+  16..17 DRAG0..DRAG1: 2-frame dangling/picked-up pose held by cursor (legs hanging freely, subtle sway; keep scruff area steadily near X=42, Y=20 ± 4 px for consistent motion — note: the app auto-snaps the cursor to this scruff point on drag start).
   18..20 JUMP0..JUMP2: 3-frame jump arc (18 takeoff crouch on Y=84, 19 mid-air lifted above Y=84, 20 landing compress on Y=84).
   21..23 POUNCE0..POUNCE2: 3-frame right-facing pounce (21 low crouch coil -> 22 forward lunge right -> 23 landing pounce impact on Y=84)."
 }

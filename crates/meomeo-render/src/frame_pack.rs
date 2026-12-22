@@ -612,6 +612,17 @@ pub fn generate_template_grid_png(mode: FramePackMode, desk_smooth: bool) -> Vec
                 {
                     pm.fill_rect(h_guide, &p_guide, tf, None);
                 }
+                // Scruff grab anchor crosshair marker for DRAG0 and DRAG1
+                if mode == FramePackMode::Roam && (idx == 16 || idx == 17) {
+                    let sx = x + 42.0;
+                    let sy = y + 20.0;
+                    if let Some(ch_v) = tiny_skia::Rect::from_xywh(sx, sy - 4.0, 1.0, 9.0) {
+                        pm.fill_rect(ch_v, &p_border, tf, None);
+                    }
+                    if let Some(ch_h) = tiny_skia::Rect::from_xywh(sx - 4.0, sy, 9.0, 1.0) {
+                        pm.fill_rect(ch_h, &p_border, tf, None);
+                    }
+                }
                 let pb = tiny_skia::PathBuilder::from_rect(rect);
                 pm.stroke_path(&pb, &p_border, &stroke, tf, None);
             }

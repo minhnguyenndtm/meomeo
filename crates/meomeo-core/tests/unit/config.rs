@@ -800,7 +800,7 @@ fn frame_pack_prompt_spec_v2_sections_constraints_and_honesty() {
     assert!(roam.contains("19 JUMP1 is mid-air"));
     assert!(roam.contains("NOT standing on Y=84"));
     assert!(roam.contains("X=42, Y=20 ± 4 px"));
-    assert!(roam.contains("does NOT auto-snap to the scruff"));
+    assert!(roam.contains("auto-snaps the cursor to this scruff point on drag start"));
     assert!(roam.contains("flat top-down studio lighting"));
     assert!(roam.contains("Biped 3-3 cycle") && roam.contains("Quadruped diagonal-pair cycle"));
     assert!(roam.contains("06 raise paw -> 07 lick paw -> 08 wipe face/ear -> 09 lower paw"));

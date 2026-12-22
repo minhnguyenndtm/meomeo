@@ -2184,8 +2184,7 @@ mod win_app {
                     app.roam_drag_start_cursor = (pt.x, pt.y);
                     app.kb.wake_action = false;
                     app.brain.suppress_roam_wake(0.15);
-                    let (rx, ry) = app.brain.roam_pos();
-                    app.drag_offset = (pt.x - rx.round() as i32, pt.y - ry.round() as i32);
+                    app.drag_offset = (pt.x - 42, pt.y - 20);
                 });
                 SetCapture(hwnd);
                 let _ = SetWindowPos(
