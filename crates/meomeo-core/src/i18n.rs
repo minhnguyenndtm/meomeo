@@ -255,6 +255,10 @@ pub enum Key {
     PackSmoothToggle,
     PackCardGuide,
     PackSmoothWarning,
+    SpecPoseIdle,
+    SpecPoseTyping,
+    SpecPoseMusic,
+    SpecPoseRoam,
 }
 
 pub fn weekday_short(lang: Lang, weekday_idx: u8) -> &'static str {
@@ -835,6 +839,14 @@ pub fn t(lang: Lang, key: Key) -> &'static str {
         (Lang::En, Key::PackSmoothWarning) => {
             "5x4 note: fill all 5 cells 15..19 (half-blink, mid paws, music-mid) or motion stutters."
         }
+        (Lang::Vi, Key::SpecPoseIdle) => "Nghỉ",
+        (Lang::En, Key::SpecPoseIdle) => "Idle",
+        (Lang::Vi, Key::SpecPoseTyping) => "Gõ",
+        (Lang::En, Key::SpecPoseTyping) => "Typing",
+        (Lang::Vi, Key::SpecPoseMusic) => "Nhạc",
+        (Lang::En, Key::SpecPoseMusic) => "Music",
+        (Lang::Vi, Key::SpecPoseRoam) => "Dạo",
+        (Lang::En, Key::SpecPoseRoam) => "Roam",
     }
 }
 

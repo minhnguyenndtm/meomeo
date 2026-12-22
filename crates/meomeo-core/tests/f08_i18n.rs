@@ -253,6 +253,10 @@ const ALL_KEYS: &[Key] = &[
     Key::PackSmoothToggle,
     Key::PackCardGuide,
     Key::PackSmoothWarning,
+    Key::SpecPoseIdle,
+    Key::SpecPoseTyping,
+    Key::SpecPoseMusic,
+    Key::SpecPoseRoam,
 ];
 
 /// Exhaustive mirror of the enum so the inventory above cannot silently drift.
@@ -503,6 +507,10 @@ fn key_name(key: Key) -> &'static str {
         Key::PackSmoothToggle => "PackSmoothToggle",
         Key::PackCardGuide => "PackCardGuide",
         Key::PackSmoothWarning => "PackSmoothWarning",
+        Key::SpecPoseIdle => "SpecPoseIdle",
+        Key::SpecPoseTyping => "SpecPoseTyping",
+        Key::SpecPoseMusic => "SpecPoseMusic",
+        Key::SpecPoseRoam => "SpecPoseRoam",
     }
 }
 

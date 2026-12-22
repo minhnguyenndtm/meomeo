@@ -40,18 +40,18 @@ use super::{
     ID_BTN_PACK_DEL_ACC, ID_BTN_PACK_GRID, ID_BTN_PACK_IMPORT_SHEET, ID_BTN_PACK_MODE_DESK,
     ID_BTN_PACK_MODE_ROAM, ID_BTN_PACK_RELOAD, ID_BTN_PACK_TEMPLATE, ID_BTN_POMO_SKIP,
     ID_BTN_POMO_START_PAUSE, ID_BTN_POMO_STOP, ID_BTN_RELOAD_SKINS, ID_BTN_SKIN_DELETE,
-    ID_BTN_SKIN_RESET, ID_BTN_SKIN_SAVE_NEW, ID_CB_ACCESSORY, ID_CB_BEAT_SENS, ID_CB_IDLE,
-    ID_CB_IDLE_MODE, ID_CB_KB_THEME, ID_CB_LANG, ID_CB_PACK_ACC, ID_CB_PACK_SELECT,
-    ID_CB_POMO_PRESET, ID_CB_PROP, ID_CB_RGB_LED, ID_CB_ROAM_ZONE, ID_CB_SKIN, ID_CHK_AUTOHIDE,
-    ID_CHK_AUTO_UPDATE, ID_CHK_BEAT_VISUALS, ID_CHK_CLICKTHROUGH, ID_CHK_DAILY_RHYTHM,
-    ID_CHK_DESK_FLIP, ID_CHK_GENTLE_NUDGE, ID_CHK_KEY_POPUPS, ID_CHK_KPM_BADGE,
-    ID_CHK_LAUNCH_LOGIN, ID_CHK_MUTE_ALL_SOUNDS, ID_CHK_PACK_ACC_BASE, ID_CHK_PACK_SMOOTH,
-    ID_CHK_PETTING, ID_CHK_PETTING_SOUND, ID_CHK_POMO_AUTOREPEAT, ID_CHK_POMO_SOUND,
-    ID_CHK_TURBO_TYPING, ID_CHK_WINDOW_PERCH, ID_ED_GENTLE_NUDGE_MINS, ID_ED_PACK_GUIDE,
-    ID_ED_PACK_NAME, ID_ED_POMO_FOCUS, ID_ED_POMO_LONG, ID_ED_POMO_SESSIONS, ID_ED_POMO_SHORT,
-    ID_ED_SKIN_NAME, ID_ED_TURBO_KPM, ID_NAV_BASE, ID_POMO_CHART, ID_RAD_AUDIO_ANY,
-    ID_RAD_AUDIO_MEDIA, ID_RAD_AUDIO_OFF, ID_SWATCH_BASE, ID_TB_OPACITY, ID_TB_SCALE,
-    ID_UD_GENTLE_NUDGE_MINS, ID_UD_POMO_FOCUS, ID_UD_POMO_LONG, ID_UD_POMO_SESSIONS,
+    ID_BTN_SKIN_RESET, ID_BTN_SKIN_SAVE_NEW, ID_BTN_SPEC_POSE_BASE, ID_CB_ACCESSORY,
+    ID_CB_BEAT_SENS, ID_CB_IDLE, ID_CB_IDLE_MODE, ID_CB_KB_THEME, ID_CB_LANG, ID_CB_PACK_ACC,
+    ID_CB_PACK_SELECT, ID_CB_POMO_PRESET, ID_CB_PROP, ID_CB_RGB_LED, ID_CB_ROAM_ZONE, ID_CB_SKIN,
+    ID_CHK_AUTOHIDE, ID_CHK_AUTO_UPDATE, ID_CHK_BEAT_VISUALS, ID_CHK_CLICKTHROUGH,
+    ID_CHK_DAILY_RHYTHM, ID_CHK_DESK_FLIP, ID_CHK_GENTLE_NUDGE, ID_CHK_KEY_POPUPS,
+    ID_CHK_KPM_BADGE, ID_CHK_LAUNCH_LOGIN, ID_CHK_MUTE_ALL_SOUNDS, ID_CHK_PACK_ACC_BASE,
+    ID_CHK_PACK_SMOOTH, ID_CHK_PETTING, ID_CHK_PETTING_SOUND, ID_CHK_POMO_AUTOREPEAT,
+    ID_CHK_POMO_SOUND, ID_CHK_TURBO_TYPING, ID_CHK_WINDOW_PERCH, ID_ED_GENTLE_NUDGE_MINS,
+    ID_ED_PACK_GUIDE, ID_ED_PACK_NAME, ID_ED_POMO_FOCUS, ID_ED_POMO_LONG, ID_ED_POMO_SESSIONS,
+    ID_ED_POMO_SHORT, ID_ED_SKIN_NAME, ID_ED_TURBO_KPM, ID_NAV_BASE, ID_POMO_CHART,
+    ID_RAD_AUDIO_ANY, ID_RAD_AUDIO_MEDIA, ID_RAD_AUDIO_OFF, ID_SWATCH_BASE, ID_TB_OPACITY,
+    ID_TB_SCALE, ID_UD_GENTLE_NUDGE_MINS, ID_UD_POMO_FOCUS, ID_UD_POMO_LONG, ID_UD_POMO_SESSIONS,
     ID_UD_POMO_SHORT, ID_UD_TURBO_KPM, PAGE_CLASS,
 };
 
@@ -113,6 +113,31 @@ pub(super) unsafe fn create_pages_and_controls(
         s(96),
         s(36),
     );
+
+    // Spec Sheet live pose switcher buttons (sheet spans x=650..906, y=78..596)
+    let pose_keys = [
+        Key::SpecPoseIdle,
+        Key::SpecPoseTyping,
+        Key::SpecPoseMusic,
+        Key::SpecPoseRoam,
+    ];
+    let mut btn_spec_pose = [HWND::default(); 4];
+    for (i, slot) in btn_spec_pose.iter_mut().enumerate() {
+        *slot = create_ctrl(
+            hwnd,
+            hinst,
+            theme.font_tag,
+            w!("BUTTON"),
+            t(snap.cfg.lang, pose_keys[i]),
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | WINDOW_STYLE(BS_OWNERDRAW as u32),
+            Default::default(),
+            ID_BTN_SPEC_POSE_BASE + i as i32,
+            s(664 + i as i32 * 58),
+            s(272),
+            s(54),
+            s(22),
+        );
+    }
 
     // 5 middle pages
     let page_x = s(SIDEBAR_W_DIP);
@@ -1774,6 +1799,7 @@ pub(super) unsafe fn create_pages_and_controls(
         nav_btns,
         pages,
         btn_close,
+        btn_spec_pose,
         lbl_lang,
         cb_lang,
         lbl_scale,
@@ -1903,6 +1929,9 @@ pub(super) unsafe fn create_pages_and_controls(
         capture(btn, hwnd, false, None);
     }
     capture(controls.btn_close, hwnd, false, None);
+    for btn in controls.btn_spec_pose {
+        capture(btn, hwnd, false, None);
+    }
     for page in controls.pages {
         capture(page, hwnd, false, None);
     }
@@ -2158,6 +2187,15 @@ pub(super) unsafe fn sync_pages_from_snapshot(
     let lang = cfg.lang;
     set_text(c.hwnd, t(lang, Key::SettingsWindowTitle));
     set_text(c.btn_close, t(lang, Key::SettingsClose));
+    for (btn, key) in c.btn_spec_pose.into_iter().zip([
+        Key::SpecPoseIdle,
+        Key::SpecPoseTyping,
+        Key::SpecPoseMusic,
+        Key::SpecPoseRoam,
+    ]) {
+        set_text(btn, t(lang, key));
+        let _ = InvalidateRect(btn, None, false);
+    }
 
     // Sidebar nav buttons
     let nav_keys = [

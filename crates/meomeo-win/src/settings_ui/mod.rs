@@ -38,7 +38,7 @@ use pages::{
     sync_appearance_subtab_visibility, sync_pages_from_snapshot, PACK_MAX_SCROLL_DIP,
     PACK_SUBTAB_CONTENT_H_DIP, PACK_VIEWPORT_H_DIP,
 };
-use spec_sheet::{paint_spec_sheet, render_cat_preview_bgra, PreviewVisualKey};
+use spec_sheet::{paint_spec_sheet, render_cat_preview_bgra, PreviewPosePreset, PreviewVisualKey};
 use theme::{
     draw_neo_box, draw_pill, draw_text_str, rgb, scale_px, tint_titlebar, ThemeGdi, COL_GREEN,
     COL_INK, COL_MUTED, COL_RED, COL_WHITE, HEADER_H_DIP, SIDEBAR_W_DIP,
@@ -141,6 +141,7 @@ const ID_BTN_PACK_DEL_ACC: i32 = 2254;
 const ID_CHK_PACK_SMOOTH: i32 = 2255;
 const ID_ED_PACK_GUIDE: i32 = 2256;
 const ID_CHK_PACK_ACC_BASE: i32 = 2260;
+const ID_BTN_SPEC_POSE_BASE: i32 = 2270;
 
 // Page 2 — Audio Sync
 const ID_RAD_AUDIO_OFF: i32 = 2301;
@@ -207,6 +208,7 @@ struct SettingsControls {
     nav_btns: [HWND; 5],
     pages: [HWND; 5],
     btn_close: HWND,
+    btn_spec_pose: [HWND; 4],
 
     // General labels & controls
     lbl_lang: HWND,
@@ -360,6 +362,7 @@ struct SettingsWindowState {
     pomo_chart_layout: Option<PomodoroChartLayout>,
     pomo_chart_bars: [PomodoroChartBar; 7],
     preview_renderer: Renderer,
+    preview_pose: PreviewPosePreset,
     preview_key: Option<PreviewVisualKey>,
     preview_bgra: Vec<u8>,
     preview_w: u32,
@@ -548,6 +551,7 @@ pub unsafe fn open_or_focus(
                 is_today: false,
             }),
             preview_renderer: Renderer::new(),
+            preview_pose: PreviewPosePreset::Idle,
             preview_key: None,
             preview_bgra: Vec::new(),
             preview_w: 0,
@@ -846,9 +850,10 @@ fn snapshot_from_state(s: &SettingsWindowState) -> SettingsSnapshot {
 fn refresh_preview_in_state(s: &mut SettingsWindowState) {
     let snap = snapshot_from_state(s);
     let effective = s.draft_palette.or(s.active_custom_palette);
-    let key = PreviewVisualKey::from_snap_with_palette(&snap, effective);
+    let key = PreviewVisualKey::from_snap_with_palette(&snap, effective, s.preview_pose);
     if s.preview_key != Some(key) {
-        let (bgra, pw, ph) = render_cat_preview_bgra(&mut s.preview_renderer, &snap, effective);
+        let (bgra, pw, ph) =
+            render_cat_preview_bgra(&mut s.preview_renderer, &snap, effective, s.preview_pose);
         s.preview_bgra = bgra;
         s.preview_w = pw;
         s.preview_h = ph;
@@ -1607,6 +1612,29 @@ unsafe extern "system" fn settings_wnd_proc(
             };
 
             let cmd = match (id, code) {
+                (x, BN_CLICKED)
+                    if (ID_BTN_SPEC_POSE_BASE..ID_BTN_SPEC_POSE_BASE + 4).contains(&x) =>
+                {
+                    let next = PreviewPosePreset::from_index((x - ID_BTN_SPEC_POSE_BASE) as usize);
+                    let btns = SETTINGS.with(|cell| {
+                        cell.try_borrow_mut().ok().and_then(|mut g| {
+                            let s = g.as_mut()?;
+                            if s.preview_pose == next {
+                                return None;
+                            }
+                            s.preview_pose = next;
+                            refresh_preview_in_state(s);
+                            Some(s.controls.btn_spec_pose)
+                        })
+                    });
+                    if let Some(btns) = btns {
+                        for btn in btns {
+                            let _ = InvalidateRect(btn, None, false);
+                        }
+                        let _ = InvalidateRect(hwnd, None, false);
+                    }
+                    None
+                }
                 (ID_BTN_APP_SUB_SKIN | ID_BTN_APP_SUB_PACK, BN_CLICKED) => {
                     let target_sub = usize::from(id == ID_BTN_APP_SUB_PACK);
                     let info = SETTINGS.with(|cell| {
