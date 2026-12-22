@@ -849,3 +849,122 @@ fn main() {
     generate_app_icon(Path::new("assets/meomeo.ico"));
     println!("Rendered preview PNGs to out/ and assets/meomeo.ico");
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Reads the icon file back and returns sorted (width, height) pairs in pixels.
+    fn decode_icon_sizes(path: &Path) -> Vec<(u32, u32)> {
+        let file = fs::File::open(path).expect("open generated ico");
+        let icon_dir = ico::IconDir::read(file).expect("parse generated ico");
+        let mut sizes: Vec<(u32, u32)> = icon_dir
+            .entries()
+            .iter()
+            .map(|entry| {
+                // ICO directory headers store 0 for a 256 px dimension.
+                let w = entry.width();
+                let h = entry.height();
+                (if w == 0 { 256 } else { w }, if h == 0 { 256 } else { h })
+            })
+            .collect();
+        sizes.sort_unstable();
+        sizes
+    }
+
+    #[test]
+    fn icon_contains_expected_sizes_16_to_256() {
+        let dir_name = format!("meomeo-preview-test-{}", std::process::id());
+        let dir = std::env::temp_dir().join(dir_name);
+        fs::create_dir_all(&dir).expect("create temp dir");
+        let tmp_ico = dir.join("app_icon_sizes.ico");
+
+        generate_app_icon(&tmp_ico);
+        let sizes = decode_icon_sizes(&tmp_ico);
+
+        fs::remove_file(&tmp_ico).ok();
+        fs::remove_dir_all(&dir).ok();
+        assert_eq!(sizes, [(16, 16), (32, 32), (48, 48), (64, 64), (256, 256)]);
+    }
+
+    #[test]
+    fn unpremultiply_invariants() {
+        // a == 0: fully transparent pixels collapse to zeroed RGBA.
+        assert_eq!(unpremultiply(&[0, 0, 0, 0]), [0, 0, 0, 0]);
+        assert_eq!(unpremultiply(&[200, 100, 50, 0]), [0, 0, 0, 0]);
+
+        // a == 255: opaque pixels keep their RGB channels unchanged.
+        assert_eq!(unpremultiply(&[10, 20, 30, 255]), [10, 20, 30, 255]);
+        assert_eq!(unpremultiply(&[255, 255, 255, 255]), [255, 255, 255, 255]);
+
+        // Partial alpha: no panic, output length preserved, alpha byte kept and
+        // channels un-premultiplied (>= source) while clamped to 255.
+        for a in [1u8, 64, 128, 200] {
+            let out = unpremultiply(&[64, 32, 96, a]);
+            assert_eq!(out.len(), 4);
+            assert_eq!(out[3], a);
+            assert!((64..=255).contains(&out[0]));
+            assert!((32..=255).contains(&out[1]));
+            assert!((96..=255).contains(&out[2]));
+        }
+
+        // Output length matches the input length for a full RGBA buffer.
+        let input: Vec<u8> = (0..64).collect();
+        assert_eq!(unpremultiply(&input).len(), 64);
+    }
+
+    #[test]
+    fn atlas_grid_and_render_outputs_valid() {
+        // Frame pack atlas grids must keep their fixed cell counts.
+        assert_eq!(
+            meomeo_core::DESK_PACK_COLS * meomeo_core::DESK_PACK_ROWS,
+            15
+        );
+        assert_eq!(
+            meomeo_core::DESK_PACK_COLS * meomeo_core::DESK_PACK_SMOOTH_ROWS,
+            20
+        );
+        assert_eq!(
+            meomeo_core::ROAM_PACK_COLS * meomeo_core::ROAM_PACK_ROWS,
+            24
+        );
+
+        let desk = render_desk(
+            &Pose::default(),
+            &KeyboardState::default(),
+            SkinId::Black,
+            true,
+            BubbleKind::None,
+            0.0,
+            1.0,
+            &DeskRenderOpts::default(),
+        )
+        .expect("render desk at 1.0x");
+        assert_eq!((desk.width(), desk.height()), (360, 320));
+        assert!(
+            desk.data().chunks(4).any(|px| px[3] > 0),
+            "desk render should contain visible pixels"
+        );
+
+        let roam = render_roam(
+            &Pose {
+                view: ViewMode::Side(Facing::Right),
+                roam_sub: RoamSubPose::Walk,
+                walk_phase: 0.0,
+                ..Pose::default()
+            },
+            SkinId::Orange,
+            None,
+            HeadAccessory::None,
+            BubbleKind::None,
+            0.0,
+            1.0,
+        )
+        .expect("render roam at 1.0x");
+        assert_eq!((roam.width(), roam.height()), (200, 200));
+        assert!(
+            roam.data().chunks(4).any(|px| px[3] > 0),
+            "roam render should contain visible pixels"
+        );
+    }
+}
