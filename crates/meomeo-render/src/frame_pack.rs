@@ -91,16 +91,41 @@ pub fn premultiply_layer(rgba: &[u8], width: u32, height: u32) -> LoadedFrameLay
     }
 }
 
-/// Decodes an arbitrary PNG into unpremultiplied RGBA8 while blocking decompression bombs.
-pub fn decode_png_rgba(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FramePackImportError {
+    FileTooLarge,
+    DimensionsTooLarge,
+    PixelCountTooLarge,
+    InvalidPng,
+    InvalidPackName,
+    IoError,
+    InvalidCellSize,
+}
+
+impl std::fmt::Display for FramePackImportError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let msg = match self {
+            Self::FileTooLarge => "png file exceeds bytes limit",
+            Self::DimensionsTooLarge => "png dimensions exceed safety limits",
+            Self::PixelCountTooLarge => "png pixel count exceeds safety limit",
+            Self::InvalidPng => "invalid png data",
+            Self::InvalidPackName => "invalid frame pack name",
+            Self::IoError => "frame pack io error",
+            Self::InvalidCellSize => "invalid cell index or size",
+        };
+        f.write_str(msg)
+    }
+}
+
+impl std::error::Error for FramePackImportError {}
+
+/// Decodes an arbitrary PNG into unpremultiplied RGBA8 with typed error variants.
+pub fn decode_png_rgba_typed(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), FramePackImportError> {
     if bytes.is_empty() {
-        return Err("empty png bytes".to_string());
+        return Err(FramePackImportError::InvalidPng);
     }
     if bytes.len() > MAX_FRAME_PNG_BYTES {
-        return Err(format!(
-            "png file exceeds {} bytes limit",
-            MAX_FRAME_PNG_BYTES
-        ));
+        return Err(FramePackImportError::FileTooLarge);
     }
 
     let mut decoder = png::Decoder::new(Cursor::new(bytes));
@@ -111,41 +136,38 @@ pub fn decode_png_rgba(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
 
     let mut reader = decoder
         .read_info()
-        .map_err(|e| format!("png header: {e}"))?;
+        .map_err(|_| FramePackImportError::InvalidPng)?;
     let info_hdr = reader.info();
     let w = info_hdr.width;
     let h = info_hdr.height;
-    let total_px = u64::from(w) * u64::from(h);
-    if w == 0
-        || h == 0
-        || w > MAX_FRAME_PNG_DIM
-        || h > MAX_FRAME_PNG_DIM
-        || total_px > MAX_FRAME_PNG_PIXELS
-    {
-        return Err(format!("png dimensions {w}x{h} exceed safety limits"));
+    if w == 0 || h == 0 || w > MAX_FRAME_PNG_DIM || h > MAX_FRAME_PNG_DIM {
+        return Err(FramePackImportError::DimensionsTooLarge);
+    }
+    if u64::from(w) * u64::from(h) > MAX_FRAME_PNG_PIXELS {
+        return Err(FramePackImportError::PixelCountTooLarge);
     }
 
     let out_size = reader.output_buffer_size();
     if out_size > MAX_PNG_DECODE_ALLOC_BYTES {
-        return Err(format!("png output buffer {out_size} exceeds safety limit"));
+        return Err(FramePackImportError::InvalidPng);
     }
     let mut buf = vec![0u8; out_size];
     let frame = reader
         .next_frame(&mut buf)
-        .map_err(|e| format!("png frame: {e}"))?;
+        .map_err(|_| FramePackImportError::InvalidPng)?;
     let raw = &buf[..frame.buffer_size()];
 
     let px_count = (frame.width as usize) * (frame.height as usize);
     let rgba = match frame.color_type {
         png::ColorType::Rgba => {
             if raw.len() < px_count * 4 {
-                return Err("truncated rgba frame".to_string());
+                return Err(FramePackImportError::InvalidPng);
             }
             raw[..px_count * 4].to_vec()
         }
         png::ColorType::Rgb => {
             if raw.len() < px_count * 3 {
-                return Err("truncated rgb frame".to_string());
+                return Err(FramePackImportError::InvalidPng);
             }
             let mut out = Vec::with_capacity(px_count * 4);
             for rgb in raw[..px_count * 3].as_chunks::<3>().0 {
@@ -155,7 +177,7 @@ pub fn decode_png_rgba(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
         }
         png::ColorType::GrayscaleAlpha => {
             if raw.len() < px_count * 2 {
-                return Err("truncated gray-alpha frame".to_string());
+                return Err(FramePackImportError::InvalidPng);
             }
             let mut out = Vec::with_capacity(px_count * 4);
             for ga in raw[..px_count * 2].as_chunks::<2>().0 {
@@ -165,7 +187,7 @@ pub fn decode_png_rgba(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
         }
         png::ColorType::Grayscale => {
             if raw.len() < px_count {
-                return Err("truncated gray frame".to_string());
+                return Err(FramePackImportError::InvalidPng);
             }
             let mut out = Vec::with_capacity(px_count * 4);
             for &g in &raw[..px_count] {
@@ -173,10 +195,15 @@ pub fn decode_png_rgba(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
             }
             out
         }
-        png::ColorType::Indexed => return Err("unexpected unexpanded indexed png".to_string()),
+        png::ColorType::Indexed => return Err(FramePackImportError::InvalidPng),
     };
 
     Ok((frame.width, frame.height, rgba))
+}
+
+/// Decodes an arbitrary PNG into unpremultiplied RGBA8 while blocking decompression bombs.
+pub fn decode_png_rgba(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
+    decode_png_rgba_typed(bytes).map_err(|e| e.to_string())
 }
 
 /// Scales an unpremultiplied RGBA8 buffer using crisp nearest-neighbor sampling.

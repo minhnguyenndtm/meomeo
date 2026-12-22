@@ -547,7 +547,12 @@ fn frame_pack_import_rejects_bad_png_and_unsafe_ids_preserving_pack() {
     ] {
         let err = import_pack_sheet(&paths, &m.id, FramePackMode::Desk, &bad)
             .expect_err(&format!("{label} png must be rejected"));
-        assert!(err.contains("png"), "unexpected error for {label}: {err}");
+        let expected_err = if label == "oversized" {
+            FramePackImportError::FileTooLarge
+        } else {
+            FramePackImportError::InvalidPng
+        };
+        assert_eq!(err, expected_err, "unexpected error for {label}: {err}");
         assert!(
             !desk_path.exists(),
             "{label} payload created a desk sheet file"
@@ -579,7 +584,7 @@ fn frame_pack_import_rejects_bad_png_and_unsafe_ids_preserving_pack() {
         assert_eq!(
             import_pack_sheet(&paths, bad_id, FramePackMode::Desk, &desk_png)
                 .expect_err(&format!("id {bad_id:?} must be rejected")),
-            "invalid frame pack id"
+            FramePackImportError::InvalidPackName
         );
     }
     assert_eq!(list_frame_packs(&paths).len(), 1);

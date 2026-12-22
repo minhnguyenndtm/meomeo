@@ -9,7 +9,7 @@ mod theme;
 
 use std::cell::{Cell, RefCell};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use controls::{
@@ -30,7 +30,8 @@ use meomeo_core::{
     ROAM_PACK_ROWS,
 };
 use meomeo_render::{
-    decode_png_rgba, LoadedFramePack, PomodoroChartLayout, Renderer, MAX_FRAME_PNG_BYTES,
+    decode_png_rgba_typed, FramePackImportError, LoadedFramePack, PomodoroChartLayout, Renderer,
+    MAX_FRAME_PNG_BYTES,
 };
 use pages::{
     create_pages_and_controls, dispatch_page_command, paint_page,
@@ -801,13 +802,28 @@ unsafe fn pick_png_file_win32(owner: HWND, save_mode: bool, default_name: &str) 
     }
 }
 
-fn read_validated_png_bytes(path: &PathBuf) -> Result<Vec<u8>, ()> {
-    let meta = fs::metadata(path).map_err(|_| ())?;
-    if !meta.is_file() || meta.len() > MAX_FRAME_PNG_BYTES as u64 {
-        return Err(());
+fn import_error_to_key(err: FramePackImportError) -> Key {
+    match err {
+        FramePackImportError::FileTooLarge => Key::PackErrFileTooLarge,
+        FramePackImportError::DimensionsTooLarge => Key::PackErrDimensionsTooLarge,
+        FramePackImportError::PixelCountTooLarge => Key::PackErrPixelCountTooLarge,
+        FramePackImportError::InvalidPng => Key::PackErrInvalidPng,
+        FramePackImportError::InvalidPackName => Key::PackErrInvalidPackName,
+        FramePackImportError::IoError => Key::PackErrIoError,
+        FramePackImportError::InvalidCellSize => Key::PackErrInvalidCellSize,
     }
-    let bytes = fs::read(path).map_err(|_| ())?;
-    decode_png_rgba(&bytes).map_err(|_| ())?;
+}
+
+fn read_validated_png_bytes(path: &Path) -> Result<Vec<u8>, FramePackImportError> {
+    let meta = fs::metadata(path).map_err(|_| FramePackImportError::IoError)?;
+    if !meta.is_file() {
+        return Err(FramePackImportError::IoError);
+    }
+    if meta.len() > MAX_FRAME_PNG_BYTES as u64 {
+        return Err(FramePackImportError::FileTooLarge);
+    }
+    let bytes = fs::read(path).map_err(|_| FramePackImportError::IoError)?;
+    decode_png_rgba_typed(&bytes)?;
     Ok(bytes)
 }
 
@@ -1812,16 +1828,16 @@ unsafe extern "system" fn settings_wnd_proc(
                                         });
                                         Some(AppCommand::ImportFramePackSheet(pack_id, mode, bytes))
                                     }
-                                    Err(()) => {
+                                    Err(err) => {
+                                        let key = import_error_to_key(err);
                                         SETTINGS.with(|cell| {
                                             if let Ok(mut g) = cell.try_borrow_mut() {
                                                 if let Some(s) = g.as_mut() {
-                                                    s.pack_status_key =
-                                                        Some((Key::PackImportFailed, true));
+                                                    s.pack_status_key = Some((key, true));
                                                 }
                                             }
                                         });
-                                        set_text(c.lbl_pack_hint, t(lang, Key::PackImportFailed));
+                                        set_text(c.lbl_pack_hint, t(lang, key));
                                         let _ = InvalidateRect(c.lbl_pack_hint, None, true);
                                         None
                                     }
@@ -1897,16 +1913,16 @@ unsafe extern "system" fn settings_wnd_proc(
                                             pack_id, mode, cell_idx, bytes,
                                         ))
                                     }
-                                    Err(()) => {
+                                    Err(err) => {
+                                        let key = import_error_to_key(err);
                                         SETTINGS.with(|cell| {
                                             if let Ok(mut g) = cell.try_borrow_mut() {
                                                 if let Some(s) = g.as_mut() {
-                                                    s.pack_status_key =
-                                                        Some((Key::PackImportFailed, true));
+                                                    s.pack_status_key = Some((key, true));
                                                 }
                                             }
                                         });
-                                        set_text(c.lbl_pack_hint, t(lang, Key::PackImportFailed));
+                                        set_text(c.lbl_pack_hint, t(lang, key));
                                         let _ = InvalidateRect(c.lbl_pack_hint, None, true);
                                         None
                                     }
@@ -1945,16 +1961,16 @@ unsafe extern "system" fn settings_wnd_proc(
                                     Ok(bytes) => Some(AppCommand::ImportFramePackAccessory(
                                         pack_id, mode, name, bytes,
                                     )),
-                                    Err(()) => {
+                                    Err(err) => {
+                                        let key = import_error_to_key(err);
                                         SETTINGS.with(|cell| {
                                             if let Ok(mut g) = cell.try_borrow_mut() {
                                                 if let Some(s) = g.as_mut() {
-                                                    s.pack_status_key =
-                                                        Some((Key::PackImportFailed, true));
+                                                    s.pack_status_key = Some((key, true));
                                                 }
                                             }
                                         });
-                                        set_text(c.lbl_pack_hint, t(lang, Key::PackImportFailed));
+                                        set_text(c.lbl_pack_hint, t(lang, key));
                                         let _ = InvalidateRect(c.lbl_pack_hint, None, true);
                                         None
                                     }

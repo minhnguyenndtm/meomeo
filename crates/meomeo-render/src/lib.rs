@@ -19,9 +19,9 @@ pub use chart::{
 };
 pub use frame_pack::{
     cell_has_visible_pixels, compose_cells_into_sheet, cut_sheet_into_cells,
-    decode_and_normalize_png, decode_png_rgba, detect_pack_source_scale, encode_rgba_png,
-    generate_template_grid_png, premultiply_layer, scale_rgba_nearest, LoadedFrameLayer,
-    LoadedFramePack, MAX_FRAME_PNG_BYTES,
+    decode_and_normalize_png, decode_png_rgba, decode_png_rgba_typed, detect_pack_source_scale,
+    encode_rgba_png, generate_template_grid_png, premultiply_layer, scale_rgba_nearest,
+    FramePackImportError, LoadedFrameLayer, LoadedFramePack, MAX_FRAME_PNG_BYTES,
 };
 use props::{draw_bubble, rounded_rect_path};
 use sprites::{

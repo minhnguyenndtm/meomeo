@@ -12,9 +12,10 @@ use meomeo_core::{
     DESK_PACK_SMOOTH_ROWS, ROAM_PACK_COLS, ROAM_PACK_ROWS,
 };
 use meomeo_render::frame_pack::{
-    cell_has_visible_pixels, compose_cells_into_sheet, decode_png_rgba, detect_pack_source_scale,
-    premultiply_layer, scale_rgba_nearest, LoadedFrameLayer, LoadedFramePack, MAX_FRAME_PNG_BYTES,
-    MAX_FRAME_PNG_DIM, MAX_FRAME_PNG_PIXELS,
+    cell_has_visible_pixels, compose_cells_into_sheet, decode_png_rgba, decode_png_rgba_typed,
+    detect_pack_source_scale, premultiply_layer, scale_rgba_nearest, FramePackImportError,
+    LoadedFrameLayer, LoadedFramePack, MAX_FRAME_PNG_BYTES, MAX_FRAME_PNG_DIM,
+    MAX_FRAME_PNG_PIXELS,
 };
 use meomeo_render::sprites::{DESK_CELL_H, DESK_CELL_W, ROAM_CELL_H, ROAM_CELL_W};
 use meomeo_render::{DeskRenderOpts, Renderer};
@@ -339,7 +340,7 @@ fn png_decode_expands_indexed_and_sixteen_bit_and_enforces_safety_limits() {
 
     // Empty input is rejected before touching the decoder.
     let empty_err = decode_png_rgba(&[]).expect_err("empty payload must fail");
-    assert_eq!(empty_err, "empty png bytes");
+    assert_eq!(empty_err, FramePackImportError::InvalidPng.to_string());
 
     // Oversized payloads are rejected by the 8 MiB cap before any decoding.
     let mut oversized = png_rgba8(1, 1, [1, 2, 3, 255]);
@@ -354,7 +355,10 @@ fn png_decode_expands_indexed_and_sixteen_bit_and_enforces_safety_limits() {
     // Dimension bombs are rejected, the exact limit still decodes.
     let bomb = png_rgba8(MAX_FRAME_PNG_DIM + 1, 1, [0, 0, 0, 255]);
     let dim_err = decode_png_rgba(&bomb).expect_err("dimension bomb must fail");
-    assert_eq!(dim_err, "png dimensions 4097x1 exceed safety limits");
+    assert_eq!(
+        dim_err,
+        FramePackImportError::DimensionsTooLarge.to_string()
+    );
     let limit_ok = png_rgba8(MAX_FRAME_PNG_DIM, 1, [9, 8, 7, 255]);
     let (limit_w, limit_h, limit_rgba) = decode_png_rgba(&limit_ok).expect("limit size decodes");
     assert_eq!((limit_w, limit_h), (MAX_FRAME_PNG_DIM, 1));
@@ -890,4 +894,61 @@ fn hidpi_2x_and_4x_frame_packs_render_cleanly_and_keep_1x_nearest() {
     assert_ne!(sample, RED);
     assert_ne!(sample, BLUE);
     assert!(sample[0] > 0 && sample[2] > 0);
+}
+
+#[test]
+fn decode_png_rgba_typed_reports_structured_error_variants() {
+    assert_eq!(
+        decode_png_rgba_typed(&[]),
+        Err(FramePackImportError::InvalidPng)
+    );
+    assert_eq!(
+        decode_png_rgba_typed(b"not a png"),
+        Err(FramePackImportError::InvalidPng)
+    );
+
+    let oversized = vec![0u8; MAX_FRAME_PNG_BYTES + 1];
+    assert_eq!(
+        decode_png_rgba_typed(&oversized),
+        Err(FramePackImportError::FileTooLarge)
+    );
+
+    // Crafted IHDR with width = MAX_FRAME_PNG_DIM + 1 triggers DimensionsTooLarge.
+    let mut bad_dim = png_rgba8(1, 1, RED);
+    bad_dim[16..20].copy_from_slice(&(MAX_FRAME_PNG_DIM + 1).to_be_bytes());
+    let crc = {
+        let mut c = 0xffff_ffffu32;
+        for &b in &bad_dim[12..29] {
+            c ^= u32::from(b);
+            for _ in 0..8 {
+                c = if (c & 1) != 0 {
+                    (c >> 1) ^ 0xedb8_8320
+                } else {
+                    c >> 1
+                };
+            }
+        }
+        !c
+    };
+    bad_dim[29..33].copy_from_slice(&crc.to_be_bytes());
+    assert_eq!(
+        decode_png_rgba_typed(&bad_dim),
+        Err(FramePackImportError::DimensionsTooLarge)
+    );
+
+    for variant in [
+        FramePackImportError::FileTooLarge,
+        FramePackImportError::DimensionsTooLarge,
+        FramePackImportError::PixelCountTooLarge,
+        FramePackImportError::InvalidPng,
+        FramePackImportError::InvalidPackName,
+        FramePackImportError::IoError,
+        FramePackImportError::InvalidCellSize,
+    ] {
+        assert!(!variant.to_string().is_empty(), "{variant:?} Display empty");
+    }
+    assert_eq!(
+        decode_png_rgba(&[]).unwrap_err(),
+        FramePackImportError::InvalidPng.to_string()
+    );
 }

@@ -14,8 +14,9 @@ use meomeo_core::{
 use meomeo_render::sprites::{DESK_CELL_H, DESK_CELL_W, ROAM_CELL_H, ROAM_CELL_W};
 use meomeo_render::{
     cell_has_visible_pixels, compose_cells_into_sheet, cut_sheet_into_cells,
-    decode_and_normalize_png, decode_png_rgba, detect_pack_source_scale, encode_rgba_png,
-    premultiply_layer, scale_rgba_nearest, LoadedFrameLayer, LoadedFramePack, MAX_FRAME_PNG_BYTES,
+    decode_and_normalize_png, decode_png_rgba, decode_png_rgba_typed, detect_pack_source_scale,
+    encode_rgba_png, premultiply_layer, scale_rgba_nearest, FramePackImportError, LoadedFrameLayer,
+    LoadedFramePack, MAX_FRAME_PNG_BYTES,
 };
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::HWND;
@@ -589,17 +590,19 @@ pub fn import_pack_sheet(
     pack_id: &str,
     mode: FramePackMode,
     png_bytes: &[u8],
-) -> Result<FramePackManifest, String> {
-    let dir = pack_dir_safe(paths, pack_id)?;
-    let mut manifest = load_pack_manifest(&dir, pack_id).ok_or("frame pack not found")?;
+) -> Result<FramePackManifest, FramePackImportError> {
+    let dir = pack_dir_safe(paths, pack_id).map_err(|_| FramePackImportError::InvalidPackName)?;
+    let mut manifest = load_pack_manifest(&dir, pack_id).ok_or(FramePackImportError::IoError)?;
     let (cols, rows, cw, ch, _, file_name) = pack_grid_dims(mode, manifest.desk_smooth);
-    let (sw, sh, raw_rgba) = decode_png_rgba(png_bytes)?;
+    let (sw, sh, raw_rgba) = decode_png_rgba_typed(png_bytes)?;
     let s = u32::from(detect_pack_source_scale(sw, sh, cols, rows, cw, ch));
     let (scw, sch) = (cw * s, ch * s);
     let cells = cut_sheet_into_cells(&raw_rgba, sw, sh, cols, rows, scw, sch);
     let sheet_rgba = compose_cells_into_sheet(&cells, cols, rows, scw, sch);
-    let out_png = encode_rgba_png(&sheet_rgba, cols * scw, rows * sch)?;
-    write_bytes_atomic(&dir.join(file_name), &out_png)?;
+    let out_png = encode_rgba_png(&sheet_rgba, cols * scw, rows * sch)
+        .map_err(|_| FramePackImportError::InvalidPng)?;
+    write_bytes_atomic(&dir.join(file_name), &out_png)
+        .map_err(|_| FramePackImportError::IoError)?;
 
     match mode {
         FramePackMode::Desk => {
@@ -611,7 +614,7 @@ pub fn import_pack_sheet(
         }
         FramePackMode::Roam => manifest.has_roam = true,
     }
-    save_pack_manifest(&dir, &manifest)?;
+    save_pack_manifest(&dir, &manifest).map_err(|_| FramePackImportError::IoError)?;
     Ok(manifest)
 }
 
@@ -621,15 +624,16 @@ pub fn import_pack_single_cell(
     mode: FramePackMode,
     cell_idx: usize,
     png_bytes: &[u8],
-) -> Result<FramePackManifest, String> {
-    let dir = pack_dir_safe(paths, pack_id)?;
-    let mut manifest = load_pack_manifest(&dir, pack_id).ok_or("frame pack not found")?;
+) -> Result<FramePackManifest, FramePackImportError> {
+    let dir = pack_dir_safe(paths, pack_id).map_err(|_| FramePackImportError::InvalidPackName)?;
+    let mut manifest = load_pack_manifest(&dir, pack_id).ok_or(FramePackImportError::IoError)?;
     let (cols, rows, cw, ch, max_cells, file_name) = pack_grid_dims(mode, manifest.desk_smooth);
     if cell_idx >= max_cells {
-        return Err("cell index out of range".to_string());
+        return Err(FramePackImportError::InvalidCellSize);
     }
 
-    let cell_rgba = decode_and_normalize_png(png_bytes, cw, ch)?;
+    let (cw_src, ch_src, raw_cell) = decode_png_rgba_typed(png_bytes)?;
+    let cell_rgba = scale_rgba_nearest(&raw_cell, cw_src, ch_src, cw, ch);
     let sheet_path = dir.join(file_name);
     let mut cells = if let Some(existing_bytes) = read_png_bytes_guarded(&sheet_path) {
         if let Ok((ew, eh, ergba)) = decode_png_rgba(&existing_bytes) {
@@ -658,8 +662,9 @@ pub fn import_pack_single_cell(
     cells[cell_idx] = cell_rgba;
 
     let sheet_rgba = compose_cells_into_sheet(&cells, cols, rows, cw, ch);
-    let out_png = encode_rgba_png(&sheet_rgba, cols * cw, rows * ch)?;
-    write_bytes_atomic(&sheet_path, &out_png)?;
+    let out_png = encode_rgba_png(&sheet_rgba, cols * cw, rows * ch)
+        .map_err(|_| FramePackImportError::InvalidPng)?;
+    write_bytes_atomic(&sheet_path, &out_png).map_err(|_| FramePackImportError::IoError)?;
 
     match mode {
         FramePackMode::Desk => {
@@ -671,7 +676,7 @@ pub fn import_pack_single_cell(
         }
         FramePackMode::Roam => manifest.has_roam = true,
     }
-    save_pack_manifest(&dir, &manifest)?;
+    save_pack_manifest(&dir, &manifest).map_err(|_| FramePackImportError::IoError)?;
     Ok(manifest)
 }
 
@@ -681,21 +686,22 @@ pub fn import_pack_accessory(
     mode: FramePackMode,
     raw_name: &str,
     png_bytes: &[u8],
-) -> Result<FramePackManifest, String> {
-    let dir = pack_dir_safe(paths, pack_id)?;
-    let mut manifest = load_pack_manifest(&dir, pack_id).ok_or("frame pack not found")?;
+) -> Result<FramePackManifest, FramePackImportError> {
+    let dir = pack_dir_safe(paths, pack_id).map_err(|_| FramePackImportError::InvalidPackName)?;
+    let mut manifest = load_pack_manifest(&dir, pack_id).ok_or(FramePackImportError::IoError)?;
     if manifest.accessories(mode).len() >= MAX_PACK_ACCESSORIES {
-        return Err("maximum accessories reached".to_string());
+        return Err(FramePackImportError::IoError);
     }
     let (cols, rows, cw, ch, _, _) = pack_grid_dims(mode, manifest.desk_smooth);
-    let (sw, sh, _) = decode_png_rgba(png_bytes)?;
+    let (sw, sh, raw_rgba) = decode_png_rgba_typed(png_bytes)?;
     let (tw, th) = if sw >= cw * 2 && sh >= ch * 2 {
         (cw * cols, ch * rows)
     } else {
         (cw, ch)
     };
-    let norm_rgba = decode_and_normalize_png(png_bytes, tw, th)?;
-    let out_png = encode_rgba_png(&norm_rgba, tw, th)?;
+    let norm_rgba = scale_rgba_nearest(&raw_rgba, sw, sh, tw, th);
+    let out_png =
+        encode_rgba_png(&norm_rgba, tw, th).map_err(|_| FramePackImportError::InvalidPng)?;
 
     let existing_ids: Vec<String> = manifest
         .accessories(mode)
@@ -728,9 +734,9 @@ pub fn import_pack_accessory(
     let file_name = format!("acc_{prefix}_{acc_id}.png");
     let dst = dir.join(&file_name);
     if dst.parent() != Some(dir.as_path()) {
-        return Err("accessory path escapes pack dir".to_string());
+        return Err(FramePackImportError::InvalidPackName);
     }
-    write_bytes_atomic(&dst, &out_png)?;
+    write_bytes_atomic(&dst, &out_png).map_err(|_| FramePackImportError::IoError)?;
 
     manifest.accessories_mut(mode).push(FramePackAccessory {
         id: acc_id,
@@ -738,7 +744,7 @@ pub fn import_pack_accessory(
         file: file_name,
         enabled: true,
     });
-    save_pack_manifest(&dir, &manifest)?;
+    save_pack_manifest(&dir, &manifest).map_err(|_| FramePackImportError::IoError)?;
     Ok(manifest)
 }
 
