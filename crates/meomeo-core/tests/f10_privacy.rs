@@ -14,6 +14,7 @@ const CORE_SOURCES: &[(&str, &str)] = &[
     ("audio.rs", include_str!("../src/audio.rs")),
     ("brain/mod.rs", include_str!("../src/brain/mod.rs")),
     ("brain/perch.rs", include_str!("../src/brain/perch.rs")),
+    ("brain/desk.rs", include_str!("../src/brain/desk.rs")),
     ("config.rs", include_str!("../src/config.rs")),
     ("i18n.rs", include_str!("../src/i18n.rs")),
     ("input.rs", include_str!("../src/input.rs")),
