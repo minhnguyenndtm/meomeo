@@ -103,7 +103,7 @@ mod win_app {
     mod commands;
     use commands::*;
     #[path = "../wnd_procs.rs"]
-    mod wnd_procs;
+    pub(crate) mod wnd_procs;
     use wnd_procs::*;
 
     const DESK_CLASS: PCWSTR = w!("MeoMeoDeskWindow");
@@ -467,6 +467,9 @@ fn main() {
     #[cfg(target_os = "windows")]
     win_app::run();
 }
+
+#[cfg(all(test, target_os = "windows"))]
+pub(crate) use win_app::wnd_procs;
 
 #[cfg(all(test, target_os = "windows"))]
 #[path = "../tests/unit/main.rs"]

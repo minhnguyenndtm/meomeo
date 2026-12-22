@@ -65,3 +65,26 @@ fn test_crash_log_line_redacts_panic_payload() {
     let source = include_str!("../../src/main.rs");
     assert!(!source.contains("info.payload()"));
 }
+
+#[test]
+fn test_roam_scruff_drag_offset_scales_and_keeps_cat_under_cursor() {
+    use crate::wnd_procs::roam_scruff_drag_offset;
+
+    // Scruff of the 84x96 roam cell at ROAM_ZOOM 2.0 inside the desk canvas.
+    assert_eq!(roam_scruff_drag_offset(1.0), (100, 44));
+    assert_eq!(roam_scruff_drag_offset(1.5), (150, 66));
+    assert_eq!(roam_scruff_drag_offset(2.0), (200, 88));
+
+    // Bogus scales must not teleport the cat off screen.
+    assert_eq!(roam_scruff_drag_offset(f32::NAN), (100, 44));
+    assert_eq!(roam_scruff_drag_offset(f32::INFINITY), (100, 44));
+    assert_eq!(roam_scruff_drag_offset(0.0), (100, 44));
+    assert_eq!(roam_scruff_drag_offset(-3.0), (100, 44));
+
+    // WM_MOUSEMOVE pushes `cursor - drag_offset` to the brain, so the window
+    // must end up at cursor-minus-scruff and the scruff under the cursor.
+    let off = roam_scruff_drag_offset(1.0);
+    let (drag_x, drag_y) = (1000 - off.0, 500 - off.1);
+    assert_eq!((drag_x, drag_y), (900, 456));
+    assert_eq!((drag_x + off.0, drag_y + off.1), (1000, 500));
+}

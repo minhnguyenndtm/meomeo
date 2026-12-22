@@ -514,6 +514,26 @@ unsafe fn build_roam_env<'a>(
     }
 }
 
+/// Screen-space offset from the cursor to the scruff point of the roaming cat.
+///
+/// The 84x96 roam cell is drawn at `ROAM_ZOOM` 2.0 with its origin at
+/// `(16.0, 4.0)` on the 200x200 roam canvas, so the scruff `(42, 20)` inside the
+/// cell sits at `(100.0, 44.0)` in logical canvas coordinates. `WM_MOUSEMOVE`
+/// subtracts this offset from the cursor, therefore the offset itself is the
+/// scruff position (not `cursor - scruff`), which keeps the cat under the cursor
+/// instead of teleporting it to `(42, 20)`.
+pub(crate) fn roam_scruff_drag_offset(pscale: f32) -> (i32, i32) {
+    let scale = if pscale.is_finite() && pscale > 0.0 {
+        pscale
+    } else {
+        1.0
+    };
+    (
+        (100.0 * scale).round() as i32,
+        (44.0 * scale).round() as i32,
+    )
+}
+
 pub(super) unsafe extern "system" fn roam_wnd_proc(
     hwnd: HWND,
     msg: u32,
@@ -530,7 +550,8 @@ pub(super) unsafe extern "system" fn roam_wnd_proc(
                 app.roam_drag_start_cursor = (pt.x, pt.y);
                 app.kb.wake_action = false;
                 app.brain.suppress_roam_wake(0.15);
-                app.drag_offset = (pt.x - 42, pt.y - 20);
+                let pscale = desk_pixel_scale(app.desk_hwnd, &app.cfg);
+                app.drag_offset = roam_scruff_drag_offset(pscale);
             });
             SetCapture(hwnd);
             let _ = SetWindowPos(
