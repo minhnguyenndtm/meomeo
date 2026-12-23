@@ -7,6 +7,12 @@ from PIL import Image
 logger = logging.getLogger(__name__)
 
 
+def _rgba_pixels(image: Image.Image):
+    # Pillow 14 deprecates Image.getdata() in favor of get_flattened_data().
+    getter = getattr(image, "get_flattened_data", None)
+    return list(getter() if getter is not None else image.getdata())
+
+
 def process_image(input_path: Path, output_dir: Path, chroma_key: tuple[int, int, int] | None):
     try:
         image = Image.open(input_path)
@@ -23,7 +29,7 @@ def process_image(input_path: Path, output_dir: Path, chroma_key: tuple[int, int
         upper_g = min(255, lower_g + 10)
         upper_b = min(255, lower_b + 10)
 
-        pixels = list(image.getdata())
+        pixels = _rgba_pixels(image)
         new_pixels = []
         for (r, g, b, a) in pixels:
             if (lower_r <= r <= upper_r) and (lower_g <= g <= upper_g) and (lower_b <= b <= upper_b):
@@ -82,7 +88,7 @@ def generate_exports(
 
 
 def qa_report(image: Image.Image) -> dict:
-    pixels = list(image.getdata())
+    pixels = _rgba_pixels(image)
     total_pixels = len(pixels)
 
     if total_pixels == 0:
