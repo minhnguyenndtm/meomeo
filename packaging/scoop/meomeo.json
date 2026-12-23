@@ -1,11 +1,11 @@
 {
-    "version": "1.2.0",
+    "version": "1.3.0",
     "description": "Minimalist pixel-art desktop cat for Windows with real-time RGB keyboard typing, music beat sync, Pomodoro focus companion, and idle desktop roaming.",
     "homepage": "https://github.com/minhnguyenndtm/meomeo",
     "license": "MIT",
     "architecture": {
         "64bit": {
-            "url": "https://github.com/minhnguyenndtm/meomeo/releases/download/v1.2.0/MeoMeo-Windows-x64.exe",
+            "url": "https://github.com/minhnguyenndtm/meomeo/releases/download/v1.3.0/MeoMeo-Windows-x64.exe",
             "hash": "9e0cb14f4ad5d5eae9d22902d7f53a9b78e7467a03b44572d7923f2ea5356361"
         }
     },
