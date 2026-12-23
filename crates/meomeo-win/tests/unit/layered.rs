@@ -79,3 +79,28 @@ fn partial_window_is_not_fullscreen() {
         mon,
     ));
 }
+
+#[test]
+fn layered_surface_default_is_unallocated_and_drop_safe() {
+    let surf = LayeredSurface::default();
+    assert!(!surf.is_allocated());
+    drop(surf);
+}
+
+#[test]
+fn prepare_pixmap_rejects_null_hwnd_without_allocating() {
+    let mut surf = LayeredSurface::default();
+    let pm = Pixmap::new(4, 4).unwrap();
+    let result = unsafe { surf.prepare_pixmap(HWND(std::ptr::null_mut()), &pm) };
+    assert!(result.is_none());
+    assert!(!surf.is_allocated());
+}
+
+#[test]
+fn commit_present_ignores_null_hwnd_and_unallocated_surface() {
+    let surf = LayeredSurface::default();
+    unsafe {
+        surf.commit_present(HWND(std::ptr::null_mut()), (4, 4), Some((0, 0)), 255);
+    }
+    assert!(!surf.is_allocated());
+}

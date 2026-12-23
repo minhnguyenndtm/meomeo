@@ -649,7 +649,7 @@ const PROMPT_HEADER: &str = "\
 Character: <describe your character / pet / mascot here>
 Art style: <e.g. crisp 2D pixel art (1x native, Nearest-Neighbor, no anti-aliasing) or clean chibi illustration>
 Cross-sheet consistency lock: Keep the EXACT same color palette, outline thickness, and head-to-body proportions across both Desk and Roam sheets.
-Native resolution (1x): Desk 5x3 = 750x360 px (Smooth 5x4 = 750x480 px, cell 150x120 px); Roam 6x4 = 504x384 px (cell 84x96 px). If you draw at 2x/4x (<= 4096x4096 px), the app currently downscales it to 1x on load using Nearest-Neighbor.
+Native resolution (1x): Desk 5x3 = 750x360 px (Smooth 5x4 = 750x480 px, cell 150x120 px); Roam 6x4 = 504x384 px (cell 84x96 px). Exact 2x/4x sheets (<= 4096x4096 px) preserve source resolution and downscale smoothly when displayed smaller; 1x keeps Nearest-Neighbor.
 ";
 
 const PROMPT_AI_RULES: &str = "\
@@ -734,7 +734,7 @@ fn roam_prompt_section() -> &'static str {
   10..11 SIT0..SIT1: 2-frame sitting idle (subtle breathing/tail/ear motion, bottom near Y=84).
   12..13 LOAF0..LOAF1: 2-frame loaf/lying relaxed pose (bottom near Y=84).
   14..15 SLEEP0..SLEEP1: 2-frame curled up sleeping pose (eyes closed, bottom near Y=84).
-  16..17 DRAG0..DRAG1: 2-frame dangling/picked-up pose held by cursor (legs hanging freely, subtle sway; keep scruff area steadily near X=42, Y=20 ± 4 px for consistent motion — note: the app currently drags by click-point offset and does NOT auto-snap to the scruff).
+  16..17 DRAG0..DRAG1: 2-frame dangling/picked-up pose held by cursor (legs hanging freely, subtle sway; keep scruff area steadily near X=42, Y=20 ± 4 px for consistent motion — note: the app auto-snaps the cursor to this scruff point on drag start).
   18..20 JUMP0..JUMP2: 3-frame jump arc (18 takeoff crouch on Y=84, 19 mid-air lifted above Y=84, 20 landing compress on Y=84).
   21..23 POUNCE0..POUNCE2: 3-frame right-facing pounce (21 low crouch coil -> 22 forward lunge right -> 23 landing pounce impact on Y=84)."
 }
@@ -750,7 +750,7 @@ fn app_notes_section(mode: Option<FramePackMode>, desk_smooth: bool) -> String {
 === APP NOTES (DO NOT PASTE TO AI) ===
 {smooth_tip}- Custom Accessories: Optional overlay PNG matching 1 single cell (150x120 Desk / 84x96 Roam) or the full sheet grid. Leave character areas transparent.
 - PNG requirements: standard .png (RGBA/RGB with alpha background), max file size 8 MiB, max dimensions 4096x4096 px (<= 16,777,216 pixels).
-- Current loader behavior: oversized 2x/4x sheets (within 4096x4096 px) are downscaled to 1x on load using Nearest-Neighbor; leave cell 14 AWAY completely clean (alpha 0) to trigger desk auto-hide during Roam."
+- Current loader behavior: exact 2x/4x sheets (within 4096x4096 px, 16,777,216 px, 8 MiB) preserve source resolution and downscale smoothly when displayed smaller while 1x keeps Nearest-Neighbor; leave cell 14 AWAY completely clean (alpha 0) to trigger desk auto-hide during Roam."
     )
 }
 

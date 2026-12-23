@@ -109,6 +109,8 @@ pub enum AppCommand {
     SelectFramePack(Option<String>),
     SelectFramePackIndex(usize),
     CreateFramePack(String),
+    RenameFramePack(String, String),
+    DuplicateFramePack(String, String),
     DeleteFramePack(String),
     ReloadFramePacks,
     ImportFramePackSheet(String, FramePackMode, Vec<u8>),

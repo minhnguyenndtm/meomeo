@@ -9,7 +9,7 @@ mod theme;
 
 use std::cell::{Cell, RefCell};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use controls::{
@@ -30,14 +30,15 @@ use meomeo_core::{
     ROAM_PACK_ROWS,
 };
 use meomeo_render::{
-    decode_png_rgba, LoadedFramePack, PomodoroChartLayout, Renderer, MAX_FRAME_PNG_BYTES,
+    decode_png_rgba_typed, FramePackImportError, LoadedFramePack, PomodoroChartLayout, Renderer,
+    MAX_FRAME_PNG_BYTES,
 };
 use pages::{
     create_pages_and_controls, dispatch_page_command, paint_page,
     sync_appearance_subtab_visibility, sync_pages_from_snapshot, PACK_MAX_SCROLL_DIP,
     PACK_SUBTAB_CONTENT_H_DIP, PACK_VIEWPORT_H_DIP,
 };
-use spec_sheet::{paint_spec_sheet, render_cat_preview_bgra, PreviewVisualKey};
+use spec_sheet::{paint_spec_sheet, render_cat_preview_bgra, PreviewPosePreset, PreviewVisualKey};
 use theme::{
     draw_neo_box, draw_pill, draw_text_str, rgb, scale_px, tint_titlebar, ThemeGdi, COL_GREEN,
     COL_INK, COL_MUTED, COL_RED, COL_WHITE, HEADER_H_DIP, SIDEBAR_W_DIP,
@@ -139,7 +140,11 @@ const ID_CB_PACK_ACC: i32 = 2253;
 const ID_BTN_PACK_DEL_ACC: i32 = 2254;
 const ID_CHK_PACK_SMOOTH: i32 = 2255;
 const ID_ED_PACK_GUIDE: i32 = 2256;
+// 2257 and 2258 are reserved retired legacy Card D Copy button IDs.
 const ID_CHK_PACK_ACC_BASE: i32 = 2260;
+const ID_BTN_PACK_RENAME: i32 = 2265;
+const ID_BTN_PACK_DUPLICATE: i32 = 2266;
+const ID_BTN_SPEC_POSE_BASE: i32 = 2270;
 
 // Page 2 — Audio Sync
 const ID_RAD_AUDIO_OFF: i32 = 2301;
@@ -206,6 +211,7 @@ struct SettingsControls {
     nav_btns: [HWND; 5],
     pages: [HWND; 5],
     btn_close: HWND,
+    btn_spec_pose: [HWND; 4],
 
     // General labels & controls
     lbl_lang: HWND,
@@ -272,6 +278,8 @@ struct SettingsControls {
     ed_pack_name: HWND,
     btn_pack_create: HWND,
     btn_pack_reload: HWND,
+    btn_pack_rename: HWND,
+    btn_pack_duplicate: HWND,
     lbl_pack_hint: HWND,
     btn_pack_mode_desk: HWND,
     btn_pack_mode_roam: HWND,
@@ -359,6 +367,7 @@ struct SettingsWindowState {
     pomo_chart_layout: Option<PomodoroChartLayout>,
     pomo_chart_bars: [PomodoroChartBar; 7],
     preview_renderer: Renderer,
+    preview_pose: PreviewPosePreset,
     preview_key: Option<PreviewVisualKey>,
     preview_bgra: Vec<u8>,
     preview_w: u32,
@@ -547,6 +556,7 @@ pub unsafe fn open_or_focus(
                 is_today: false,
             }),
             preview_renderer: Renderer::new(),
+            preview_pose: PreviewPosePreset::Idle,
             preview_key: None,
             preview_bgra: Vec::new(),
             preview_w: 0,
@@ -801,13 +811,28 @@ unsafe fn pick_png_file_win32(owner: HWND, save_mode: bool, default_name: &str) 
     }
 }
 
-fn read_validated_png_bytes(path: &PathBuf) -> Result<Vec<u8>, ()> {
-    let meta = fs::metadata(path).map_err(|_| ())?;
-    if !meta.is_file() || meta.len() > MAX_FRAME_PNG_BYTES as u64 {
-        return Err(());
+fn import_error_to_key(err: FramePackImportError) -> Key {
+    match err {
+        FramePackImportError::FileTooLarge => Key::PackErrFileTooLarge,
+        FramePackImportError::DimensionsTooLarge => Key::PackErrDimensionsTooLarge,
+        FramePackImportError::PixelCountTooLarge => Key::PackErrPixelCountTooLarge,
+        FramePackImportError::InvalidPng => Key::PackErrInvalidPng,
+        FramePackImportError::InvalidPackName => Key::PackErrInvalidPackName,
+        FramePackImportError::IoError => Key::PackErrIoError,
+        FramePackImportError::InvalidCellSize => Key::PackErrInvalidCellSize,
     }
-    let bytes = fs::read(path).map_err(|_| ())?;
-    decode_png_rgba(&bytes).map_err(|_| ())?;
+}
+
+fn read_validated_png_bytes(path: &Path) -> Result<Vec<u8>, FramePackImportError> {
+    let meta = fs::metadata(path).map_err(|_| FramePackImportError::IoError)?;
+    if !meta.is_file() {
+        return Err(FramePackImportError::IoError);
+    }
+    if meta.len() > MAX_FRAME_PNG_BYTES as u64 {
+        return Err(FramePackImportError::FileTooLarge);
+    }
+    let bytes = fs::read(path).map_err(|_| FramePackImportError::IoError)?;
+    decode_png_rgba_typed(&bytes)?;
     Ok(bytes)
 }
 
@@ -830,9 +855,10 @@ fn snapshot_from_state(s: &SettingsWindowState) -> SettingsSnapshot {
 fn refresh_preview_in_state(s: &mut SettingsWindowState) {
     let snap = snapshot_from_state(s);
     let effective = s.draft_palette.or(s.active_custom_palette);
-    let key = PreviewVisualKey::from_snap_with_palette(&snap, effective);
+    let key = PreviewVisualKey::from_snap_with_palette(&snap, effective, s.preview_pose);
     if s.preview_key != Some(key) {
-        let (bgra, pw, ph) = render_cat_preview_bgra(&mut s.preview_renderer, &snap, effective);
+        let (bgra, pw, ph) =
+            render_cat_preview_bgra(&mut s.preview_renderer, &snap, effective, s.preview_pose);
         s.preview_bgra = bgra;
         s.preview_w = pw;
         s.preview_h = ph;
@@ -1591,6 +1617,29 @@ unsafe extern "system" fn settings_wnd_proc(
             };
 
             let cmd = match (id, code) {
+                (x, BN_CLICKED)
+                    if (ID_BTN_SPEC_POSE_BASE..ID_BTN_SPEC_POSE_BASE + 4).contains(&x) =>
+                {
+                    let next = PreviewPosePreset::from_index((x - ID_BTN_SPEC_POSE_BASE) as usize);
+                    let btns = SETTINGS.with(|cell| {
+                        cell.try_borrow_mut().ok().and_then(|mut g| {
+                            let s = g.as_mut()?;
+                            if s.preview_pose == next {
+                                return None;
+                            }
+                            s.preview_pose = next;
+                            refresh_preview_in_state(s);
+                            Some(s.controls.btn_spec_pose)
+                        })
+                    });
+                    if let Some(btns) = btns {
+                        for btn in btns {
+                            let _ = InvalidateRect(btn, None, false);
+                        }
+                        let _ = InvalidateRect(hwnd, None, false);
+                    }
+                    None
+                }
                 (ID_BTN_APP_SUB_SKIN | ID_BTN_APP_SUB_PACK, BN_CLICKED) => {
                     let target_sub = usize::from(id == ID_BTN_APP_SUB_PACK);
                     let info = SETTINGS.with(|cell| {
@@ -1666,6 +1715,108 @@ unsafe extern "system" fn settings_wnd_proc(
                             None
                         }
                         None => None,
+                    }
+                }
+                (ID_BTN_PACK_RENAME, BN_CLICKED) => {
+                    if IsWindowEnabled(c.btn_pack_rename).as_bool() {
+                        let mut buf = [0u16; 96];
+                        let len = GetWindowTextW(c.ed_pack_name, &mut buf).max(0) as usize;
+                        let raw_name = String::from_utf16_lossy(&buf[..len]);
+                        let check = SETTINGS.with(|cell| {
+                            cell.try_borrow().ok().and_then(|g| {
+                                let s = g.as_ref()?;
+                                let pack_id = s.cfg.active_frame_pack.clone()?;
+                                let other_ids: Vec<String> = s
+                                    .frame_packs
+                                    .iter()
+                                    .filter(|p| p.id != pack_id)
+                                    .map(|p| p.id.clone())
+                                    .collect();
+                                let other_names: Vec<String> = s
+                                    .frame_packs
+                                    .iter()
+                                    .filter(|p| p.id != pack_id)
+                                    .map(|p| p.name.clone())
+                                    .collect();
+                                Some((
+                                    pack_id,
+                                    validate_and_slugify_pack_name(
+                                        &raw_name,
+                                        &other_ids,
+                                        &other_names,
+                                    ),
+                                    s.cfg.lang,
+                                ))
+                            })
+                        });
+                        match check {
+                            Some((pack_id, Ok((_, clean_name)), _)) => {
+                                set_text(c.ed_pack_name, "");
+                                Some(AppCommand::RenameFramePack(pack_id, clean_name))
+                            }
+                            Some((_, Err(err), lang)) => {
+                                let err_key = skin_name_error_to_key(err);
+                                SETTINGS.with(|cell| {
+                                    if let Ok(mut g) = cell.try_borrow_mut() {
+                                        if let Some(s) = g.as_mut() {
+                                            s.pack_status_key = Some((err_key, true));
+                                        }
+                                    }
+                                });
+                                set_text(c.lbl_pack_hint, t(lang, err_key));
+                                let _ = InvalidateRect(c.lbl_pack_hint, None, true);
+                                let _ = SetFocus(c.ed_pack_name);
+                                None
+                            }
+                            None => None,
+                        }
+                    } else {
+                        None
+                    }
+                }
+                (ID_BTN_PACK_DUPLICATE, BN_CLICKED) => {
+                    if IsWindowEnabled(c.btn_pack_duplicate).as_bool() {
+                        let mut buf = [0u16; 96];
+                        let len = GetWindowTextW(c.ed_pack_name, &mut buf).max(0) as usize;
+                        let raw_name = String::from_utf16_lossy(&buf[..len]);
+                        let check = SETTINGS.with(|cell| {
+                            cell.try_borrow().ok().and_then(|g| {
+                                let s = g.as_ref()?;
+                                let pack_id = s.cfg.active_frame_pack.clone()?;
+                                let ids: Vec<String> =
+                                    s.frame_packs.iter().map(|p| p.id.clone()).collect();
+                                let names: Vec<String> =
+                                    s.frame_packs.iter().map(|p| p.name.clone()).collect();
+                                Some((
+                                    pack_id,
+                                    validate_and_slugify_pack_name(&raw_name, &ids, &names),
+                                    s.cfg.lang,
+                                ))
+                            })
+                        });
+                        match check {
+                            Some((pack_id, Ok((_, clean_name)), _)) => {
+                                set_text(c.ed_pack_name, "");
+                                Some(AppCommand::DuplicateFramePack(pack_id, clean_name))
+                            }
+                            Some((_, Err(err), lang)) => {
+                                let err_key = skin_name_error_to_key(err);
+                                SETTINGS.with(|cell| {
+                                    if let Ok(mut g) = cell.try_borrow_mut() {
+                                        if let Some(s) = g.as_mut() {
+                                            s.pack_status_key = Some((err_key, true));
+                                        }
+                                    }
+                                });
+                                set_text(c.lbl_pack_hint, t(lang, err_key));
+                                let _ = InvalidateRect(c.lbl_pack_hint, None, true);
+                                let _ = SetFocus(c.ed_pack_name);
+                                None
+                            }
+                            None => None,
+                        }
+                    } else {
+                        None
                     }
                 }
                 (ID_BTN_PACK_DELETE, BN_CLICKED) => {
@@ -1812,16 +1963,16 @@ unsafe extern "system" fn settings_wnd_proc(
                                         });
                                         Some(AppCommand::ImportFramePackSheet(pack_id, mode, bytes))
                                     }
-                                    Err(()) => {
+                                    Err(err) => {
+                                        let key = import_error_to_key(err);
                                         SETTINGS.with(|cell| {
                                             if let Ok(mut g) = cell.try_borrow_mut() {
                                                 if let Some(s) = g.as_mut() {
-                                                    s.pack_status_key =
-                                                        Some((Key::PackImportFailed, true));
+                                                    s.pack_status_key = Some((key, true));
                                                 }
                                             }
                                         });
-                                        set_text(c.lbl_pack_hint, t(lang, Key::PackImportFailed));
+                                        set_text(c.lbl_pack_hint, t(lang, key));
                                         let _ = InvalidateRect(c.lbl_pack_hint, None, true);
                                         None
                                     }
@@ -1897,16 +2048,16 @@ unsafe extern "system" fn settings_wnd_proc(
                                             pack_id, mode, cell_idx, bytes,
                                         ))
                                     }
-                                    Err(()) => {
+                                    Err(err) => {
+                                        let key = import_error_to_key(err);
                                         SETTINGS.with(|cell| {
                                             if let Ok(mut g) = cell.try_borrow_mut() {
                                                 if let Some(s) = g.as_mut() {
-                                                    s.pack_status_key =
-                                                        Some((Key::PackImportFailed, true));
+                                                    s.pack_status_key = Some((key, true));
                                                 }
                                             }
                                         });
-                                        set_text(c.lbl_pack_hint, t(lang, Key::PackImportFailed));
+                                        set_text(c.lbl_pack_hint, t(lang, key));
                                         let _ = InvalidateRect(c.lbl_pack_hint, None, true);
                                         None
                                     }
@@ -1945,16 +2096,16 @@ unsafe extern "system" fn settings_wnd_proc(
                                     Ok(bytes) => Some(AppCommand::ImportFramePackAccessory(
                                         pack_id, mode, name, bytes,
                                     )),
-                                    Err(()) => {
+                                    Err(err) => {
+                                        let key = import_error_to_key(err);
                                         SETTINGS.with(|cell| {
                                             if let Ok(mut g) = cell.try_borrow_mut() {
                                                 if let Some(s) = g.as_mut() {
-                                                    s.pack_status_key =
-                                                        Some((Key::PackImportFailed, true));
+                                                    s.pack_status_key = Some((key, true));
                                                 }
                                             }
                                         });
-                                        set_text(c.lbl_pack_hint, t(lang, Key::PackImportFailed));
+                                        set_text(c.lbl_pack_hint, t(lang, key));
                                         let _ = InvalidateRect(c.lbl_pack_hint, None, true);
                                         None
                                     }
@@ -2265,11 +2416,11 @@ unsafe extern "system" fn settings_wnd_proc(
             LRESULT(0)
         }
         WM_NCDESTROY => {
-            let taken = SETTINGS.with(|cell| {
-                let mut guard = cell.borrow_mut();
-                guard
+            let taken = SETTINGS.with(|cell| match cell.try_borrow_mut() {
+                Ok(mut guard) => guard
                     .take()
-                    .map(|s| (s.theme, s.recording_action.is_some(), s.on_command))
+                    .map(|s| (s.theme, s.recording_action.is_some(), s.on_command)),
+                Err(_) => None,
             });
             if let Some((theme, was_recording, on_command)) = taken {
                 if was_recording {

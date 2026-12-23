@@ -1,0 +1,1222 @@
+mod appearance;
+mod audio;
+mod frame_pack;
+mod general;
+mod hotkeys;
+mod pomodoro;
+
+use self::appearance::{
+    create_appearance_controls, paint_appearance_page, sync_appearance_page, AppearancePageHwnds,
+};
+
+use self::frame_pack::{
+    create_frame_pack_controls, paint_frame_pack_page, sync_frame_pack_page,
+    sync_frame_pack_visibility, FramePackPageHwnds,
+};
+
+use self::hotkeys::{
+    create_hotkeys_controls, paint_hotkeys_page, sync_hotkeys_page, HotkeysPageHwnds,
+};
+
+use self::audio::{create_audio_controls, paint_audio_page, sync_audio_page, AudioPageHwnds};
+
+use self::pomodoro::{
+    create_pomodoro_controls, paint_pomodoro_page, sync_pomodoro_page, PomodoroPageHwnds,
+};
+
+use self::general::{
+    create_general_controls, paint_general_page, sync_general_page, GeneralPageHwnds,
+};
+
+use meomeo_core::{
+    build_pomodoro_7day_bars, format_streak, frame_pack_prompt_spec, t, AudioSyncMode,
+    BeatSensitivity, DeskIdleMode, DeskProp, FramePackMode, HeadAccessory, HotkeyAction, Key,
+    KeyboardTheme, Lang, PomodoroChartBar, PomodoroPhase, PomodoroPreset, RgbLedMode, RoamZone,
+};
+use meomeo_render::PomodoroChartLayout;
+use windows::core::{w, PCWSTR};
+use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, POINT, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::{
+    BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, FillRect,
+    InvalidateRect, MapWindowPoints, SelectObject, SetBkMode, SetTextColor, DT_CENTER,
+    DT_END_ELLIPSIS, DT_SINGLELINE, DT_VCENTER, HBRUSH, HDC, SRCCOPY, TRANSPARENT,
+};
+use windows::Win32::UI::Controls::{
+    UDM_SETRANGE32, UDS_ALIGNRIGHT, UDS_ARROWKEYS, UDS_SETBUDDYINT, UPDOWN_CLASSW,
+};
+use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, GetClientRect, GetWindowRect, IsWindow, SendMessageW, ShowWindow, BN_CLICKED,
+    BS_OWNERDRAW, CBN_SELCHANGE, CBS_DROPDOWNLIST, EN_CHANGE, EN_KILLFOCUS, ES_AUTOVSCROLL,
+    ES_MULTILINE, ES_NUMBER, ES_READONLY, HMENU, SW_HIDE, SW_SHOW, WINDOW_STYLE, WS_BORDER,
+    WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_EX_CONTROLPARENT, WS_TABSTOP, WS_VISIBLE,
+    WS_VSCROLL,
+};
+
+use super::controls::{
+    clamp_numeric_edit_on_killfocus, combo_sel, create_ctrl, populate_combo, read_updown, set_text,
+    set_updown_if_unfocused, sync_dependent_controls_enabled, SLIDER_CLASS,
+};
+use super::layout::{capture_layout_item, LayoutItem};
+use super::theme::{
+    draw_neo_box, draw_text_str, draw_thick_border, scale_px, ThemeGdi, COL_INK, COL_WHITE,
+    HEADER_H_DIP, MID_W_DIP, SIDEBAR_W_DIP,
+};
+use super::{
+    with_settings, SettingsControls, SettingsSnapshot, BUILTIN_SKINS, IDLE_OPTIONS,
+    ID_BTN_APP_SUB_PACK, ID_BTN_APP_SUB_SKIN, ID_BTN_CHECK_UPDATES, ID_BTN_CLOSE,
+    ID_BTN_CREATE_TEMPLATE, ID_BTN_HK_CLR_BASE, ID_BTN_HK_REC_BASE, ID_BTN_HK_RESET,
+    ID_BTN_OPEN_SKINS, ID_BTN_PACK_ADD_ACC, ID_BTN_PACK_CREATE, ID_BTN_PACK_DELETE,
+    ID_BTN_PACK_DEL_ACC, ID_BTN_PACK_DUPLICATE, ID_BTN_PACK_GRID, ID_BTN_PACK_IMPORT_SHEET,
+    ID_BTN_PACK_MODE_DESK, ID_BTN_PACK_MODE_ROAM, ID_BTN_PACK_RELOAD, ID_BTN_PACK_RENAME,
+    ID_BTN_PACK_TEMPLATE, ID_BTN_POMO_SKIP, ID_BTN_POMO_START_PAUSE, ID_BTN_POMO_STOP,
+    ID_BTN_RELOAD_SKINS, ID_BTN_SKIN_DELETE, ID_BTN_SKIN_RESET, ID_BTN_SKIN_SAVE_NEW,
+    ID_BTN_SPEC_POSE_BASE, ID_CB_ACCESSORY, ID_CB_BEAT_SENS, ID_CB_IDLE, ID_CB_IDLE_MODE,
+    ID_CB_KB_THEME, ID_CB_LANG, ID_CB_PACK_ACC, ID_CB_PACK_SELECT, ID_CB_POMO_PRESET, ID_CB_PROP,
+    ID_CB_RGB_LED, ID_CB_ROAM_ZONE, ID_CB_SKIN, ID_CHK_AUTOHIDE, ID_CHK_AUTO_UPDATE,
+    ID_CHK_BEAT_VISUALS, ID_CHK_CLICKTHROUGH, ID_CHK_DAILY_RHYTHM, ID_CHK_DESK_FLIP,
+    ID_CHK_GENTLE_NUDGE, ID_CHK_KEY_POPUPS, ID_CHK_KPM_BADGE, ID_CHK_LAUNCH_LOGIN,
+    ID_CHK_MUTE_ALL_SOUNDS, ID_CHK_PACK_ACC_BASE, ID_CHK_PACK_SMOOTH, ID_CHK_PETTING,
+    ID_CHK_PETTING_SOUND, ID_CHK_POMO_AUTOREPEAT, ID_CHK_POMO_SOUND, ID_CHK_TURBO_TYPING,
+    ID_CHK_WINDOW_PERCH, ID_ED_GENTLE_NUDGE_MINS, ID_ED_PACK_GUIDE, ID_ED_PACK_NAME,
+    ID_ED_POMO_FOCUS, ID_ED_POMO_LONG, ID_ED_POMO_SESSIONS, ID_ED_POMO_SHORT, ID_ED_SKIN_NAME,
+    ID_ED_TURBO_KPM, ID_NAV_BASE, ID_POMO_CHART, ID_RAD_AUDIO_ANY, ID_RAD_AUDIO_MEDIA,
+    ID_RAD_AUDIO_OFF, ID_SWATCH_BASE, ID_TB_OPACITY, ID_TB_SCALE, ID_UD_GENTLE_NUDGE_MINS,
+    ID_UD_POMO_FOCUS, ID_UD_POMO_LONG, ID_UD_POMO_SESSIONS, ID_UD_POMO_SHORT, ID_UD_TURBO_KPM,
+    PAGE_CLASS,
+};
+
+pub(super) const PACK_VIEWPORT_Y_DIP: i32 = 40;
+pub(super) const PACK_VIEWPORT_H_DIP: i32 = 506;
+pub(super) const PACK_SUBTAB_CONTENT_H_DIP: i32 = 850;
+pub(super) const PACK_MAX_SCROLL_DIP: i32 = PACK_SUBTAB_CONTENT_H_DIP - PACK_VIEWPORT_H_DIP;
+use crate::tray::AppCommand;
+
+pub(super) unsafe fn create_pages_and_controls(
+    hwnd: HWND,
+    hinst: HINSTANCE,
+    real_dpi: u32,
+    client_w: i32,
+    client_h: i32,
+    theme: &ThemeGdi,
+    snap: &SettingsSnapshot,
+) -> (SettingsControls, Vec<LayoutItem>) {
+    let s = |d: i32| scale_px(d, real_dpi);
+    let font_ui = theme.font_ui;
+    let font_mono = theme.font_mono;
+
+    // Sidebar navigation buttons
+    let mut nav_btns = [HWND::default(); 5];
+    let nav_x = s(14);
+    let nav_w = s(SIDEBAR_W_DIP - 28);
+    let nav_h = s(40);
+    let mut nav_y = s(98);
+    for (i, slot) in nav_btns.iter_mut().enumerate() {
+        *slot = create_ctrl(
+            hwnd,
+            hinst,
+            theme.font_nav,
+            w!("BUTTON"),
+            "",
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | WINDOW_STYLE(BS_OWNERDRAW as u32),
+            Default::default(),
+            ID_NAV_BASE + i as i32,
+            nav_x,
+            nav_y,
+            nav_w,
+            nav_h,
+        );
+        nav_y += nav_h + s(10);
+    }
+
+    // Header Close button
+    let btn_close = create_ctrl(
+        hwnd,
+        hinst,
+        theme.font_ui_bold,
+        w!("BUTTON"),
+        t(snap.cfg.lang, Key::SettingsClose),
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | WINDOW_STYLE(BS_OWNERDRAW as u32),
+        Default::default(),
+        ID_BTN_CLOSE,
+        client_w - s(14) - s(96),
+        s(14),
+        s(96),
+        s(36),
+    );
+
+    // Spec Sheet live pose switcher buttons (sheet spans x=650..906, y=78..596)
+    let pose_keys = [
+        Key::SpecPoseIdle,
+        Key::SpecPoseTyping,
+        Key::SpecPoseMusic,
+        Key::SpecPoseRoam,
+    ];
+    let mut btn_spec_pose = [HWND::default(); 4];
+    for (i, slot) in btn_spec_pose.iter_mut().enumerate() {
+        *slot = create_ctrl(
+            hwnd,
+            hinst,
+            theme.font_tag,
+            w!("BUTTON"),
+            t(snap.cfg.lang, pose_keys[i]),
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | WINDOW_STYLE(BS_OWNERDRAW as u32),
+            Default::default(),
+            ID_BTN_SPEC_POSE_BASE + i as i32,
+            s(664 + i as i32 * 58),
+            s(272),
+            s(54),
+            s(22),
+        );
+    }
+
+    // 5 middle pages
+    let page_x = s(SIDEBAR_W_DIP);
+    let page_y = s(HEADER_H_DIP);
+    let pw = s(MID_W_DIP);
+    let ph = client_h - page_y;
+
+    let mut pages = [HWND::default(); 5];
+    for (i, slot) in pages.iter_mut().enumerate() {
+        let vis = if i == 0 { WS_VISIBLE } else { WINDOW_STYLE(0) };
+        *slot = CreateWindowExW(
+            WS_EX_CONTROLPARENT,
+            PAGE_CLASS,
+            PCWSTR::null(),
+            WS_CHILD | WS_CLIPCHILDREN | WS_CLIPSIBLINGS | vis,
+            page_x,
+            page_y,
+            pw,
+            ph,
+            hwnd,
+            HMENU::default(),
+            hinst,
+            None,
+        )
+        .unwrap_or_default();
+        if !slot.0.is_null() {
+            let _ = ShowWindow(*slot, if i == 0 { SW_SHOW } else { SW_HIDE });
+        }
+    }
+
+    let card_x = s(14);
+    let card_w = pw - s(28);
+    let lbl_x = card_x + s(14);
+    let lbl_w = s(134);
+    let ctrl_x = lbl_x + lbl_w + s(8);
+    let ctrl_w = card_x + card_w - s(14) - ctrl_x;
+    let cb_drop_h = s(180);
+    let full_chk_w = card_w - s(28);
+
+    // --- Page 0: General ---
+    let GeneralPageHwnds {
+        lbl_lang,
+        cb_lang,
+        lbl_scale,
+        tb_scale,
+        lbl_scale_val,
+        lbl_opacity,
+        tb_opacity,
+        lbl_opacity_val,
+        lbl_idle,
+        cb_idle,
+        lbl_idle_mode,
+        cb_idle_mode,
+        lbl_roam_zone,
+        cb_roam_zone,
+        chk_autohide,
+        chk_clickthrough,
+        chk_launch_login,
+        chk_auto_update,
+        chk_window_perch,
+        chk_petting,
+        chk_petting_sound,
+        chk_daily_rhythm,
+        chk_gentle_nudge,
+        lbl_gentle_nudge_mins,
+        ed_gentle_nudge_mins,
+        ud_gentle_nudge_mins,
+        btn_check_updates,
+    } = create_general_controls(
+        pages[0], hinst, font_ui, font_mono, theme, real_dpi, lbl_x, lbl_w, ctrl_x, ctrl_w, card_x,
+        card_w, full_chk_w, cb_drop_h,
+    );
+
+    // --- Page 1: Appearance (2 sub-tabs: Skin & Palette | Custom Frame Pack) ---
+    let p1 = pages[1];
+    let btn_app_sub_skin = create_ctrl(
+        p1,
+        hinst,
+        theme.font_ui_bold,
+        w!("BUTTON"),
+        "",
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | WINDOW_STYLE(BS_OWNERDRAW as u32),
+        Default::default(),
+        ID_BTN_APP_SUB_SKIN,
+        card_x,
+        s(8),
+        s(194),
+        s(26),
+    );
+    let btn_app_sub_pack = create_ctrl(
+        p1,
+        hinst,
+        theme.font_ui_bold,
+        w!("BUTTON"),
+        "",
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | WINDOW_STYLE(BS_OWNERDRAW as u32),
+        Default::default(),
+        ID_BTN_APP_SUB_PACK,
+        card_x + s(200),
+        s(8),
+        s(194),
+        s(26),
+    );
+
+    let AppearancePageHwnds {
+        lbl_skin,
+        cb_skin,
+        lbl_acc,
+        cb_acc,
+        lbl_prop,
+        cb_prop,
+        lbl_kb_theme,
+        cb_kb_theme,
+        lbl_rgb_led,
+        cb_rgb_led,
+        chk_key_popups,
+        chk_kpm_badge,
+        chk_desk_flip,
+        chk_turbo_typing,
+        lbl_turbo_kpm,
+        ed_turbo_kpm,
+        ud_turbo_kpm,
+        btn_swatches,
+        ed_skin_name,
+        btn_skin_save_new,
+        btn_skin_reset,
+        btn_skin_delete,
+        lbl_skin_status,
+        btn_open_skins,
+        btn_create_template,
+        btn_reload_skins,
+    } = create_appearance_controls(
+        p1, hinst, font_ui, font_mono, theme, real_dpi, lbl_x, lbl_w, ctrl_x, ctrl_w, card_w,
+        full_chk_w, cb_drop_h,
+    );
+
+    let FramePackPageHwnds {
+        pack_viewport,
+        cb_pack_select,
+        btn_pack_delete,
+        btn_pack_template,
+        ed_pack_name,
+        btn_pack_create,
+        btn_pack_reload,
+        btn_pack_rename,
+        btn_pack_duplicate,
+        lbl_pack_hint,
+        btn_pack_mode_desk,
+        btn_pack_mode_roam,
+        btn_pack_import_sheet,
+        chk_pack_smooth,
+        btn_pack_grid,
+        lbl_pack_smooth_warn,
+        btn_pack_add_acc,
+        cb_pack_acc,
+        btn_pack_del_acc,
+        chk_pack_acc,
+        lbl_pack_acc_empty,
+        ed_pack_guide,
+    } = create_frame_pack_controls(
+        p1, hinst, font_ui, font_mono, theme, real_dpi, pw, ph, lbl_x, cb_drop_h,
+    );
+
+    // --- Page 2: Audio Sync ---
+    let AudioPageHwnds {
+        rad_audio_off,
+        rad_audio_media,
+        rad_audio_any,
+        chk_beat_visuals,
+        lbl_beat_sens,
+        cb_beat_sens,
+        chk_mute_all_sounds,
+    } = create_audio_controls(
+        pages[2], hinst, font_ui, real_dpi, lbl_x, lbl_w, ctrl_x, ctrl_w, full_chk_w, cb_drop_h,
+    );
+
+    // --- Page 3: Pomodoro ---
+    let PomodoroPageHwnds {
+        lbl_pomo_preset,
+        cb_pomo_preset,
+        lbl_pomo_focus,
+        ed_pomo_focus,
+        ud_pomo_focus,
+        lbl_pomo_short,
+        ed_pomo_short,
+        ud_pomo_short,
+        lbl_pomo_long,
+        ed_pomo_long,
+        ud_pomo_long,
+        lbl_pomo_sessions,
+        ed_pomo_sessions,
+        ud_pomo_sessions,
+        chk_pomo_autorepeat,
+        chk_pomo_sound,
+        btn_pomo_start_pause,
+        btn_pomo_skip,
+        btn_pomo_stop,
+        lbl_pomo_stats,
+        lbl_pomo_streak,
+        lbl_pomo_chart,
+        ctrl_pomo_chart,
+    } = create_pomodoro_controls(
+        pages[3], hinst, font_ui, font_mono, theme, real_dpi, lbl_x, lbl_w, ctrl_x, ctrl_w,
+        full_chk_w, cb_drop_h,
+    );
+
+    // --- Page 4: Hotkeys ---
+    let HotkeysPageHwnds {
+        lbl_hk,
+        ed_hk,
+        btn_hk_rec,
+        btn_hk_clr,
+        btn_hk_reset,
+        lbl_hk_status,
+    } = create_hotkeys_controls(
+        pages[4], hinst, font_ui, font_mono, theme, real_dpi, lbl_x, full_chk_w,
+    );
+
+    let controls = SettingsControls {
+        hwnd,
+        dpi: real_dpi,
+        nav_btns,
+        pages,
+        btn_close,
+        btn_spec_pose,
+        lbl_lang,
+        cb_lang,
+        lbl_scale,
+        tb_scale,
+        lbl_scale_val,
+        lbl_opacity,
+        tb_opacity,
+        lbl_opacity_val,
+        lbl_idle,
+        cb_idle,
+        lbl_idle_mode,
+        cb_idle_mode,
+        lbl_roam_zone,
+        cb_roam_zone,
+        chk_autohide,
+        chk_clickthrough,
+        chk_launch_login,
+        chk_auto_update,
+        chk_window_perch,
+        chk_petting,
+        chk_petting_sound,
+        chk_daily_rhythm,
+        chk_gentle_nudge,
+        lbl_gentle_nudge_mins,
+        ed_gentle_nudge_mins,
+        ud_gentle_nudge_mins,
+        btn_check_updates,
+        lbl_skin,
+        cb_skin,
+        lbl_acc,
+        cb_acc,
+        lbl_prop,
+        cb_prop,
+        lbl_kb_theme,
+        cb_kb_theme,
+        lbl_rgb_led,
+        cb_rgb_led,
+        chk_key_popups,
+        chk_kpm_badge,
+        chk_desk_flip,
+        chk_turbo_typing,
+        lbl_turbo_kpm,
+        ed_turbo_kpm,
+        ud_turbo_kpm,
+        btn_open_skins,
+        btn_create_template,
+        btn_reload_skins,
+        btn_swatches,
+        ed_skin_name,
+        btn_skin_save_new,
+        btn_skin_reset,
+        btn_skin_delete,
+        lbl_skin_status,
+        btn_app_sub_skin,
+        btn_app_sub_pack,
+        pack_viewport,
+        cb_pack_select,
+        btn_pack_delete,
+        btn_pack_template,
+        ed_pack_name,
+        btn_pack_create,
+        btn_pack_reload,
+        btn_pack_rename,
+        btn_pack_duplicate,
+        lbl_pack_hint,
+        btn_pack_mode_desk,
+        btn_pack_mode_roam,
+        btn_pack_import_sheet,
+        chk_pack_smooth,
+        btn_pack_grid,
+        lbl_pack_smooth_warn,
+        btn_pack_add_acc,
+        cb_pack_acc,
+        btn_pack_del_acc,
+        chk_pack_acc,
+        lbl_pack_acc_empty,
+        ed_pack_guide,
+        rad_audio_off,
+        rad_audio_media,
+        rad_audio_any,
+        chk_beat_visuals,
+        lbl_beat_sens,
+        cb_beat_sens,
+        chk_mute_all_sounds,
+        lbl_pomo_preset,
+        cb_pomo_preset,
+        lbl_pomo_focus,
+        ed_pomo_focus,
+        ud_pomo_focus,
+        lbl_pomo_short,
+        ed_pomo_short,
+        ud_pomo_short,
+        lbl_pomo_long,
+        ed_pomo_long,
+        ud_pomo_long,
+        lbl_pomo_sessions,
+        ed_pomo_sessions,
+        ud_pomo_sessions,
+        chk_pomo_autorepeat,
+        chk_pomo_sound,
+        btn_pomo_start_pause,
+        btn_pomo_skip,
+        btn_pomo_stop,
+        lbl_pomo_stats,
+        lbl_pomo_streak,
+        lbl_pomo_chart,
+        ctrl_pomo_chart,
+        lbl_hk,
+        ed_hk,
+        btn_hk_rec,
+        btn_hk_clr,
+        btn_hk_reset,
+        lbl_hk_status,
+    };
+
+    let mut layout_items = Vec::with_capacity(96);
+    let mut capture = |ctrl: HWND, parent: HWND, is_combo: bool, buddy_ed: Option<HWND>| {
+        capture_layout_item(
+            &mut layout_items,
+            ctrl,
+            parent,
+            real_dpi,
+            theme,
+            is_combo,
+            buddy_ed,
+        );
+    };
+    for btn in controls.nav_btns {
+        capture(btn, hwnd, false, None);
+    }
+    capture(controls.btn_close, hwnd, false, None);
+    for btn in controls.btn_spec_pose {
+        capture(btn, hwnd, false, None);
+    }
+    for page in controls.pages {
+        capture(page, hwnd, false, None);
+    }
+    for (ctrl, is_combo, buddy_ed) in [
+        (controls.lbl_lang, false, None),
+        (controls.cb_lang, true, None),
+        (controls.lbl_scale, false, None),
+        (controls.tb_scale, false, None),
+        (controls.lbl_scale_val, false, None),
+        (controls.lbl_opacity, false, None),
+        (controls.tb_opacity, false, None),
+        (controls.lbl_opacity_val, false, None),
+        (controls.lbl_idle, false, None),
+        (controls.cb_idle, true, None),
+        (controls.lbl_idle_mode, false, None),
+        (controls.cb_idle_mode, true, None),
+        (controls.lbl_roam_zone, false, None),
+        (controls.cb_roam_zone, true, None),
+        (controls.chk_autohide, false, None),
+        (controls.chk_clickthrough, false, None),
+        (controls.chk_launch_login, false, None),
+        (controls.chk_auto_update, false, None),
+        (controls.chk_window_perch, false, None),
+        (controls.chk_petting, false, None),
+        (controls.chk_petting_sound, false, None),
+        (controls.chk_daily_rhythm, false, None),
+        (controls.chk_gentle_nudge, false, None),
+        (controls.lbl_gentle_nudge_mins, false, None),
+        (controls.ed_gentle_nudge_mins, false, None),
+        (
+            controls.ud_gentle_nudge_mins,
+            false,
+            Some(controls.ed_gentle_nudge_mins),
+        ),
+        (controls.btn_check_updates, false, None),
+    ] {
+        capture(ctrl, pages[0], is_combo, buddy_ed);
+    }
+    for (ctrl, is_combo, buddy_ed) in [
+        (controls.lbl_skin, false, None),
+        (controls.cb_skin, true, None),
+        (controls.lbl_acc, false, None),
+        (controls.cb_acc, true, None),
+        (controls.lbl_prop, false, None),
+        (controls.cb_prop, true, None),
+        (controls.lbl_kb_theme, false, None),
+        (controls.cb_kb_theme, true, None),
+        (controls.lbl_rgb_led, false, None),
+        (controls.cb_rgb_led, true, None),
+        (controls.chk_key_popups, false, None),
+        (controls.chk_kpm_badge, false, None),
+        (controls.chk_desk_flip, false, None),
+        (controls.chk_turbo_typing, false, None),
+        (controls.lbl_turbo_kpm, false, None),
+        (controls.ed_turbo_kpm, false, None),
+        (controls.ud_turbo_kpm, false, Some(controls.ed_turbo_kpm)),
+        (controls.btn_open_skins, false, None),
+        (controls.btn_create_template, false, None),
+        (controls.btn_reload_skins, false, None),
+        (controls.ed_skin_name, false, None),
+        (controls.btn_skin_save_new, false, None),
+        (controls.btn_skin_reset, false, None),
+        (controls.btn_skin_delete, false, None),
+        (controls.lbl_skin_status, false, None),
+        (controls.btn_app_sub_skin, false, None),
+        (controls.btn_app_sub_pack, false, None),
+        (controls.pack_viewport, false, None),
+    ] {
+        capture(ctrl, pages[1], is_combo, buddy_ed);
+    }
+    for (ctrl, is_combo, buddy_ed) in [
+        (controls.cb_pack_select, true, None),
+        (controls.btn_pack_delete, false, None),
+        (controls.btn_pack_template, false, None),
+        (controls.ed_pack_name, false, None),
+        (controls.btn_pack_create, false, None),
+        (controls.btn_pack_reload, false, None),
+        (controls.btn_pack_rename, false, None),
+        (controls.btn_pack_duplicate, false, None),
+        (controls.lbl_pack_hint, false, None),
+        (controls.btn_pack_mode_desk, false, None),
+        (controls.btn_pack_mode_roam, false, None),
+        (controls.btn_pack_import_sheet, false, None),
+        (controls.chk_pack_smooth, false, None),
+        (controls.btn_pack_grid, false, None),
+        (controls.lbl_pack_smooth_warn, false, None),
+        (controls.btn_pack_add_acc, false, None),
+        (controls.cb_pack_acc, true, None),
+        (controls.btn_pack_del_acc, false, None),
+        (controls.lbl_pack_acc_empty, false, None),
+        (controls.ed_pack_guide, false, None),
+    ] {
+        capture(ctrl, controls.pack_viewport, is_combo, buddy_ed);
+    }
+    for sw in controls.btn_swatches {
+        capture(sw, pages[1], false, None);
+    }
+    for chk in controls.chk_pack_acc {
+        capture(chk, controls.pack_viewport, false, None);
+    }
+    for (ctrl, is_combo) in [
+        (controls.rad_audio_off, false),
+        (controls.rad_audio_media, false),
+        (controls.rad_audio_any, false),
+        (controls.chk_beat_visuals, false),
+        (controls.lbl_beat_sens, false),
+        (controls.cb_beat_sens, true),
+        (controls.chk_mute_all_sounds, false),
+    ] {
+        capture(ctrl, pages[2], is_combo, None);
+    }
+    for (ctrl, is_combo, buddy_ed) in [
+        (controls.lbl_pomo_preset, false, None),
+        (controls.cb_pomo_preset, true, None),
+        (controls.lbl_pomo_focus, false, None),
+        (controls.ed_pomo_focus, false, None),
+        (controls.ud_pomo_focus, false, Some(controls.ed_pomo_focus)),
+        (controls.lbl_pomo_short, false, None),
+        (controls.ed_pomo_short, false, None),
+        (controls.ud_pomo_short, false, Some(controls.ed_pomo_short)),
+        (controls.lbl_pomo_long, false, None),
+        (controls.ed_pomo_long, false, None),
+        (controls.ud_pomo_long, false, Some(controls.ed_pomo_long)),
+        (controls.lbl_pomo_sessions, false, None),
+        (controls.ed_pomo_sessions, false, None),
+        (
+            controls.ud_pomo_sessions,
+            false,
+            Some(controls.ed_pomo_sessions),
+        ),
+        (controls.chk_pomo_autorepeat, false, None),
+        (controls.chk_pomo_sound, false, None),
+        (controls.btn_pomo_start_pause, false, None),
+        (controls.btn_pomo_skip, false, None),
+        (controls.btn_pomo_stop, false, None),
+        (controls.lbl_pomo_stats, false, None),
+        (controls.lbl_pomo_streak, false, None),
+        (controls.lbl_pomo_chart, false, None),
+        (controls.ctrl_pomo_chart, false, None),
+    ] {
+        capture(ctrl, pages[3], is_combo, buddy_ed);
+    }
+    for i in 0..4 {
+        capture(controls.lbl_hk[i], pages[4], false, None);
+        capture(controls.ed_hk[i], pages[4], false, None);
+        capture(controls.btn_hk_rec[i], pages[4], false, None);
+        capture(controls.btn_hk_clr[i], pages[4], false, None);
+    }
+    capture(controls.btn_hk_reset, pages[4], false, None);
+    capture(controls.lbl_hk_status, pages[4], false, None);
+    drop(capture);
+
+    for item in &mut layout_items {
+        item.is_pack_scroll = [
+            controls.cb_pack_select,
+            controls.btn_pack_delete,
+            controls.btn_pack_template,
+            controls.ed_pack_name,
+            controls.btn_pack_create,
+            controls.btn_pack_reload,
+            controls.btn_pack_rename,
+            controls.btn_pack_duplicate,
+            controls.lbl_pack_hint,
+            controls.btn_pack_mode_desk,
+            controls.btn_pack_mode_roam,
+            controls.btn_pack_import_sheet,
+            controls.chk_pack_smooth,
+            controls.btn_pack_grid,
+            controls.lbl_pack_smooth_warn,
+            controls.btn_pack_add_acc,
+            controls.cb_pack_acc,
+            controls.btn_pack_del_acc,
+            controls.lbl_pack_acc_empty,
+            controls.ed_pack_guide,
+        ]
+        .contains(&item.hwnd)
+            || controls.chk_pack_acc.contains(&item.hwnd);
+    }
+
+    (controls, layout_items)
+}
+
+pub(super) unsafe fn sync_appearance_subtab_visibility(
+    c: &SettingsControls,
+    sub_tab: usize,
+    active_acc_count: usize,
+) {
+    let show_skin = if sub_tab == 0 { SW_SHOW } else { SW_HIDE };
+    for h in [
+        c.lbl_skin,
+        c.cb_skin,
+        c.lbl_acc,
+        c.cb_acc,
+        c.lbl_prop,
+        c.cb_prop,
+        c.lbl_kb_theme,
+        c.cb_kb_theme,
+        c.lbl_rgb_led,
+        c.cb_rgb_led,
+        c.chk_key_popups,
+        c.chk_kpm_badge,
+        c.chk_desk_flip,
+        c.chk_turbo_typing,
+        c.lbl_turbo_kpm,
+        c.ed_turbo_kpm,
+        c.ud_turbo_kpm,
+        c.btn_open_skins,
+        c.btn_create_template,
+        c.btn_reload_skins,
+        c.ed_skin_name,
+        c.btn_skin_save_new,
+        c.btn_skin_reset,
+        c.btn_skin_delete,
+        c.lbl_skin_status,
+    ] {
+        let _ = ShowWindow(h, show_skin);
+    }
+    for sw in c.btn_swatches {
+        let _ = ShowWindow(sw, show_skin);
+    }
+    sync_frame_pack_visibility(c, sub_tab, active_acc_count);
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) unsafe fn sync_pages_from_snapshot(
+    c: &SettingsControls,
+    snap: &SettingsSnapshot,
+    recording_action: Option<HotkeyAction>,
+    hk_status_key: Option<Key>,
+    has_draft_palette: bool,
+    skin_status_key: Option<(Key, bool)>,
+    _appearance_sub_tab: usize,
+    pack_edit_mode: FramePackMode,
+    pack_status_key: Option<(Key, bool)>,
+    guide_changed: bool,
+    pomo_ui_changed: bool,
+    update_ui_changed: bool,
+) -> Option<(Vec<u8>, PomodoroChartLayout, [PomodoroChartBar; 7])> {
+    let cfg = &snap.cfg;
+    let lang = cfg.lang;
+    set_text(c.hwnd, t(lang, Key::SettingsWindowTitle));
+    set_text(c.btn_close, t(lang, Key::SettingsClose));
+    for (btn, key) in c.btn_spec_pose.into_iter().zip([
+        Key::SpecPoseIdle,
+        Key::SpecPoseTyping,
+        Key::SpecPoseMusic,
+        Key::SpecPoseRoam,
+    ]) {
+        set_text(btn, t(lang, key));
+        let _ = InvalidateRect(btn, None, false);
+    }
+
+    // Sidebar nav buttons
+    let nav_keys = [
+        Key::TabGeneral,
+        Key::TabAppearance,
+        Key::TabAudio,
+        Key::TabPomodoro,
+        Key::TabHotkeys,
+    ];
+    for (idx, key) in nav_keys.iter().enumerate() {
+        set_text(c.nav_btns[idx], t(lang, *key));
+        let _ = InvalidateRect(c.nav_btns[idx], None, false);
+    }
+
+    // Page 0 — General
+    sync_general_page(c, snap);
+
+    // Page 1 — Appearance
+    sync_appearance_page(c, snap, skin_status_key);
+
+    // Page 1 — Sub-tab 1: Custom Frame Pack
+    sync_frame_pack_page(c, snap, pack_edit_mode, pack_status_key, guide_changed);
+
+    // Page 2 — Audio Sync
+    sync_audio_page(c, snap);
+
+    // Page 3 — Pomodoro
+    let chart_buf = sync_pomodoro_page(c, snap);
+
+    // Page 4 — Hotkeys
+    sync_hotkeys_page(c, snap, recording_action, hk_status_key);
+
+    // Enable/disable dependent controls according to parent toggles
+    sync_dependent_controls_enabled(c, snap, has_draft_palette, pack_edit_mode);
+
+    // Repaint owner-draw controls and main spec sheet
+    for owner_btn in [
+        c.btn_close,
+        c.chk_autohide,
+        c.chk_clickthrough,
+        c.chk_launch_login,
+        c.chk_auto_update,
+        c.chk_window_perch,
+        c.chk_petting,
+        c.chk_petting_sound,
+        c.chk_daily_rhythm,
+        c.chk_gentle_nudge,
+        c.chk_key_popups,
+        c.chk_kpm_badge,
+        c.chk_desk_flip,
+        c.chk_turbo_typing,
+        c.btn_open_skins,
+        c.btn_create_template,
+        c.btn_reload_skins,
+        c.btn_skin_save_new,
+        c.btn_skin_reset,
+        c.btn_skin_delete,
+        c.btn_app_sub_skin,
+        c.btn_app_sub_pack,
+        c.btn_pack_delete,
+        c.btn_pack_template,
+        c.btn_pack_create,
+        c.btn_pack_reload,
+        c.btn_pack_rename,
+        c.btn_pack_duplicate,
+        c.btn_pack_mode_desk,
+        c.btn_pack_mode_roam,
+        c.btn_pack_import_sheet,
+        c.chk_pack_smooth,
+        c.btn_pack_grid,
+        c.btn_pack_add_acc,
+        c.btn_pack_del_acc,
+        c.rad_audio_off,
+        c.rad_audio_media,
+        c.rad_audio_any,
+        c.chk_beat_visuals,
+        c.chk_mute_all_sounds,
+        c.chk_pomo_autorepeat,
+        c.chk_pomo_sound,
+        c.btn_hk_reset,
+    ] {
+        let _ = InvalidateRect(owner_btn, None, false);
+    }
+    for chk in c.chk_pack_acc {
+        let _ = InvalidateRect(chk, None, false);
+    }
+    for sw in c.btn_swatches {
+        let _ = InvalidateRect(sw, None, false);
+    }
+    for i in 0..4 {
+        let _ = InvalidateRect(c.btn_hk_rec[i], None, false);
+        let _ = InvalidateRect(c.btn_hk_clr[i], None, false);
+    }
+    if update_ui_changed {
+        let _ = InvalidateRect(c.btn_check_updates, None, false);
+    }
+    if pomo_ui_changed {
+        for btn in [c.btn_pomo_start_pause, c.btn_pomo_skip, c.btn_pomo_stop] {
+            let _ = InvalidateRect(btn, None, false);
+        }
+    }
+    let _ = InvalidateRect(c.hwnd, None, false);
+
+    chart_buf
+}
+
+pub(super) unsafe fn dispatch_page_command(
+    c: &SettingsControls,
+    id: i32,
+    code: u32,
+    custom_len: usize,
+) -> Option<AppCommand> {
+    match (id, code) {
+        (ID_CB_LANG, CBN_SELCHANGE) => {
+            let lang = if combo_sel(c.cb_lang) == 1 {
+                Lang::En
+            } else {
+                Lang::Vi
+            };
+            Some(AppCommand::SetLang(lang))
+        }
+        (ID_CB_IDLE, CBN_SELCHANGE) => {
+            let idx = combo_sel(c.cb_idle).min(IDLE_OPTIONS.len() - 1);
+            Some(AppCommand::SetIdleMinutes(IDLE_OPTIONS[idx]))
+        }
+        (ID_CB_IDLE_MODE, CBN_SELCHANGE) => {
+            let mode = match combo_sel(c.cb_idle_mode) {
+                1 => DeskIdleMode::MusicOnly,
+                2 => DeskIdleMode::DozeOnly,
+                _ => DeskIdleMode::MusicThenDoze,
+            };
+            Some(AppCommand::SetDeskIdleMode(mode))
+        }
+        (ID_CB_ROAM_ZONE, CBN_SELCHANGE) => {
+            let zone = if combo_sel(c.cb_roam_zone) == 1 {
+                RoamZone::TaskbarEdge
+            } else {
+                RoamZone::FullScreen
+            };
+            Some(AppCommand::SetRoamZone(zone))
+        }
+        (ID_CHK_AUTOHIDE, BN_CLICKED) => Some(AppCommand::ToggleAutoHideFullscreen),
+        (ID_CHK_CLICKTHROUGH, BN_CLICKED) => Some(AppCommand::ToggleFullClickThrough),
+        (ID_CHK_LAUNCH_LOGIN, BN_CLICKED) => Some(AppCommand::ToggleLaunchAtLogin),
+        (ID_CHK_AUTO_UPDATE, BN_CLICKED) => Some(AppCommand::ToggleAutoUpdateCheck),
+        (ID_CHK_WINDOW_PERCH, BN_CLICKED) => Some(AppCommand::ToggleWindowPerching),
+        (ID_CHK_PETTING, BN_CLICKED) => Some(AppCommand::TogglePetting),
+        (ID_CHK_PETTING_SOUND, BN_CLICKED) => Some(AppCommand::TogglePettingSound),
+        (ID_CHK_DAILY_RHYTHM, BN_CLICKED) => Some(AppCommand::ToggleDailyRhythm),
+        (ID_CHK_GENTLE_NUDGE, BN_CLICKED) => Some(AppCommand::ToggleGentleNudge),
+        (ID_ED_GENTLE_NUDGE_MINS, EN_CHANGE) => read_updown(c.ud_gentle_nudge_mins, 15, 180)
+            .map(|v| AppCommand::SetGentleNudgeMinutes(v as u16)),
+        (
+            ID_ED_GENTLE_NUDGE_MINS
+            | ID_ED_TURBO_KPM
+            | ID_ED_POMO_FOCUS
+            | ID_ED_POMO_SHORT
+            | ID_ED_POMO_LONG
+            | ID_ED_POMO_SESSIONS,
+            EN_KILLFOCUS,
+        ) => clamp_numeric_edit_on_killfocus(c, id),
+        (ID_CB_SKIN, CBN_SELCHANGE) => {
+            let idx = combo_sel(c.cb_skin);
+            if idx < BUILTIN_SKINS.len() {
+                Some(AppCommand::SetSkin(BUILTIN_SKINS[idx].0))
+            } else {
+                let custom_idx = idx - BUILTIN_SKINS.len();
+                if custom_idx < custom_len {
+                    Some(AppCommand::SelectCustomSkin(custom_idx))
+                } else {
+                    None
+                }
+            }
+        }
+        (ID_CB_ACCESSORY, CBN_SELCHANGE) => {
+            let acc = match combo_sel(c.cb_acc) {
+                1 => HeadAccessory::Glasses,
+                2 => HeadAccessory::Beanie,
+                3 => HeadAccessory::Bow,
+                4 => HeadAccessory::Crown,
+                _ => HeadAccessory::None,
+            };
+            Some(AppCommand::SetHeadAccessory(acc))
+        }
+        (ID_CB_PROP, CBN_SELCHANGE) => {
+            let prop = match combo_sel(c.cb_prop) {
+                1 => DeskProp::CoffeeMug,
+                2 => DeskProp::MiniPlant,
+                3 => DeskProp::DeskLamp,
+                4 => DeskProp::Cactus,
+                _ => DeskProp::None,
+            };
+            Some(AppCommand::SetDeskProp(prop))
+        }
+        (ID_CB_KB_THEME, CBN_SELCHANGE) => {
+            let theme = match combo_sel(c.cb_kb_theme) {
+                1 => KeyboardTheme::RetroBeige,
+                2 => KeyboardTheme::Pastel,
+                3 => KeyboardTheme::Mono,
+                _ => KeyboardTheme::Dark,
+            };
+            Some(AppCommand::SetKeyboardTheme(theme))
+        }
+        (ID_CB_RGB_LED, CBN_SELCHANGE) => {
+            let mode = match combo_sel(c.cb_rgb_led) {
+                0 => RgbLedMode::Off,
+                2 => RgbLedMode::Breathing,
+                3 => RgbLedMode::ReactiveFlash,
+                4 => RgbLedMode::Static,
+                _ => RgbLedMode::RainbowWave,
+            };
+            Some(AppCommand::SetRgbLedMode(mode))
+        }
+        (ID_CHK_KEY_POPUPS, BN_CLICKED) => Some(AppCommand::ToggleShowKeyPopups),
+        (ID_CHK_KPM_BADGE, BN_CLICKED) => Some(AppCommand::ToggleShowKpmBadge),
+        (ID_CHK_DESK_FLIP, BN_CLICKED) => Some(AppCommand::ToggleDeskFlipHorizontal),
+        (ID_CHK_TURBO_TYPING, BN_CLICKED) => Some(AppCommand::ToggleTurboTyping),
+        (ID_ED_TURBO_KPM, EN_CHANGE) => {
+            read_updown(c.ud_turbo_kpm, 100, 500).map(AppCommand::SetTurboKpmThreshold)
+        }
+        (ID_BTN_OPEN_SKINS, BN_CLICKED) => Some(AppCommand::OpenSkinsFolder),
+        (ID_BTN_CREATE_TEMPLATE, BN_CLICKED) => Some(AppCommand::CreateSkinTemplate),
+        (ID_BTN_RELOAD_SKINS, BN_CLICKED) => Some(AppCommand::ReloadCustomSkins),
+        (ID_RAD_AUDIO_OFF, BN_CLICKED) => Some(AppCommand::SetAudioSyncMode(AudioSyncMode::Off)),
+        (ID_RAD_AUDIO_MEDIA, BN_CLICKED) => {
+            Some(AppCommand::SetAudioSyncMode(AudioSyncMode::MediaOnly))
+        }
+        (ID_RAD_AUDIO_ANY, BN_CLICKED) => {
+            Some(AppCommand::SetAudioSyncMode(AudioSyncMode::AnyAudio))
+        }
+        (ID_CHK_BEAT_VISUALS, BN_CLICKED) => Some(AppCommand::ToggleAudioReactiveVisuals),
+        (ID_CB_BEAT_SENS, CBN_SELCHANGE) => {
+            let sens = match combo_sel(c.cb_beat_sens) {
+                0 => BeatSensitivity::Low,
+                2 => BeatSensitivity::High,
+                _ => BeatSensitivity::Normal,
+            };
+            Some(AppCommand::SetBeatSensitivity(sens))
+        }
+        (ID_CHK_MUTE_ALL_SOUNDS, BN_CLICKED) => Some(AppCommand::ToggleMuteAllSounds),
+        (ID_CB_POMO_PRESET, CBN_SELCHANGE) => match combo_sel(c.cb_pomo_preset) {
+            0 => Some(AppCommand::PomodoroSetPreset(PomodoroPreset::Classic)),
+            1 => Some(AppCommand::PomodoroSetPreset(PomodoroPreset::DeepWork)),
+            2 => Some(AppCommand::PomodoroSetPreset(PomodoroPreset::Sprint)),
+            _ => None,
+        },
+        (
+            ID_ED_POMO_FOCUS | ID_ED_POMO_SHORT | ID_ED_POMO_LONG | ID_ED_POMO_SESSIONS,
+            EN_CHANGE,
+        ) => {
+            if let (Some(focus), Some(short_break), Some(long_break), Some(sessions)) = (
+                read_updown(c.ud_pomo_focus, 1, 120),
+                read_updown(c.ud_pomo_short, 1, 60),
+                read_updown(c.ud_pomo_long, 1, 90),
+                read_updown(c.ud_pomo_sessions, 1, 12),
+            ) {
+                Some(AppCommand::SetPomodoroCustom {
+                    focus,
+                    short_break,
+                    long_break,
+                    sessions,
+                })
+            } else {
+                None
+            }
+        }
+        (ID_CHK_POMO_AUTOREPEAT, BN_CLICKED) => Some(AppCommand::TogglePomodoroAutoRepeat),
+        (ID_CHK_POMO_SOUND, BN_CLICKED) => Some(AppCommand::TogglePomodoroSound),
+        (ID_BTN_POMO_START_PAUSE, BN_CLICKED) => {
+            if IsWindowEnabled(c.btn_pomo_start_pause).as_bool() {
+                Some(AppCommand::PomodoroStartOrTogglePause)
+            } else {
+                None
+            }
+        }
+        (ID_BTN_POMO_SKIP, BN_CLICKED) => {
+            if IsWindowEnabled(c.btn_pomo_skip).as_bool() {
+                Some(AppCommand::PomodoroSkipPhase)
+            } else {
+                None
+            }
+        }
+        (ID_BTN_POMO_STOP, BN_CLICKED) => {
+            if IsWindowEnabled(c.btn_pomo_stop).as_bool() {
+                Some(AppCommand::PomodoroStop)
+            } else {
+                None
+            }
+        }
+        (ID_BTN_CHECK_UPDATES, BN_CLICKED) => {
+            if IsWindowEnabled(c.btn_check_updates).as_bool() {
+                Some(AppCommand::CheckUpdates)
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+unsafe fn draw_card_with_tab(
+    hdc: HDC,
+    dpi: u32,
+    theme: ThemeGdi,
+    card_rc: RECT,
+    tab_label: &str,
+    tab_brush: HBRUSH,
+    tab_text_col: COLORREF,
+) {
+    let s = |d: i32| scale_px(d, dpi);
+    let bw = s(2).max(2);
+    let sh = s(3).max(2);
+    draw_neo_box(hdc, card_rc, theme.br_white, theme.br_ink, bw, sh);
+
+    let tab_h = s(18);
+    let tab_w = s(14) + (tab_label.chars().count() as i32) * s(7);
+    let tab_rc = RECT {
+        left: card_rc.left + s(10),
+        top: card_rc.top - s(10),
+        right: (card_rc.left + s(10) + tab_w).min(card_rc.right - s(12)),
+        bottom: card_rc.top - s(10) + tab_h,
+    };
+    let _ = FillRect(hdc, &tab_rc, tab_brush);
+    draw_thick_border(hdc, tab_rc, theme.br_ink, bw);
+
+    let prev_font = SelectObject(hdc, theme.font_tag);
+    SetBkMode(hdc, TRANSPARENT);
+    SetTextColor(hdc, tab_text_col);
+    let mut tr = tab_rc;
+    draw_text_str(
+        hdc,
+        tab_label,
+        &mut tr,
+        DT_CENTER.0 | DT_VCENTER.0 | DT_SINGLELINE.0 | DT_END_ELLIPSIS.0,
+    );
+    let _ = SelectObject(hdc, prev_font);
+}
+
+unsafe fn frame_child_control(
+    hdc: HDC,
+    parent: HWND,
+    ctrl: HWND,
+    dpi: u32,
+    theme: ThemeGdi,
+    extra_right: i32,
+) {
+    if ctrl.0.is_null() || !IsWindow(ctrl).as_bool() {
+        return;
+    }
+    let mut r = RECT::default();
+    if GetWindowRect(ctrl, &mut r).is_err() {
+        return;
+    }
+    let mut pts = [
+        POINT {
+            x: r.left,
+            y: r.top,
+        },
+        POINT {
+            x: r.right,
+            y: r.bottom,
+        },
+    ];
+    let _ = MapWindowPoints(HWND::default(), parent, &mut pts);
+    let bw = scale_px(2, dpi).max(2);
+    let outer = RECT {
+        left: pts[0].x - bw,
+        top: pts[0].y - bw,
+        right: pts[1].x + extra_right + bw,
+        bottom: pts[1].y + bw,
+    };
+    draw_thick_border(hdc, outer, theme.br_ink, bw);
+}
+
+pub(super) unsafe fn paint_page(hwnd: HWND, hdc: HDC) {
+    let mut rc = RECT::default();
+    let _ = GetClientRect(hwnd, &mut rc);
+    let w = (rc.right - rc.left).max(1);
+    let h = (rc.bottom - rc.top).max(1);
+
+    let mem_dc = CreateCompatibleDC(hdc);
+    let bmp = CreateCompatibleBitmap(hdc, w, h);
+    let old_bmp = SelectObject(mem_dc, bmp);
+
+    with_settings(|s| {
+        let theme = s.theme;
+        let dpi = s.controls.dpi;
+        let sd = |d: i32| scale_px(d, dpi);
+        let c = s.controls;
+        let page_idx = if hwnd == c.pack_viewport {
+            usize::MAX
+        } else {
+            c.pages.iter().position(|&p| p == hwnd).unwrap_or(0)
+        };
+        let lang = s.cfg.lang;
+
+        let _ = FillRect(mem_dc, &rc, theme.br_mint);
+
+        let card_x = sd(14);
+        let card_r = w - sd(14);
+        let mk_rc = |top: i32, height: i32| RECT {
+            left: card_x,
+            top: sd(top),
+            right: card_r,
+            bottom: sd(top + height),
+        };
+
+        if hwnd == c.pack_viewport {
+            let top_off = s.pack_scroll_dip;
+            let mk_pack_rc = |top: i32, height: i32| RECT {
+                left: card_x,
+                top: sd(top - top_off),
+                right: card_r,
+                bottom: sd(top - top_off + height),
+            };
+            paint_frame_pack_page(mem_dc, hwnd, dpi, theme, lang, &mk_pack_rc, &c);
+        } else {
+            match page_idx {
+                0 => paint_general_page(mem_dc, hwnd, dpi, theme, lang, &mk_rc, &c),
+                1 => paint_appearance_page(
+                    mem_dc,
+                    hwnd,
+                    dpi,
+                    theme,
+                    lang,
+                    &mk_rc,
+                    &c,
+                    s.appearance_sub_tab,
+                ),
+                2 => paint_audio_page(mem_dc, hwnd, dpi, theme, lang, &mk_rc, &c),
+                3 => paint_pomodoro_page(mem_dc, hwnd, dpi, theme, lang, &mk_rc, &c),
+                _ => paint_hotkeys_page(mem_dc, hwnd, dpi, theme, lang, &mk_rc, &c),
+            }
+        }
+    });
+
+    let _ = BitBlt(hdc, 0, 0, w, h, mem_dc, 0, 0, SRCCOPY);
+    let _ = SelectObject(mem_dc, old_bmp);
+    let _ = DeleteObject(bmp);
+    let _ = DeleteDC(mem_dc);
+}

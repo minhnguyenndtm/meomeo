@@ -243,11 +243,24 @@ pub enum Key {
     PackNoPackSelected,
     PackImportOk,
     PackImportFailed,
+    PackErrFileTooLarge,
+    PackErrDimensionsTooLarge,
+    PackErrPixelCountTooLarge,
+    PackErrInvalidPng,
+    PackErrInvalidPackName,
+    PackErrIoError,
+    PackErrInvalidCellSize,
     PackTemplateSaved,
     PackAccEmptyHint,
     PackSmoothToggle,
     PackCardGuide,
     PackSmoothWarning,
+    SpecPoseIdle,
+    SpecPoseTyping,
+    SpecPoseMusic,
+    SpecPoseRoam,
+    PackRenameBtn,
+    PackDuplicateBtn,
 }
 
 pub fn weekday_short(lang: Lang, weekday_idx: u8) -> &'static str {
@@ -796,6 +809,24 @@ pub fn t(lang: Lang, key: Key) -> &'static str {
         (Lang::En, Key::PackImportOk) => "Imported PNG into Frame Pack.",
         (Lang::Vi, Key::PackImportFailed) => "Không đọc được file PNG (hỏng hoặc quá giới hạn).",
         (Lang::En, Key::PackImportFailed) => "Failed to decode PNG (invalid or exceeds limits).",
+        (Lang::Vi, Key::PackErrFileTooLarge) => "File PNG vượt quá giới hạn 8 MB.",
+        (Lang::En, Key::PackErrFileTooLarge) => "PNG file exceeds the 8 MB limit.",
+        (Lang::Vi, Key::PackErrDimensionsTooLarge) => {
+            "Kích thước PNG không hợp lệ (tối đa 4096×4096)."
+        }
+        (Lang::En, Key::PackErrDimensionsTooLarge) => "Invalid PNG dimensions (max 4096x4096).",
+        (Lang::Vi, Key::PackErrPixelCountTooLarge) => {
+            "Tổng số pixel PNG vượt quá giới hạn cho phép."
+        }
+        (Lang::En, Key::PackErrPixelCountTooLarge) => "PNG pixel count exceeds the safety limit.",
+        (Lang::Vi, Key::PackErrInvalidPng) => "File PNG bị hỏng hoặc không đúng định dạng.",
+        (Lang::En, Key::PackErrInvalidPng) => "PNG file is corrupted or unsupported.",
+        (Lang::Vi, Key::PackErrInvalidPackName) => "Tên gói Frame Pack không hợp lệ.",
+        (Lang::En, Key::PackErrInvalidPackName) => "Invalid Frame Pack name.",
+        (Lang::Vi, Key::PackErrIoError) => "Không đọc hoặc ghi được file gói Frame Pack.",
+        (Lang::En, Key::PackErrIoError) => "Failed to read or write Frame Pack file.",
+        (Lang::Vi, Key::PackErrInvalidCellSize) => "Vị trí hoặc kích thước ô ảnh không hợp lệ.",
+        (Lang::En, Key::PackErrInvalidCellSize) => "Invalid sprite cell index or size.",
         (Lang::Vi, Key::PackTemplateSaved) => "Đã xuất bảng mẫu PNG thành công.",
         (Lang::En, Key::PackTemplateSaved) => "Exported template grid PNG.",
         (Lang::Vi, Key::PackAccEmptyHint) => "Chưa có phụ kiện vẽ riêng cho chế độ này.",
@@ -810,6 +841,18 @@ pub fn t(lang: Lang, key: Key) -> &'static str {
         (Lang::En, Key::PackSmoothWarning) => {
             "5x4 note: fill all 5 cells 15..19 (half-blink, mid paws, music-mid) or motion stutters."
         }
+        (Lang::Vi, Key::SpecPoseIdle) => "Nghỉ",
+        (Lang::En, Key::SpecPoseIdle) => "Idle",
+        (Lang::Vi, Key::SpecPoseTyping) => "Gõ",
+        (Lang::En, Key::SpecPoseTyping) => "Typing",
+        (Lang::Vi, Key::SpecPoseMusic) => "Nhạc",
+        (Lang::En, Key::SpecPoseMusic) => "Music",
+        (Lang::Vi, Key::SpecPoseRoam) => "Dạo",
+        (Lang::En, Key::SpecPoseRoam) => "Roam",
+        (Lang::Vi, Key::PackRenameBtn) => "Đổi tên",
+        (Lang::En, Key::PackRenameBtn) => "Rename",
+        (Lang::Vi, Key::PackDuplicateBtn) => "Nhân bản",
+        (Lang::En, Key::PackDuplicateBtn) => "Duplicate",
     }
 }
 

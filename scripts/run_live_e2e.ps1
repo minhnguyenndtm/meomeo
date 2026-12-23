@@ -95,6 +95,15 @@ public static class MeoE2EWin32 {
     [DllImport("user32.dll", SetLastError = true)]
     public static extern bool UnregisterHotKey(IntPtr hWnd, int id);
 
+    [DllImport("user32.dll")]
+    public static extern IntPtr GetForegroundWindow();
+
+    [DllImport("user32.dll")]
+    public static extern bool SetForegroundWindow(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    public static extern bool BringWindowToTop(IntPtr hWnd);
+
     public static IntPtr FindWindowByClassForPid(uint targetPid, string className) {
         IntPtr found = IntPtr.Zero;
         EnumWindows((hwnd, _) => {
@@ -221,6 +230,10 @@ function Invoke-TestCase {
     try {
         $res = & $Body
         if ($res) { $detail = [string]$res }
+        if ($detail.StartsWith("SKIP:")) {
+            $status = "SKIP"
+            $detail = $detail.Substring(5).Trim()
+        }
     } catch {
         $status = "FAIL"
         $detail = $_.Exception.Message
@@ -381,8 +394,26 @@ first_run_seen = true
             $fsForm.TopMost = $true
             $fsForm.BackColor = [System.Drawing.Color]::Black
             $fsForm.Show()
-            $fsForm.Activate()
-            [System.Windows.Forms.Application]::DoEvents()
+
+            # Take foreground before asserting auto-hide: on non-interactive
+            # desktop sessions the fullscreen form may never own the
+            # foreground, so retry up to 2 times then SKIP instead of FAIL.
+            $fgOwned = $false
+            for ($fgTry = 0; $fgTry -lt 2; $fgTry++) {
+                [void]$fsForm.Activate()
+                if ([MeoE2EWin32]::GetForegroundWindow() -eq $fsForm.Handle) {
+                    $fgOwned = $true
+                    break
+                }
+                [void][MeoE2EWin32]::BringWindowToTop($fsForm.Handle)
+                [void][MeoE2EWin32]::SetForegroundWindow($fsForm.Handle)
+                [System.Windows.Forms.Application]::DoEvents()
+                Start-Sleep -Milliseconds 120
+            }
+            if (-not $fgOwned) {
+                Stop-PortableInstance $inst
+                return "SKIP: Foreground lock denied by non-interactive desktop session (GetForegroundWindow!=fsForm)"
+            }
 
             $allHidden = Wait-Until -TimeoutMs 4000 -PumpEvents -Condition {
                 $dVis = [MeoE2EWin32]::IsWindowVisible($inst.Desk)
@@ -497,16 +528,18 @@ vk = 75
     $results | Format-Table TC, Name, Status, DurationMs, Detail -AutoSize | Out-String | Write-Host
     Write-Host "crash.log count: $crashCount"
 
-    $failed = @($results | Where-Object { $_.Status -ne "PASS" })
+    $failed = @($results | Where-Object { $_.Status -eq "FAIL" })
+    $passed = @($results | Where-Object { $_.Status -eq "PASS" }).Count
+    $skipped = @($results | Where-Object { $_.Status -eq "SKIP" }).Count
     if ($failed.Count -eq 0 -and $crashCount -eq 0) {
-        Write-Host "RESULT: 6/6 PASS, 0 crash.log" -ForegroundColor Green
+        Write-Host "RESULT: $passed passed, $skipped skipped, 0 crash.log" -ForegroundColor Green
         exit 0
     } else {
-        Write-Host "RESULT: FAILED ($($failed.Count) failed, $crashCount crash.log)" -ForegroundColor Red
+        Write-Host "RESULT: FAILED ($($failed.Count) failed, $skipped skipped, $crashCount crash.log)" -ForegroundColor Red
         exit 1
     }
 } finally {
-    $hasFail = ($results | Where-Object { $_.Status -ne "PASS" }).Count -gt 0
+    $hasFail = ($results | Where-Object { $_.Status -eq "FAIL" }).Count -gt 0
     if ((-not $hasFail) -or (-not $KeepTempOnFail)) {
         if (Test-Path -LiteralPath $TempDir) {
             Remove-Item -LiteralPath $TempDir -Recurse -Force -ErrorAction SilentlyContinue

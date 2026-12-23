@@ -731,6 +731,7 @@ fn test_settings_frame_pack_subtab_bounds_and_zero_gdi_leak() {
             desk_accessories: vec![],
             roam_accessories: vec![],
             state_hash: 42,
+            source_scale: 1,
         });
         sync_from_snapshot(&snap);
         pump_test_msgs();
@@ -763,7 +764,7 @@ fn test_settings_frame_pack_subtab_bounds_and_zero_gdi_leak() {
         GetWindowRect(btn_sub_skin, &mut sub_skin_rect_before).unwrap();
         GetWindowRect(btn_sub_pack, &mut sub_pack_rect_before).unwrap();
 
-        for ctrl in [btn_del, btn_import, chk_smooth, btn_grid, btn_add_acc, chk0] {
+        for ctrl in [btn_del, btn_import, chk_smooth, btn_grid, btn_add_acc] {
             let mut r = RECT::default();
             GetWindowRect(ctrl, &mut r).unwrap();
             let mut pts = [
@@ -779,6 +780,25 @@ fn test_settings_frame_pack_subtab_bounds_and_zero_gdi_leak() {
             let _ = MapWindowPoints(HWND::default(), viewport, &mut pts);
             assert!(pts[0].x >= 0 && pts[0].y >= 0);
             assert!(pts[1].x <= rc_vp.right && pts[1].y <= rc_vp.bottom);
+        }
+        // chk0 sits in the scrollable Card C region (y=496..517 DIP) below the initial 506 DIP fold
+        {
+            let mut r = RECT::default();
+            GetWindowRect(chk0, &mut r).unwrap();
+            let mut pts = [
+                POINT {
+                    x: r.left,
+                    y: r.top,
+                },
+                POINT {
+                    x: r.right,
+                    y: r.bottom,
+                },
+            ];
+            let _ = MapWindowPoints(HWND::default(), viewport, &mut pts);
+            let max_content_h = rc_vp.bottom * 2;
+            assert!(pts[0].x >= 0 && pts[1].x <= rc_vp.right);
+            assert!(pts[0].y >= 0 && pts[1].y <= max_content_h);
         }
 
         // Helper to capture full settings client area via WM_PRINT
@@ -1080,9 +1100,11 @@ fn test_palette() -> CustomPalette {
 
 #[test]
 fn test_spec_preview_is_opaque_and_deterministic() {
+    use super::spec_sheet::PreviewPosePreset;
     let snap = make_test_snapshot();
     let mut renderer = Renderer::new();
-    let (first, w, h) = render_cat_preview_bgra(&mut renderer, &snap, None);
+    let (first, w, h) =
+        render_cat_preview_bgra(&mut renderer, &snap, None, PreviewPosePreset::Idle);
     assert_eq!((w, h), (360, 320), "desk canvas size");
     assert_eq!(first.len(), (w as usize) * (h as usize) * 4);
     // The preview composites the cat over a mint background, so it must be opaque.
@@ -1096,45 +1118,49 @@ fn test_spec_preview_is_opaque_and_deterministic() {
         first.as_chunks::<4>().0.iter().any(|px| *px != background),
         "the preview must actually draw the cat"
     );
-    let (second, w2, h2) = render_cat_preview_bgra(&mut renderer, &snap, None);
+    let (second, w2, h2) =
+        render_cat_preview_bgra(&mut renderer, &snap, None, PreviewPosePreset::Idle);
     assert_eq!((w2, h2), (w, h));
     assert_eq!(first, second, "identical snapshots must render identically");
 }
 
 #[test]
 fn test_spec_preview_reacts_to_palette_skin_and_flip() {
+    use super::spec_sheet::PreviewPosePreset;
     let mut snap = make_test_snapshot();
     let mut renderer = Renderer::new();
-    let base = render_cat_preview_bgra(&mut renderer, &snap, None).0;
+    let base = render_cat_preview_bgra(&mut renderer, &snap, None, PreviewPosePreset::Idle).0;
 
     // A custom palette must repaint the fur instead of reusing the cached atlas.
     let palette = test_palette();
-    let tinted = render_cat_preview_bgra(&mut renderer, &snap, Some(palette)).0;
+    let tinted =
+        render_cat_preview_bgra(&mut renderer, &snap, Some(palette), PreviewPosePreset::Idle).0;
     assert_ne!(base, tinted, "custom palette must change the preview");
     assert_eq!(
         tinted,
-        render_cat_preview_bgra(&mut renderer, &snap, Some(palette)).0,
+        render_cat_preview_bgra(&mut renderer, &snap, Some(palette), PreviewPosePreset::Idle).0,
         "palette preview must be stable across renders"
     );
 
     // A built-in skin change repaints the fur when no custom palette overrides it.
     snap.cfg.skin = SkinId::Orange;
-    let orange = render_cat_preview_bgra(&mut renderer, &snap, None).0;
+    let orange = render_cat_preview_bgra(&mut renderer, &snap, None, PreviewPosePreset::Idle).0;
     assert_ne!(base, orange, "skin colour must change the preview");
     snap.cfg.skin = SkinId::Black;
     assert_eq!(
         base,
-        render_cat_preview_bgra(&mut renderer, &snap, None).0,
+        render_cat_preview_bgra(&mut renderer, &snap, None, PreviewPosePreset::Idle).0,
         "switching back must restore the original preview"
     );
 
     // Horizontal flip is an involution: flipping twice restores the original.
     snap.cfg.desk_flip_horizontal = true;
-    let flipped = render_cat_preview_bgra(&mut renderer, &snap, Some(palette)).0;
+    let flipped =
+        render_cat_preview_bgra(&mut renderer, &snap, Some(palette), PreviewPosePreset::Idle).0;
     assert_ne!(flipped, tinted, "flip must change the preview");
     snap.cfg.desk_flip_horizontal = false;
     assert_eq!(
-        render_cat_preview_bgra(&mut renderer, &snap, Some(palette)).0,
+        render_cat_preview_bgra(&mut renderer, &snap, Some(palette), PreviewPosePreset::Idle).0,
         tinted,
         "un-flipping must restore the original preview"
     );
@@ -1142,18 +1168,20 @@ fn test_spec_preview_reacts_to_palette_skin_and_flip() {
 
 #[test]
 fn test_preview_visual_key_tracks_every_visual_input() {
+    use super::spec_sheet::PreviewPosePreset;
+    let pose = PreviewPosePreset::Idle;
     let mut snap = make_test_snapshot();
-    let base = PreviewVisualKey::from_snap_with_palette(&snap, None);
+    let base = PreviewVisualKey::from_snap_with_palette(&snap, None, pose);
     assert_same_key(
         base,
-        PreviewVisualKey::from_snap_with_palette(&snap, None),
+        PreviewVisualKey::from_snap_with_palette(&snap, None, pose),
         "the key must be a pure function of the snapshot",
     );
 
     snap.cfg.head_accessory = HeadAccessory::Glasses;
     assert_diff_key(
         base,
-        PreviewVisualKey::from_snap_with_palette(&snap, None),
+        PreviewVisualKey::from_snap_with_palette(&snap, None, pose),
         "visual setting must change the key",
     );
     snap.cfg.head_accessory = HeadAccessory::None;
@@ -1161,7 +1189,7 @@ fn test_preview_visual_key_tracks_every_visual_input() {
     snap.cfg.desk_prop = DeskProp::CoffeeMug;
     assert_diff_key(
         base,
-        PreviewVisualKey::from_snap_with_palette(&snap, None),
+        PreviewVisualKey::from_snap_with_palette(&snap, None, pose),
         "visual setting must change the key",
     );
     snap.cfg.desk_prop = DeskProp::None;
@@ -1169,7 +1197,7 @@ fn test_preview_visual_key_tracks_every_visual_input() {
     snap.cfg.keyboard_theme = KeyboardTheme::Pastel;
     assert_diff_key(
         base,
-        PreviewVisualKey::from_snap_with_palette(&snap, None),
+        PreviewVisualKey::from_snap_with_palette(&snap, None, pose),
         "visual setting must change the key",
     );
     snap.cfg.keyboard_theme = KeyboardTheme::Dark;
@@ -1177,7 +1205,7 @@ fn test_preview_visual_key_tracks_every_visual_input() {
     snap.cfg.rgb_led_mode = RgbLedMode::Breathing;
     assert_diff_key(
         base,
-        PreviewVisualKey::from_snap_with_palette(&snap, None),
+        PreviewVisualKey::from_snap_with_palette(&snap, None, pose),
         "visual setting must change the key",
     );
     snap.cfg.rgb_led_mode = RgbLedMode::RainbowWave;
@@ -1185,7 +1213,7 @@ fn test_preview_visual_key_tracks_every_visual_input() {
     snap.cfg.desk_flip_horizontal = true;
     assert_diff_key(
         base,
-        PreviewVisualKey::from_snap_with_palette(&snap, None),
+        PreviewVisualKey::from_snap_with_palette(&snap, None, pose),
         "visual setting must change the key",
     );
     snap.cfg.desk_flip_horizontal = false;
@@ -1193,7 +1221,7 @@ fn test_preview_visual_key_tracks_every_visual_input() {
     snap.cfg.skin = SkinId::White;
     assert_diff_key(
         base,
-        PreviewVisualKey::from_snap_with_palette(&snap, None),
+        PreviewVisualKey::from_snap_with_palette(&snap, None, pose),
         "visual setting must change the key",
     );
     snap.cfg.skin = SkinId::Black;
@@ -1202,17 +1230,17 @@ fn test_preview_visual_key_tracks_every_visual_input() {
     // and defaulting to the active palette yields the same key.
     let palette = test_palette();
     snap.active_custom_palette = Some(palette);
-    let with_active = PreviewVisualKey::from_snap_with_palette(&snap, None);
+    let with_active = PreviewVisualKey::from_snap_with_palette(&snap, None, pose);
     assert_same_key(
         with_active,
-        PreviewVisualKey::from_snap_with_palette(&snap, Some(palette)),
+        PreviewVisualKey::from_snap_with_palette(&snap, Some(palette), pose),
         "an override equal to the active palette must not change the key",
     );
     let mut other = palette;
     other.fur_mid = [200, 40, 40];
     assert_diff_key(
         with_active,
-        PreviewVisualKey::from_snap_with_palette(&snap, Some(other)),
+        PreviewVisualKey::from_snap_with_palette(&snap, Some(other), pose),
         "a different override palette must change the key",
     );
     assert_diff_key(base, with_active, "adding a custom palette changes the key");
@@ -1324,4 +1352,99 @@ fn test_active_pack_is_smooth_follows_the_manifest() {
     // Unknown / deleted pack ids fall back to the built-in 5x3 layout.
     cfg.active_frame_pack = Some("gone".to_string());
     assert!(!active_pack_is_smooth(&cfg, &[smooth, hard]));
+}
+
+#[test]
+fn test_spec_pose_preset_keys_and_i18n() {
+    use super::spec_sheet::{PreviewPosePreset, PreviewVisualKey};
+
+    assert_eq!(PreviewPosePreset::from_index(0), PreviewPosePreset::Idle);
+    assert_eq!(PreviewPosePreset::from_index(1), PreviewPosePreset::Typing);
+    assert_eq!(PreviewPosePreset::from_index(2), PreviewPosePreset::Music);
+    assert_eq!(PreviewPosePreset::from_index(3), PreviewPosePreset::Roam);
+    assert_eq!(PreviewPosePreset::from_index(99), PreviewPosePreset::Idle);
+
+    let snap = make_test_snapshot();
+    let keys: Vec<PreviewVisualKey> = PreviewPosePreset::ALL
+        .into_iter()
+        .map(|preset| PreviewVisualKey::from_snap_with_palette(&snap, None, preset))
+        .collect();
+    for i in 0..keys.len() {
+        for j in (i + 1)..keys.len() {
+            assert!(
+                keys[i] != keys[j],
+                "PreviewVisualKey must differ for pose presets {i} and {j}"
+            );
+        }
+    }
+
+    for key in [
+        Key::SpecPoseIdle,
+        Key::SpecPoseTyping,
+        Key::SpecPoseMusic,
+        Key::SpecPoseRoam,
+    ] {
+        for lang in [Lang::Vi, Lang::En] {
+            assert!(!t(lang, key).trim().is_empty(), "{key:?} empty in {lang:?}");
+        }
+    }
+}
+
+#[test]
+fn test_spec_preview_renders_all_pose_presets_cleanly_and_distinctly() {
+    use super::spec_sheet::PreviewPosePreset;
+
+    let snap = make_test_snapshot();
+    let mut renderer = Renderer::new();
+
+    let renders: Vec<(Vec<u8>, u32, u32)> = PreviewPosePreset::ALL
+        .into_iter()
+        .map(|preset| render_cat_preview_bgra(&mut renderer, &snap, None, preset))
+        .collect();
+    assert_eq!(renders.len(), 4, "all four pose presets must be rendered");
+
+    // BGRA mint background used by the preview canvas.
+    let background: [u8; 4] = [0xEA, 0xF4, 0xE8, 255];
+    for (idx, (bgra, w, h)) in renders.iter().enumerate() {
+        assert!(*w > 0, "preset {idx} returned an empty width");
+        assert!(*h > 0, "preset {idx} returned an empty height");
+        assert_eq!(
+            bgra.len(),
+            (*w as usize) * (*h as usize) * 4,
+            "preset {idx} buffer size must match its dimensions"
+        );
+        assert!(
+            bgra.as_chunks::<4>().0.iter().any(|px| *px != background),
+            "preset {idx} must draw the cat over the background"
+        );
+    }
+
+    let idle = renders[0].0.as_slice();
+    let typing = renders[1].0.as_slice();
+    let music = renders[2].0.as_slice();
+    let roam = renders[3].0.as_slice();
+    assert_ne!(idle, typing, "Idle and Typing previews must differ");
+    assert_ne!(idle, music, "Idle and Music previews must differ");
+    assert_ne!(idle, roam, "Idle and Roam previews must differ");
+    assert_ne!(roam, music, "Roam and Music previews must differ");
+}
+
+#[test]
+fn test_wm_ncdestroy_uses_try_borrow_mut_not_panicking_borrow_mut() {
+    let src = include_str!("../../src/settings_ui/mod.rs");
+    let start = src
+        .find("WM_NCDESTROY =>")
+        .expect("settings UI must handle WM_NCDESTROY");
+    // A panicking `borrow_mut()` here would unwind inside a window procedure, so
+    // the teardown path must use `try_borrow_mut()` instead. Inspect a bounded
+    // window right after the match arm to keep the assertion focused.
+    let window: String = src[start..].chars().take(600).collect();
+    assert!(
+        window.contains("try_borrow_mut()"),
+        "WM_NCDESTROY must take the settings state with try_borrow_mut()"
+    );
+    assert!(
+        !window.contains(".borrow_mut()"),
+        "WM_NCDESTROY must not call the panicking borrow_mut()"
+    );
 }

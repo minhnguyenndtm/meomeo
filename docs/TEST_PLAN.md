@@ -4,23 +4,26 @@ Tài liệu này mô tả bộ kiểm thử tự động được bổ sung cho 
 tính năng trong [`.ai-workflow/FEATURE_TREE.md`](../.ai-workflow/FEATURE_TREE.md) có một
 suite riêng, liệt kê đầy đủ từng test case và điều nó kiểm chứng.
 
-- **Tổng số test mới:** **232** = 198 (đợt đầu: 184 integration test + 14 in-crate test ở
-  `meomeo-win`) + 34 (các batch tiếp theo: Batch 1 `f01b_desk_brain_behaviors` 9, Batch 2
-  `f02b_roam_companion_lifecycle` 7, Batch 3 `f05b_frame_pack_and_renderer` 6, Batch 4A
-  `meomeo-win` audio_sync/chime/display 6, Batch 4B-1 `tray` 2, Batch 4B-2 `config_io` 4).
-- **Tổng số test toàn workspace hiện tại:** **388** (156 test gốc + 232 test mới).
-- **Tính chất thay đổi:** hoàn toàn *additive* — không sửa logic production, không xoá
-  hay đổi tên test cũ, không thêm dependency mới.
+- **Tổng số test toàn workspace hiện tại (`v1.3` / `feat/v1.3-mega`):** **432** = **427** Rust tests (`277` `meomeo-core` [100 unit + 177 integration] + `73` `meomeo-render` [31 unit + 42 integration] + `3` `meomeo-preview` [3 unit] + `74` `meomeo-win` [74 unit trong 10 file]) + **5** Python QA CLI tests (`scripts/test_process_frame_pack.py`).
+- **Tính chất thay đổi:** bổ sung `f11_fuzz_properties`, `f11_png_fuzz`, `meomeo-preview`, `scripts/test_process_frame_pack.py`, regression tests `layered`/`main`/`settings_ui`/`config_io`/`updater`/`input`/`f06`, không thêm dependency Cargo mới.
 
 ---
 
 ## 1. Cách chạy
 
 ```powershell
+# Nếu %TEMP% bị giới hạn quyền ghi trên Windows:
+New-Item -ItemType Directory -Force -Path 'target\tmp' | Out-Null
+$env:TEMP = (Resolve-Path 'target\tmp').Path
+$env:TMP = $env:TEMP
+
 # Toàn bộ (khuyến nghị trước khi commit)
 cargo fmt --all -- --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
+cargo clippy --workspace --all-targets --locked -j 1 -- -D warnings
+cargo test --workspace --locked
+
+# Các crate thuần Rust (chạy được cả khi máy local thiếu linker MSVC/MinGW)
+cargo test -p meomeo-core -p meomeo-render -p meomeo-preview --locked -j 1
 
 # Từng suite tính năng
 cargo test -p meomeo-core  --test f01_desk_keyboard
@@ -32,11 +35,17 @@ cargo test -p meomeo-core  --test f04_pomodoro
 cargo test -p meomeo-core  --test f05_config_skins_packs
 cargo test -p meomeo-core  --test f08_i18n
 cargo test -p meomeo-core  --test f10_privacy
+cargo test -p meomeo-core  --test f11_fuzz_properties         # v1.3 fuzz/property
 cargo test -p meomeo-render --test f05b_frame_pack_and_renderer  # Batch 3
 cargo test -p meomeo-render --test f06_render_props_chart
-cargo test -p meomeo-win                 # gồm F07 Settings UI + F09 hotkeys/updater
+cargo test -p meomeo-render --test f11_png_fuzz               # v1.3 PNG fuzz
+cargo test -p meomeo-preview --locked                         # v1.3 preview invariants
+cargo test -p meomeo-win                 # gồm F07 Settings UI + F09 hotkeys/updater (yêu cầu linker)
 cargo test -p meomeo-win config_io::tests   # Batch 4B-2
 cargo test -p meomeo-win tray::tests        # Batch 4B-1
+
+# Python QA CLI (Pillow frame pack post-processor)
+python -m unittest discover -s scripts -p "test_*.py" -v
 ```
 
 > **Lưu ý khi đọc kết quả trên Windows:** `cargo test` đôi khi thoát với mã `1` dù mọi
@@ -70,19 +79,27 @@ hậu tố `b` (`f01b`, `f02b`) là các suite **bổ sung của chiến dịch 
 | `f08_i18n` | `meomeo-core` | **i18n** Vi/En dùng xuyên suốt F01–F09 |
 | `f09_*` (trong `tests/unit/hotkeys.rs`, `tests/unit/updater.rs`) | `meomeo-win` | **F07** Global Hotkeys, **F09.4** Auto-update |
 | `f10_privacy` | `meomeo-core` | **A.2 Auth & Privacy** — không mạng, không dấu vết máy |
+| `f11_fuzz_properties` | `meomeo-core` | **v1.3 Fuzz / Property** — `CatBrain` 100k ticks, `Config` TOML fuzz, lịch 2000–2100 |
+| `f11_png_fuzz` | `meomeo-render` | **v1.3 PNG Fuzz** — `decode_png_rgba` 500 mẫu lỗi/cắt cụt & guard tràn số |
+| `meomeo-preview` (unit) | `meomeo-preview` | **F10.1** Preview invariants, `unpremultiply`, icon `.ico` `16..256` |
+| `layered` (unit) | `meomeo-win` | **F02/F09** Fullscreen heuristic & `LayeredSurface` P1 null/unallocated guards |
+| `scripts/test_process_frame_pack.py` | `scripts/` | **F10.3** Python QA CLI: chroma-key, despill, 1x/2x/4x HiDPI, `qa_report`, Unicode/space paths |
 
 Toàn bộ unit test của cả workspace đều đã được tách khỏi `src/` sang `tests/unit/` và gắn
-lại bằng shim `#[cfg(test)] #[path = "../tests/unit/<module>.rs"] mod tests;`:
+lại bằng shim `#[cfg(test)] #[path = "../tests/unit/<module>.rs"] mod tests;` (sau Tier 2 refactor:
+`brain.rs` → `brain/{mod,desk,perch,roam}.rs`, `meomeo-win/src/main.rs` → `{main,app_state,render_loop,commands,wnd_procs}.rs`,
+`settings_ui/pages.rs` → `settings_ui/pages/{mod,general,appearance,frame_pack,audio,pomodoro,hotkeys}.rs`):
 
-- `meomeo-core` (`crates/meomeo-core/tests/unit/*.rs`, 7 file / 93 unit test) và
-  `meomeo-render` (`crates/meomeo-render/tests/unit/lib.rs`, 29 unit test) có `lib.rs`,
+- `meomeo-core` (`crates/meomeo-core/tests/unit/*.rs`, 7 file / 100 unit test) và
+  `meomeo-render` (`crates/meomeo-render/tests/unit/lib.rs`, 31 unit test) có `lib.rs`,
   còn các integration suite nằm ở `crates/*/tests/f*.rs`.
 - `meomeo-win` là crate **binary-only** (không có `lib.rs`), nên test của nó **không** dùng
   được `crates/meomeo-win/tests/*.rs` như integration test thông thường (mỗi file ở đó sẽ
   thành một binary riêng và không thấy được `crate::`). Vì vậy toàn bộ test nằm ở
-  `crates/meomeo-win/tests/unit/*.rs` (9 file, gồm `../../tests/unit/settings_ui.rs`
+  `crates/meomeo-win/tests/unit/*.rs` (10 file, 74 test, gồm `layered.rs` và `../../tests/unit/settings_ui.rs`
   cho `settings_ui/mod.rs`). Crate đặt `autotests = false` trong `Cargo.toml` để Cargo
   không tự phát hiện `tests/unit/main.rs` thành integration test target thừa (xem mục 4).
+- `meomeo-preview` có 3 unit test trực tiếp trong `crates/meomeo-preview/src/main.rs`.
 
 ---
 
@@ -524,26 +541,33 @@ cũ + 4 test của batch này).
 | `f03_audio_sync` | 12 | `meomeo-core` | ✅ xanh |
 | `f04_pomodoro` | 28 | `meomeo-core` | ✅ xanh |
 | `f05_config_skins_packs` | 39 | `meomeo-core` | ✅ xanh |
-| `f06_render_props_chart` | 26 | `meomeo-render` | ✅ xanh |
-| `f05b_frame_pack_and_renderer` (Batch 3) | 6 | `meomeo-render` | ✅ xanh |
-| F07 Settings UI (`settings_ui`) | 17 | `meomeo-win` | ✅ xanh |
 | `f08_i18n` | 9 | `meomeo-core` | ✅ xanh |
-| F09 Hotkeys (`hotkeys`) | 4 | `meomeo-win` | ✅ xanh |
-| F09 Updater (`updater`) | 9 | `meomeo-win` | ✅ xanh |
-| F03 Audio Sync (`audio_sync`, Batch 4A) | 3 | `meomeo-win` | ✅ xanh |
-| F04 Chime (`chime`, Batch 4A) | 3 | `meomeo-win` | ✅ xanh |
-| F07 Display (`display`, Batch 4A) | 3 | `meomeo-win` | ✅ xanh |
-| F09 Tray (`tray`, Batch 4B-1) | 4 | `meomeo-win` | ✅ xanh |
-| F09 Config IO (`config_io`, Batch 4B-2) | 13 | `meomeo-win` | ✅ xanh |
-| Vòng đời Win32 sẵn có (`tests/unit/main.rs`) | 4 | `meomeo-win` | ✅ xanh |
 | `f10_privacy` | 5 | `meomeo-core` | ✅ xanh |
-| **Tổng test mới** | **232** | | ✅ |
+| `f11_fuzz_properties` (v1.3) | 3 | `meomeo-core` | ✅ xanh |
+| Unit tests (`crates/meomeo-core/tests/unit/*.rs`) | 100 | `meomeo-core` | ✅ xanh |
+| `f05b_frame_pack_and_renderer` (Batch 3 + v1.3 HiDPI/diag) | 9 | `meomeo-render` | ✅ xanh |
+| `f06_render_props_chart` (+ v1.3 hot path / flip reuse) | 31 | `meomeo-render` | ✅ xanh |
+| `f11_png_fuzz` (v1.3) | 2 | `meomeo-render` | ✅ xanh |
+| Unit tests (`crates/meomeo-render/tests/unit/lib.rs`) | 31 | `meomeo-render` | ✅ xanh |
+| `meomeo-preview` unit tests (`src/main.rs`) | 3 | `meomeo-preview` | ✅ xanh |
+| F07 Settings UI (`settings_ui`) | 20 | `meomeo-win` | ✅ clippy-checked (MSVC CI run) |
+| F09 Hotkeys (`hotkeys`) | 4 | `meomeo-win` | ✅ clippy-checked (MSVC CI run) |
+| F09 Updater (`updater`) | 10 | `meomeo-win` | ✅ clippy-checked (MSVC CI run) |
+| F03 Audio Sync (`audio_sync`, Batch 4A) | 3 | `meomeo-win` | ✅ clippy-checked (MSVC CI run) |
+| F04 Chime (`chime`, Batch 4A) | 3 | `meomeo-win` | ✅ clippy-checked (MSVC CI run) |
+| F07 Display (`display`, Batch 4A) | 3 | `meomeo-win` | ✅ clippy-checked (MSVC CI run) |
+| F09 Tray (`tray`, Batch 4B-1) | 4 | `meomeo-win` | ✅ clippy-checked (MSVC CI run) |
+| F09 Config IO (`config_io`, Batch 4B-2 + v1.3 rename/dup) | 14 | `meomeo-win` | ✅ clippy-checked (MSVC CI run) |
+| `layered` (fullscreen + P1 guards) | 7 | `meomeo-win` | ✅ clippy-checked (MSVC CI run) |
+| Vòng đời Win32 & scruff offset (`tests/unit/main.rs`) | 6 | `meomeo-win` | ✅ clippy-checked (MSVC CI run) |
+| Python QA CLI (`scripts/test_process_frame_pack.py`) | 5 | `scripts/` | ✅ xanh |
+| **Tổng test tự động (`v1.3`)** | **432** | | ✅ |
 
-Trong đó: **198** test của đợt đầu, **9** test Batch 1 (`f01b`), **7** test Batch 2 (`f02b`),
-**6** test Batch 3 (`f05b`), **6** test Batch 4A (`audio_sync`/`chime`/`display`),
-**2** test Batch 4B-1 (`tray`), **4** test Batch 4B-2 (`config_io`).
-
-Kết quả `cargo test --workspace` gần nhất: `93 + 31 + 9 + 34 + 7 + 12 + 28 + 39 + 9 + 5`
-(`meomeo-core`, 267), `29 + 6 + 26` (`meomeo-render`, 61), `60` (`meomeo-win`) —
-**388 passed, 0 failed**. `cargo fmt --all -- --check` và
-`cargo clippy --workspace --all-targets -- -D warnings` đều sạch.
+Kết quả xác minh local gần nhất trên `feat/v1.3-mega`:
+- `meomeo-core`: **277/277 PASS** (`100` unit + `177` integration).
+- `meomeo-render`: **73/73 PASS** (`31` unit + `42` integration).
+- `meomeo-preview`: **3/3 PASS**.
+- Tổng Rust chạy local: **353 passed, 0 failed, 0 ignored**.
+- `scripts/test_process_frame_pack.py`: **5 passed, 0 failed**.
+- `meomeo-win`: **74** unit tests đã được `cargo clippy --workspace --all-targets --locked -j 1 -- -D warnings` type-check & lint sạch; khi máy local thiếu MinGW `dlltool.exe`, bước link & chạy `meomeo-win` thực thi đầy đủ trên GitHub Actions `windows-latest` MSVC CI.
+- `cargo fmt --all -- --check`: sạch (`0` diff).

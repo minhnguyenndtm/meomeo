@@ -449,6 +449,76 @@ fn put_premul_pixel(dst: &mut Pixmap, x: i32, y: i32, rgba: [u8; 4]) {
     }
 }
 
+fn validate_cell_bounds(
+    src_premul: &[u8],
+    sheet_w: u32,
+    cell_col: u32,
+    cell_row: u32,
+    cell_w: u32,
+    cell_h: u32,
+) -> Option<(usize, usize, usize)> {
+    if cell_w == 0 || cell_h == 0 {
+        return None;
+    }
+    let ox = cell_col.checked_mul(cell_w)?;
+    let oy = cell_row.checked_mul(cell_h)?;
+    let x_end = ox.checked_add(cell_w)?;
+    let y_end = oy.checked_add(cell_h)?;
+    if x_end > sheet_w {
+        return None;
+    }
+    let min_len = (y_end as usize)
+        .checked_mul(sheet_w as usize)?
+        .checked_mul(4)?;
+    if src_premul.len() < min_len {
+        return None;
+    }
+    Some((ox as usize, oy as usize, sheet_w as usize))
+}
+
+#[inline]
+fn blend_premul_pixel(dst: &mut [u8; 4], src: [u8; 4]) {
+    if src[3] == 255 {
+        *dst = src;
+    } else {
+        let inv = 1.0 - src[3] as f32 / 255.0;
+        // src is already premultiplied; standard Porter-Duff source-over
+        dst[0] = (src[0] as f32 + dst[0] as f32 * inv).round().min(255.0) as u8;
+        dst[1] = (src[1] as f32 + dst[1] as f32 * inv).round().min(255.0) as u8;
+        dst[2] = (src[2] as f32 + dst[2] as f32 * inv).round().min(255.0) as u8;
+        dst[3] = (src[3] as f32 + dst[3] as f32 * inv).round().min(255.0) as u8;
+    }
+}
+
+/// Overwrites `dst` directly with a full `cell_w x cell_h` cell without a prior zero-fill.
+pub(crate) fn copy_premul_cell_onto(
+    dst: &mut Pixmap,
+    src_premul: &[u8],
+    sheet_w: u32,
+    cell_col: u32,
+    cell_row: u32,
+    cell_w: u32,
+    cell_h: u32,
+) -> bool {
+    if dst.width() != cell_w || dst.height() != cell_h {
+        return false;
+    }
+    let Some((ox, oy, sw)) =
+        validate_cell_bounds(src_premul, sheet_w, cell_col, cell_row, cell_w, cell_h)
+    else {
+        return false;
+    };
+    let row_bytes = (cell_w as usize) * 4;
+    let dst_data = dst.data_mut();
+    for y in 0..cell_h as usize {
+        let src_off = ((oy + y) * sw + ox) * 4;
+        let dst_off = y * row_bytes;
+        dst_data[dst_off..dst_off + row_bytes]
+            .copy_from_slice(&src_premul[src_off..src_off + row_bytes]);
+    }
+    true
+}
+
 /// Alpha-composites a premultiplied sprite cell onto a native-grid `Pixmap`.
 #[allow(clippy::too_many_arguments)]
 pub fn composite_premul_cell_onto(
@@ -464,27 +534,68 @@ pub fn composite_premul_cell_onto(
     flip_x: bool,
     flip_pivot_x: Option<i32>,
 ) {
-    let ox = cell_col * cell_w;
-    let oy = cell_row * cell_h;
+    let Some((ox, oy, sw)) =
+        validate_cell_bounds(src_premul, sheet_w, cell_col, cell_row, cell_w, cell_h)
+    else {
+        return;
+    };
+    let dst_w = dst.width() as i32;
+    let dst_h = dst.height() as i32;
     let cw = cell_w as i32;
-    let pivot = flip_pivot_x.unwrap_or(cw / 2);
-    let sw = sheet_w as usize;
+    let ch = cell_h as i32;
 
-    for y in 0..cell_h as i32 {
-        let sy = (oy + y as u32) as usize;
-        for x in 0..cw {
-            let sx = if flip_x { 2 * pivot - x } else { x };
-            if sx < 0 || sx >= cw {
+    let y_min = (-offset_y).max(0);
+    let y_max = (dst_h - offset_y).min(ch);
+    let x_min = (-offset_x).max(0);
+    let x_max = (dst_w - offset_x).min(cw);
+    if y_min >= y_max || x_min >= x_max {
+        return;
+    }
+
+    let dw = dst_w as usize;
+    let dst_data = dst.data_mut();
+
+    if !flip_x {
+        let span = ((x_max - x_min) as usize) * 4;
+        let src_x = ox + x_min as usize;
+        let dst_x = (x_min + offset_x) as usize;
+        for y in y_min..y_max {
+            let src_off = ((oy + y as usize) * sw + src_x) * 4;
+            let dst_off = ((y + offset_y) as usize * dw + dst_x) * 4;
+            let src_row = src_premul[src_off..src_off + span].as_chunks::<4>().0;
+            let dst_row = dst_data[dst_off..dst_off + span].as_chunks_mut::<4>().0;
+            for (s, d) in src_row.iter().zip(dst_row.iter_mut()) {
+                if s[3] != 0 {
+                    blend_premul_pixel(d, *s);
+                }
+            }
+        }
+        return;
+    }
+
+    let pivot = i64::from(flip_pivot_x.unwrap_or(cw / 2));
+    let fx_min = i64::from(x_min).max(2 * pivot - i64::from(cw) + 1);
+    let fx_max = i64::from(x_max).min(2 * pivot + 1);
+    if fx_min >= fx_max {
+        return;
+    }
+    let fx_min = fx_min as i32;
+    let fx_max = fx_max as i32;
+
+    for y in y_min..y_max {
+        let src_row_base = (oy + y as usize) * sw + ox;
+        let dst_row_base = (y + offset_y) as usize * dw;
+        for x in fx_min..fx_max {
+            let sx = (2 * pivot - i64::from(x)) as usize;
+            let si = (src_row_base + sx) * 4;
+            let sa = src_premul[si + 3];
+            if sa == 0 {
                 continue;
             }
-            let idx = (sy * sw + (ox + sx as u32) as usize) * 4;
-            let px = [
-                src_premul[idx],
-                src_premul[idx + 1],
-                src_premul[idx + 2],
-                src_premul[idx + 3],
-            ];
-            put_premul_pixel(dst, x + offset_x, y + offset_y, px);
+            let di = (dst_row_base + (x + offset_x) as usize) * 4;
+            let src = [src_premul[si], src_premul[si + 1], src_premul[si + 2], sa];
+            let dst_px = (&mut dst_data[di..di + 4]).try_into().expect("4 bytes");
+            blend_premul_pixel(dst_px, src);
         }
     }
 }
@@ -507,27 +618,133 @@ pub fn blit_roam_cell_with_accessory(
     flip_x: bool,
     tf: Transform,
 ) {
-    let ox = cell_col * ROAM_CELL_W;
-    let oy = cell_row * ROAM_CELL_H;
-    let sw = sheet_w as usize;
+    let Some((ox, oy, sw)) = validate_cell_bounds(
+        src_premul,
+        sheet_w,
+        cell_col,
+        cell_row,
+        ROAM_CELL_W,
+        ROAM_CELL_H,
+    ) else {
+        return;
+    };
     let row_bytes = (ROAM_CELL_W * 4) as usize;
+    let has_overlay = petted_intensity > 0.35 || head_accessory != HeadAccessory::None;
 
-    {
+    if has_overlay {
         let cell_data = scratch_cell.data_mut();
-        for y in 0..ROAM_CELL_H {
-            let src_row_start = ((oy + y) as usize * sw + ox as usize) * 4;
-            let dst_row_start = (y * ROAM_CELL_W * 4) as usize;
+        for y in 0..ROAM_CELL_H as usize {
+            let src_row_start = ((oy + y) * sw + ox) * 4;
+            let dst_row_start = y * row_bytes;
             cell_data[dst_row_start..dst_row_start + row_bytes]
                 .copy_from_slice(&src_premul[src_row_start..src_row_start + row_bytes]);
         }
+        if petted_intensity > 0.35 {
+            draw_roam_petting_overlay(scratch_cell, cell_col, cell_row, petted_intensity);
+        }
+        if head_accessory != HeadAccessory::None {
+            draw_roam_head_accessory(scratch_cell, cell_col, cell_row, head_accessory);
+        }
     }
 
-    if petted_intensity > 0.35 {
-        draw_roam_petting_overlay(scratch_cell, cell_col, cell_row, petted_intensity);
+    let total_scale = tf.sx * zoom;
+    let scale_int = total_scale.round();
+    let dx_f = tf.sx * dst_x;
+    let dy_f = tf.sy * dst_y;
+    let dx_i = dx_f.round();
+    let dy_i = dy_f.round();
+    let is_pure_scale = tf.kx == 0.0
+        && tf.ky == 0.0
+        && tf.tx == 0.0
+        && tf.ty == 0.0
+        && (tf.sx - tf.sy).abs() < 1e-6;
+    if is_pure_scale
+        && (total_scale - scale_int).abs() < 1e-4
+        && (1.0..=8.0).contains(&scale_int)
+        && (dx_f - dx_i).abs() < 1e-4
+        && (dy_f - dy_i).abs() < 1e-4
+    {
+        let s = scale_int as i32;
+        let dx0 = dx_i as i32;
+        let dy0 = dy_i as i32;
+        let dw = pixmap.width() as i32;
+        let dh = pixmap.height() as i32;
+        let dst_stride = pixmap.width() as usize;
+        let dst_data = pixmap.data_mut();
+        let (buf, src_ox, src_oy, src_stride) = if has_overlay {
+            (scratch_cell.data(), 0usize, 0usize, ROAM_CELL_W as usize)
+        } else {
+            (src_premul, ox, oy, sw)
+        };
+        let cw = ROAM_CELL_W as usize;
+        let fully_inside_x = dx0 >= 0 && dx0 + (ROAM_CELL_W as i32) * s <= dw;
+        for sy in 0..ROAM_CELL_H as usize {
+            let py0 = dy0 + (sy as i32) * s;
+            let py1 = (py0 + s).min(dh);
+            let py_start = py0.max(0);
+            if py_start >= py1 {
+                continue;
+            }
+            let src_start = ((src_oy + sy) * src_stride + src_ox) * 4;
+            let src_row = buf[src_start..src_start + cw * 4].as_chunks::<4>().0;
+            for py in py_start..py1 {
+                let d_start = (py as usize) * dst_stride * 4;
+                let d_row = dst_data[d_start..d_start + dst_stride * 4]
+                    .as_chunks_mut::<4>()
+                    .0;
+                if fully_inside_x && s == 2 {
+                    let base_x = dx0 as usize;
+                    for sx in 0..cw {
+                        let sample_x = if flip_x { cw - 1 - sx } else { sx };
+                        let src = src_row[sample_x];
+                        if src[3] == 0 {
+                            continue;
+                        }
+                        let x = base_x + sx * 2;
+                        if src[3] == 255 {
+                            d_row[x] = src;
+                            d_row[x + 1] = src;
+                        } else {
+                            blend_premul_pixel(&mut d_row[x], src);
+                            blend_premul_pixel(&mut d_row[x + 1], src);
+                        }
+                    }
+                } else {
+                    for sx in 0..cw {
+                        let sample_x = if flip_x { cw - 1 - sx } else { sx };
+                        let src = src_row[sample_x];
+                        if src[3] == 0 {
+                            continue;
+                        }
+                        let px0 = dx0 + (sx as i32) * s;
+                        let px1 = (px0 + s).min(dw);
+                        let px_start = px0.max(0);
+                        if px_start >= px1 {
+                            continue;
+                        }
+                        let slice = &mut d_row[px_start as usize..px1 as usize];
+                        if src[3] == 255 {
+                            slice.fill(src);
+                        } else {
+                            for d in slice {
+                                blend_premul_pixel(d, src);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return;
     }
 
-    if head_accessory != HeadAccessory::None {
-        draw_roam_head_accessory(scratch_cell, cell_col, cell_row, head_accessory);
+    if !has_overlay {
+        let cell_data = scratch_cell.data_mut();
+        for y in 0..ROAM_CELL_H as usize {
+            let src_row_start = ((oy + y) * sw + ox) * 4;
+            let dst_row_start = y * row_bytes;
+            cell_data[dst_row_start..dst_row_start + row_bytes]
+                .copy_from_slice(&src_premul[src_row_start..src_row_start + row_bytes]);
+        }
     }
 
     if flip_x {

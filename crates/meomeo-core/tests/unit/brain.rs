@@ -1649,6 +1649,36 @@ fn fast_same_hand_typing_triggers_pack_rebound_and_returns_down() {
 }
 
 #[test]
+fn non_finite_and_non_positive_dt_is_rejected_without_state_mutation() {
+    let mut rng = Rng::new(801);
+    let mut brain = CatBrain::new();
+    let snap_idle = InputSnapshot::default();
+
+    // Prime state so we can verify it is left untouched by a bad dt tick.
+    brain.desk_action_idle_s = 5.0;
+    brain.bubble_phase = 3.0;
+
+    for dt in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 0.0, -1.5] {
+        let mut env = test_env(&mut rng);
+        let frame = brain.tick(dt, &snap_idle, &mut env);
+        assert_eq!(frame.active_window, ActiveWindow::Desk);
+        assert_eq!(frame.roam_pos, (brain.roam_x, brain.roam_y));
+        assert_eq!(frame.bubble, BubbleKind::None);
+        assert!(!frame.high_activity);
+        assert_eq!(frame.bubble_phase, brain.bubble_phase);
+    }
+
+    // State must remain exactly as it was before the bad-dt ticks.
+    assert_eq!(brain.desk_action_idle_s, 5.0);
+    assert_eq!(brain.bubble_phase, 3.0);
+
+    // A normal dt still ticks state forward after a bad-dt tick.
+    let mut env = test_env(&mut rng);
+    let frame = brain.tick(0.016, &snap_idle, &mut env);
+    assert_ne!(frame.bubble_phase, 3.0);
+}
+
+#[test]
 fn simultaneous_left_and_right_chord_sets_pack_typing_both_and_flip_mirrors() {
     let mut rng = Rng::new(713);
     let mut brain = CatBrain::new();

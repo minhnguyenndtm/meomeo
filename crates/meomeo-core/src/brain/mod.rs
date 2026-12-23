@@ -7,6 +7,13 @@ use crate::pose::{
     ViewMode,
 };
 
+mod desk;
+mod perch;
+mod roam;
+
+use desk::{PawSide, PawSlapState};
+pub use perch::{PerchSubAction, PerchSurface};
+
 pub const DESK_CANVAS_W: f32 = 360.0;
 pub const DESK_CANVAS_H: f32 = 320.0;
 pub const ROAM_CANVAS_W: f32 = 200.0;
@@ -33,100 +40,6 @@ const PAW_MID_WINDOW_S: f32 = 0.04;
 const PAW_REBOUND_S: f32 = 0.035;
 const PAW_REBOUND_MIN_DOWN_S: f32 = 0.032;
 const PAW_SIMULTANEOUS_WINDOW_S: f32 = 0.025;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum PawSide {
-    Left,
-    Right,
-}
-
-impl PawSide {
-    const fn opposite(self) -> Self {
-        match self {
-            Self::Left => Self::Right,
-            Self::Right => Self::Left,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy)]
-struct PawSlapState {
-    hold_s: f32,
-    depth: PawDepth,
-    rest_s: f32,
-    strike_age_s: f32,
-    rebound_s: f32,
-    down_shown_s: f32,
-}
-
-impl PawSlapState {
-    const fn new() -> Self {
-        Self {
-            hold_s: 0.0,
-            depth: PawDepth::Outer,
-            rest_s: 0.0,
-            strike_age_s: 60.0,
-            rebound_s: 0.0,
-            down_shown_s: 0.0,
-        }
-    }
-
-    fn advance(&mut self, dt: f32) {
-        self.hold_s = (self.hold_s - dt).max(0.0);
-        self.strike_age_s = (self.strike_age_s + dt).min(60.0);
-        self.rebound_s = (self.rebound_s - dt).max(0.0);
-        if self.hold_s > 0.0 {
-            self.rest_s = 0.0;
-            if self.rebound_s <= 0.0 {
-                self.down_shown_s = (self.down_shown_s + dt).min(1.0);
-            }
-        } else {
-            self.rebound_s = 0.0;
-            self.down_shown_s = 0.0;
-            self.rest_s = (self.rest_s + dt).min(60.0);
-        }
-    }
-
-    fn trigger_held(&mut self, depth: PawDepth) {
-        self.hold_s = PAW_SLAP_HOLD_S;
-        self.depth = depth;
-        self.rest_s = 0.0;
-    }
-
-    fn trigger_stroke(&mut self, depth: PawDepth, same_side_repeat: bool) {
-        if same_side_repeat
-            && self.hold_s > 0.0
-            && self.rebound_s <= 0.0
-            && self.down_shown_s >= PAW_REBOUND_MIN_DOWN_S
-        {
-            self.rebound_s = PAW_REBOUND_S;
-            self.down_shown_s = 0.0;
-        }
-        self.hold_s = PAW_SLAP_HOLD_S;
-        self.depth = depth;
-        self.rest_s = 0.0;
-        self.strike_age_s = 0.0;
-    }
-
-    fn is_slapping(&self) -> bool {
-        self.hold_s > 0.0
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct PerchSurface {
-    pub id: u64,
-    pub left: i32,
-    pub right: i32,
-    pub top: i32,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PerchSubAction {
-    Sit,
-    Loaf,
-    Sleep,
-}
 
 #[derive(Debug, Clone, Copy)]
 pub struct Rect {
@@ -501,54 +414,6 @@ impl CatBrain {
         }
     }
 
-    pub fn sync_perch_surfaces(&mut self, surfaces: &[PerchSurface]) {
-        self.perch_surfaces.clear();
-        self.perch_surfaces.extend_from_slice(surfaces);
-
-        match self.state {
-            BrainState::Roam {
-                action:
-                    RoamAction::Perched {
-                        perch_id,
-                        anchor_x,
-                        anchor_y,
-                        ..
-                    },
-                ..
-            } => {
-                let valid = surfaces.iter().find(|s| s.id == perch_id).is_some_and(|s| {
-                    (s.top as f32 - anchor_y).abs() <= 12.0
-                        && anchor_x >= (s.left + 40) as f32
-                        && anchor_x <= (s.right - 40) as f32
-                });
-                if !valid {
-                    let rw = ROAM_CANVAS_W * self.last_scale;
-                    let rh = ROAM_CANVAS_H * self.last_scale;
-                    let min_x = self.last_work_area.x;
-                    let max_x = (self.last_work_area.x + self.last_work_area.w - rw).max(min_x);
-                    let min_y = self.last_work_area.y;
-                    let max_y = (self.last_work_area.y + self.last_work_area.h - rh).max(min_y);
-                    let target_x = self.roam_x.clamp(min_x, max_x);
-                    let target_y = (self.roam_y + 120.0 * self.last_scale).clamp(min_y, max_y);
-                    self.state = BrainState::Roam {
-                        action: RoamAction::Walk { target_x, target_y },
-                        remaining: 3.0,
-                    };
-                }
-            }
-            BrainState::Roam {
-                action: RoamAction::MovingToPerch { perch_id, .. },
-                ..
-            } if !surfaces.iter().any(|s| s.id == perch_id) => {
-                self.state = BrainState::Roam {
-                    action: RoamAction::Sit,
-                    remaining: 0.5,
-                };
-            }
-            _ => {}
-        }
-    }
-
     pub fn is_roaming_or_transitioning(&self) -> bool {
         !matches!(self.state, BrainState::Desk(_))
     }
@@ -610,224 +475,17 @@ impl CatBrain {
         }
     }
 
-    pub fn on_desk_petted(&mut self) {
-        if matches!(self.state, BrainState::Desk(_)) {
-            self.heart_remaining_s = 1.6;
-            self.bubble_phase = 0.0;
-        }
-    }
-
-    pub fn start_drag_roam(&mut self) {
-        if matches!(self.state, BrainState::Roam { .. }) {
-            self.state = BrainState::Roam {
-                action: RoamAction::Dragged,
-                remaining: 999.0,
-            };
-        }
-    }
-
-    pub fn move_drag_roam(&mut self, x: f32, y: f32, env: &Env<'_>) {
-        let rw = ROAM_CANVAS_W * env.scale;
-        let rh = ROAM_CANVAS_H * env.scale;
-        let max_y = (env.work_area.y + env.work_area.h - rh).max(env.work_area.y);
-        self.roam_x = x.clamp(
-            env.work_area.x,
-            (env.work_area.x + env.work_area.w - rw).max(env.work_area.x),
-        );
-        self.roam_y = if env.roam_zone == RoamZone::TaskbarEdge {
-            max_y
-        } else {
-            y.clamp(env.work_area.y, max_y)
-        };
-    }
-
-    pub fn end_drag_roam(&mut self, env: &mut Env<'_>) {
-        if matches!(
-            self.state,
-            BrainState::Roam {
-                action: RoamAction::Dragged,
-                ..
-            }
-        ) {
-            self.pick_next_roam_action(env);
-        }
-    }
-
-    /// Computes the screen-space RoamWindow position whose cat center aligns with the DeskWindow seat.
-    fn home_roam_pos(env: &Env<'_>) -> (f32, f32) {
-        let seat_screen_x = env.desk_rect.x + 184.0 * env.scale;
-        let seat_screen_y = env.desk_rect.y + 188.0 * env.scale;
-        let rx = seat_screen_x - (ROAM_CANVAS_W * 0.5) * env.scale;
-        let ry = seat_screen_y - (ROAM_CANVAS_H * 0.65) * env.scale;
-        (rx, ry)
-    }
-
-    fn jump_land_pos(env: &mut Env<'_>) -> (f32, f32) {
-        let (hx, hy) = Self::home_roam_pos(env);
-        let rw = ROAM_CANVAS_W * env.scale;
-        let rh = ROAM_CANVAS_H * env.scale;
-        let min_x = env.work_area.x;
-        let max_x = (env.work_area.x + env.work_area.w - rw).max(min_x);
-        let min_y = env.work_area.y;
-        let max_y = (env.work_area.y + env.work_area.h - rh).max(min_y);
-
-        // Prefer landing near the bottom-side of the desk or slightly to the side.
-        let dir = if hx + rw * 0.5 > env.work_area.x + env.work_area.w * 0.5 {
-            -1.0
-        } else {
-            1.0
-        };
-        let lx = (hx + dir * 72.0 * env.scale).clamp(min_x, max_x);
-        let ly = if env.roam_zone == RoamZone::TaskbarEdge {
-            max_y
-        } else {
-            (hy + 54.0 * env.scale).clamp(min_y, max_y)
-        };
-        (lx, ly)
-    }
-
-    fn facing_from_dx(&mut self, dx: f32) {
-        if dx > 1.0 {
-            self.facing = Facing::Right;
-        } else if dx < -1.0 {
-            self.facing = Facing::Left;
-        }
-    }
-
-    fn begin_leaving(&mut self, env: &mut Env<'_>) {
-        let (sx, sy) = Self::home_roam_pos(env);
-        let (ex, ey) = Self::jump_land_pos(env);
-        self.roam_x = sx;
-        self.roam_y = sy;
-        self.facing = if ex >= sx {
-            Facing::Right
-        } else {
-            Facing::Left
-        };
-        self.hunting = false;
-        self.hunt_above_s = 0.0;
-        self.hunt_below_s = 0.0;
-        self.state = BrainState::Leaving {
-            t: 0.0,
-            start_x: sx,
-            start_y: sy,
-            end_x: ex,
-            end_y: ey,
-        };
-    }
-
-    fn begin_returning(&mut self) {
-        self.heart_remaining_s = 0.0;
-        self.state = BrainState::Returning {
-            phase: ReturnPhase::RunningHome,
-            t: 0.0,
-            start_x: self.roam_x,
-            start_y: self.roam_y,
-        };
-    }
-
-    fn pick_next_roam_action(&mut self, env: &mut Env<'_>) {
-        if self.laser_active {
-            self.state = BrainState::Roam {
-                action: RoamAction::ChaseLaser,
-                remaining: 999.0,
-            };
-            return;
-        }
-
-        if env.roam_window_perching
-            && env.roam_zone == RoamZone::FullScreen
-            && !self.perch_surfaces.is_empty()
-        {
-            let cur_cx = self.roam_x + (ROAM_CANVAS_W * 0.5) * env.scale;
-            let cur_cy = self.roam_y + ROAM_FEET_OFFSET_Y * env.scale;
-            let valid: Vec<PerchSurface> = self
-                .perch_surfaces
-                .iter()
-                .copied()
-                .filter(|s| {
-                    (s.right - s.left) >= 220
-                        && (s.top as f32) >= env.work_area.y + 60.0
-                        && (s.left as f32) < env.work_area.x + env.work_area.w - 80.0
-                        && (s.right as f32) > env.work_area.x + 80.0
-                })
-                .collect();
-            if !valid.is_empty() && env.rng.next_f32() < 0.35 {
-                if let Some(best) = valid.iter().min_by(|a, b| {
-                    let acx = (a.left + a.right) as f32 * 0.5;
-                    let bcx = (b.left + b.right) as f32 * 0.5;
-                    let ad2 = (acx - cur_cx).powi(2) + (a.top as f32 - cur_cy).powi(2);
-                    let bd2 = (bcx - cur_cx).powi(2) + (b.top as f32 - cur_cy).powi(2);
-                    ad2.total_cmp(&bd2)
-                }) {
-                    let min_ax = (best.left + 40) as f32;
-                    let max_ax = (best.right - 40) as f32;
-                    let anchor_x = if max_ax > min_ax {
-                        env.rng.range_f32(min_ax, max_ax)
-                    } else {
-                        (best.left + best.right) as f32 * 0.5
-                    };
-                    let target_x = anchor_x - (ROAM_CANVAS_W * 0.5) * env.scale;
-                    let target_y = best.top as f32 - ROAM_FEET_OFFSET_Y * env.scale;
-                    self.facing_from_dx(target_x - self.roam_x);
-                    self.state = BrainState::Roam {
-                        action: RoamAction::MovingToPerch {
-                            perch_id: best.id,
-                            target_x,
-                            target_y,
-                        },
-                        remaining: 8.0,
-                    };
-                    return;
-                }
-            }
-        }
-
-        let roll = env.rng.next_f32();
-        let (action, duration) = if roll < 0.40 {
-            let rw = ROAM_CANVAS_W * env.scale;
-            let rh = ROAM_CANVAS_H * env.scale;
-            let min_x = env.work_area.x;
-            let max_x = (env.work_area.x + env.work_area.w - rw).max(min_x);
-            let min_y = env.work_area.y;
-            let max_y = (env.work_area.y + env.work_area.h - rh).max(min_y);
-
-            // Walk around work area, slightly favouring the lower/outer bands like a desktop pet.
-            let tx = env.rng.range_f32(min_x, max_x.max(min_x + 1.0));
-            let ty = if env.roam_zone == RoamZone::TaskbarEdge {
-                max_y
-            } else if env.rng.next_f32() < 0.65 {
-                let low_min = min_y + (max_y - min_y) * 0.55;
-                env.rng.range_f32(low_min, max_y.max(low_min + 1.0))
-            } else {
-                env.rng.range_f32(min_y, max_y.max(min_y + 1.0))
-            };
-            let tx = tx.clamp(min_x, max_x);
-            let ty = ty.clamp(min_y, max_y);
-            self.facing_from_dx(tx - self.roam_x);
-            (
-                RoamAction::Walk {
-                    target_x: tx,
-                    target_y: ty,
-                },
-                env.rng.range_f32(4.0, 9.0),
-            )
-        } else if roll < 0.58 {
-            (RoamAction::Sit, env.rng.range_f32(3.5, 7.0))
-        } else if roll < 0.74 {
-            (RoamAction::Loaf, env.rng.range_f32(4.5, 9.0))
-        } else if roll < 0.88 {
-            (RoamAction::Groom, env.rng.range_f32(3.0, 5.5))
-        } else {
-            (RoamAction::Sleep, env.rng.range_f32(6.0, 12.0))
-        };
-        self.state = BrainState::Roam {
-            action,
-            remaining: duration,
-        };
-    }
-
     pub fn tick(&mut self, dt: f32, snap: &InputSnapshot, env: &mut Env<'_>) -> CatFrame {
+        if !dt.is_finite() || dt <= 0.0 {
+            return CatFrame {
+                active_window: ActiveWindow::Desk,
+                roam_pos: (self.roam_x, self.roam_y),
+                pose: Pose::default(),
+                bubble: BubbleKind::None,
+                bubble_phase: self.bubble_phase,
+                high_activity: false,
+            };
+        }
         let dt = dt.clamp(0.001, 0.1);
         self.time_s += dt;
         self.last_work_area = env.work_area;
@@ -1518,101 +1176,6 @@ impl CatBrain {
         self.build_frame(dt, snap, env, pet_out)
     }
 
-    fn pick_center_paw_side(&mut self) -> PawSide {
-        let side = if (self.left_paw.rest_s - self.right_paw.rest_s).abs() > 1e-4 {
-            if self.left_paw.rest_s > self.right_paw.rest_s {
-                PawSide::Left
-            } else {
-                PawSide::Right
-            }
-        } else {
-            self.next_center_side
-        };
-        self.next_center_side = side.opposite();
-        side
-    }
-
-    fn trigger_held_paw(&mut self, side: PawSide, depth: PawDepth) {
-        match side {
-            PawSide::Left => self.left_paw.trigger_held(depth),
-            PawSide::Right => self.right_paw.trigger_held(depth),
-        }
-    }
-
-    fn trigger_stroke_paw(&mut self, side: PawSide, depth: PawDepth) {
-        let same_side_repeat = self.last_stroke_side == Some(side);
-        match side {
-            PawSide::Left => self.left_paw.trigger_stroke(depth, same_side_repeat),
-            PawSide::Right => self.right_paw.trigger_stroke(depth, same_side_repeat),
-        }
-        self.last_stroke_side = Some(side);
-    }
-
-    fn update_typing_paws(&mut self, dt: f32, snap: &InputSnapshot) {
-        self.left_paw.advance(dt);
-        self.right_paw.advance(dt);
-
-        if let Some(depth) = snap.held_left_paw {
-            self.left_paw.trigger_held(depth);
-        }
-        if let Some(depth) = snap.held_right_paw {
-            self.right_paw.trigger_held(depth);
-        }
-        if !snap.space_held {
-            self.space_active_side = None;
-        } else if let Some(side) = self.space_active_side {
-            self.trigger_held_paw(side, PawDepth::Inner);
-        }
-
-        for &zone in &snap.paw_strokes {
-            match zone {
-                PawZone::LeftOuter => self.trigger_stroke_paw(PawSide::Left, PawDepth::Outer),
-                PawZone::LeftInner => self.trigger_stroke_paw(PawSide::Left, PawDepth::Inner),
-                PawZone::RightInner => self.trigger_stroke_paw(PawSide::Right, PawDepth::Inner),
-                PawZone::RightOuter => self.trigger_stroke_paw(PawSide::Right, PawDepth::Outer),
-                PawZone::Center => {
-                    let side = self.pick_center_paw_side();
-                    self.trigger_stroke_paw(side, PawDepth::Inner);
-                    if snap.space_held {
-                        self.space_active_side = Some(side);
-                    }
-                }
-            }
-        }
-
-        if !self.left_paw.is_slapping() && !self.right_paw.is_slapping() {
-            self.last_stroke_side = None;
-        }
-    }
-
-    fn update_blink(&mut self, dt: f32, env: &mut Env<'_>, dozing: bool) -> f32 {
-        if dozing {
-            return 0.0;
-        }
-        if self.blink_progress_s >= 0.0 {
-            self.blink_progress_s += dt;
-            let dur = 0.16;
-            if self.blink_progress_s >= dur {
-                self.blink_progress_s = -1.0;
-                self.blink_timer_s = env.rng.range_f32(2.4, 5.5);
-                1.0
-            } else {
-                let p = self.blink_progress_s / dur;
-                if p < 0.5 {
-                    1.0 - p * 2.0
-                } else {
-                    (p - 0.5) * 2.0
-                }
-            }
-        } else {
-            self.blink_timer_s -= dt;
-            if self.blink_timer_s <= 0.0 {
-                self.blink_progress_s = 0.0;
-            }
-            1.0
-        }
-    }
-
     fn build_frame(
         &mut self,
         dt: f32,
@@ -1999,5 +1562,5 @@ impl Default for CatBrain {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/brain.rs"]
+#[path = "../../tests/unit/brain.rs"]
 mod tests;

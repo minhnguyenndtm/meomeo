@@ -29,6 +29,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use super::layout::set_font;
+use super::spec_sheet::PreviewPosePreset;
 use super::theme::{
     draw_neo_box, draw_text_str, draw_thick_border, rgb, scale_px, COL_INK, COL_MUTED, COL_RED,
     COL_WHITE,
@@ -38,17 +39,18 @@ use super::{
     BUILTIN_SKINS, ID_BTN_APP_SUB_PACK, ID_BTN_APP_SUB_SKIN, ID_BTN_CHECK_UPDATES, ID_BTN_CLOSE,
     ID_BTN_CREATE_TEMPLATE, ID_BTN_HK_CLR_BASE, ID_BTN_HK_REC_BASE, ID_BTN_HK_RESET,
     ID_BTN_OPEN_SKINS, ID_BTN_PACK_ADD_ACC, ID_BTN_PACK_CREATE, ID_BTN_PACK_DELETE,
-    ID_BTN_PACK_DEL_ACC, ID_BTN_PACK_GRID, ID_BTN_PACK_IMPORT_SHEET, ID_BTN_PACK_MODE_DESK,
-    ID_BTN_PACK_MODE_ROAM, ID_BTN_PACK_RELOAD, ID_BTN_PACK_TEMPLATE, ID_BTN_POMO_SKIP,
-    ID_BTN_POMO_START_PAUSE, ID_BTN_POMO_STOP, ID_BTN_RELOAD_SKINS, ID_BTN_SKIN_DELETE,
-    ID_BTN_SKIN_RESET, ID_BTN_SKIN_SAVE_NEW, ID_CHK_AUTOHIDE, ID_CHK_AUTO_UPDATE,
-    ID_CHK_BEAT_VISUALS, ID_CHK_CLICKTHROUGH, ID_CHK_DAILY_RHYTHM, ID_CHK_DESK_FLIP,
-    ID_CHK_GENTLE_NUDGE, ID_CHK_KEY_POPUPS, ID_CHK_KPM_BADGE, ID_CHK_LAUNCH_LOGIN,
-    ID_CHK_MUTE_ALL_SOUNDS, ID_CHK_PACK_ACC_BASE, ID_CHK_PACK_SMOOTH, ID_CHK_PETTING,
-    ID_CHK_PETTING_SOUND, ID_CHK_POMO_AUTOREPEAT, ID_CHK_POMO_SOUND, ID_CHK_TURBO_TYPING,
-    ID_CHK_WINDOW_PERCH, ID_ED_GENTLE_NUDGE_MINS, ID_ED_POMO_FOCUS, ID_ED_POMO_LONG,
-    ID_ED_POMO_SESSIONS, ID_ED_POMO_SHORT, ID_ED_TURBO_KPM, ID_NAV_BASE, ID_RAD_AUDIO_ANY,
-    ID_RAD_AUDIO_MEDIA, ID_RAD_AUDIO_OFF, ID_SWATCH_BASE, ID_TB_SCALE,
+    ID_BTN_PACK_DEL_ACC, ID_BTN_PACK_DUPLICATE, ID_BTN_PACK_GRID, ID_BTN_PACK_IMPORT_SHEET,
+    ID_BTN_PACK_MODE_DESK, ID_BTN_PACK_MODE_ROAM, ID_BTN_PACK_RELOAD, ID_BTN_PACK_RENAME,
+    ID_BTN_PACK_TEMPLATE, ID_BTN_POMO_SKIP, ID_BTN_POMO_START_PAUSE, ID_BTN_POMO_STOP,
+    ID_BTN_RELOAD_SKINS, ID_BTN_SKIN_DELETE, ID_BTN_SKIN_RESET, ID_BTN_SKIN_SAVE_NEW,
+    ID_BTN_SPEC_POSE_BASE, ID_CHK_AUTOHIDE, ID_CHK_AUTO_UPDATE, ID_CHK_BEAT_VISUALS,
+    ID_CHK_CLICKTHROUGH, ID_CHK_DAILY_RHYTHM, ID_CHK_DESK_FLIP, ID_CHK_GENTLE_NUDGE,
+    ID_CHK_KEY_POPUPS, ID_CHK_KPM_BADGE, ID_CHK_LAUNCH_LOGIN, ID_CHK_MUTE_ALL_SOUNDS,
+    ID_CHK_PACK_ACC_BASE, ID_CHK_PACK_SMOOTH, ID_CHK_PETTING, ID_CHK_PETTING_SOUND,
+    ID_CHK_POMO_AUTOREPEAT, ID_CHK_POMO_SOUND, ID_CHK_TURBO_TYPING, ID_CHK_WINDOW_PERCH,
+    ID_ED_GENTLE_NUDGE_MINS, ID_ED_POMO_FOCUS, ID_ED_POMO_LONG, ID_ED_POMO_SESSIONS,
+    ID_ED_POMO_SHORT, ID_ED_TURBO_KPM, ID_NAV_BASE, ID_RAD_AUDIO_ANY, ID_RAD_AUDIO_MEDIA,
+    ID_RAD_AUDIO_OFF, ID_SWATCH_BASE, ID_TB_SCALE,
 };
 use crate::tray::AppCommand;
 
@@ -254,6 +256,8 @@ pub(super) unsafe fn sync_dependent_controls_enabled(
         .map(|p| p.accessories(pack_edit_mode).len())
         .unwrap_or(0);
     let _ = EnableWindow(c.btn_pack_delete, has_pack);
+    let _ = EnableWindow(c.btn_pack_rename, has_pack);
+    let _ = EnableWindow(c.btn_pack_duplicate, has_pack);
     let _ = EnableWindow(c.btn_pack_import_sheet, has_pack);
     let _ = EnableWindow(
         c.chk_pack_smooth,
@@ -346,6 +350,8 @@ pub(super) fn owner_button_label(
         ID_BTN_PACK_DELETE => t(lang, Key::PackDeleteBtn),
         ID_BTN_PACK_TEMPLATE => t(lang, Key::PackExportTemplateBtn),
         ID_BTN_PACK_CREATE => t(lang, Key::PackCreateBtn),
+        ID_BTN_PACK_RENAME => t(lang, Key::PackRenameBtn),
+        ID_BTN_PACK_DUPLICATE => t(lang, Key::PackDuplicateBtn),
         ID_BTN_PACK_RELOAD => t(lang, Key::PackReloadBtn),
         ID_BTN_PACK_MODE_DESK => t(lang, Key::PackModeDesk),
         ID_BTN_PACK_MODE_ROAM => t(lang, Key::PackModeRoam),
@@ -365,6 +371,14 @@ pub(super) fn owner_button_label(
                 t(lang, Key::HotkeyPressKeys)
             } else {
                 t(lang, Key::HotkeyRecord)
+            }
+        }
+        x if (ID_BTN_SPEC_POSE_BASE..ID_BTN_SPEC_POSE_BASE + 4).contains(&x) => {
+            match PreviewPosePreset::from_index((x - ID_BTN_SPEC_POSE_BASE) as usize) {
+                PreviewPosePreset::Idle => t(lang, Key::SpecPoseIdle),
+                PreviewPosePreset::Typing => t(lang, Key::SpecPoseTyping),
+                PreviewPosePreset::Music => t(lang, Key::SpecPoseMusic),
+                PreviewPosePreset::Roam => t(lang, Key::SpecPoseRoam),
             }
         }
         x if (ID_BTN_HK_CLR_BASE..ID_BTN_HK_CLR_BASE + 4).contains(&x) => t(lang, Key::HotkeyClear),
@@ -729,6 +743,8 @@ pub(super) unsafe fn draw_owner_item(dis: &DRAWITEMSTRUCT) {
             || id == ID_BTN_PACK_DELETE
             || id == ID_BTN_PACK_TEMPLATE
             || id == ID_BTN_PACK_CREATE
+            || id == ID_BTN_PACK_RENAME
+            || id == ID_BTN_PACK_DUPLICATE
             || id == ID_BTN_PACK_RELOAD
             || id == ID_BTN_PACK_MODE_DESK
             || id == ID_BTN_PACK_MODE_ROAM
@@ -741,6 +757,7 @@ pub(super) unsafe fn draw_owner_item(dis: &DRAWITEMSTRUCT) {
             || id == ID_BTN_HK_RESET
             || (ID_BTN_HK_REC_BASE..ID_BTN_HK_REC_BASE + 4).contains(&id)
             || (ID_BTN_HK_CLR_BASE..ID_BTN_HK_CLR_BASE + 4).contains(&id)
+            || (ID_BTN_SPEC_POSE_BASE..ID_BTN_SPEC_POSE_BASE + 4).contains(&id)
         {
             let disabled = (dis.itemState.0 & ODS_DISABLED.0) != 0;
             let bg_outer = if id == ID_BTN_CLOSE
@@ -758,6 +775,10 @@ pub(super) unsafe fn draw_owner_item(dis: &DRAWITEMSTRUCT) {
                 && s.recording_action
                     == Some(HotkeyAction::ALL[(id - ID_BTN_HK_REC_BASE) as usize]);
             let is_clr = (ID_BTN_HK_CLR_BASE..ID_BTN_HK_CLR_BASE + 4).contains(&id);
+            let is_spec_pose = (ID_BTN_SPEC_POSE_BASE..ID_BTN_SPEC_POSE_BASE + 4).contains(&id);
+            let pose_active = is_spec_pose
+                && s.preview_pose
+                    == PreviewPosePreset::from_index((id - ID_BTN_SPEC_POSE_BASE) as usize);
             let sub_active = (id == ID_BTN_APP_SUB_SKIN && s.appearance_sub_tab == 0)
                 || (id == ID_BTN_APP_SUB_PACK && s.appearance_sub_tab == 1);
             let mode_active = (id == ID_BTN_PACK_MODE_DESK
@@ -768,7 +789,7 @@ pub(super) unsafe fn draw_owner_item(dis: &DRAWITEMSTRUCT) {
                 (theme.br_hover, theme.br_muted, COL_MUTED)
             } else if id == ID_BTN_CLOSE {
                 (theme.br_ink, theme.br_ink, COL_WHITE)
-            } else if sub_active {
+            } else if sub_active || pose_active {
                 (theme.br_amber, theme.br_ink, COL_INK)
             } else if mode_active {
                 (theme.br_tag_mint, theme.br_ink, COL_INK)
@@ -797,7 +818,7 @@ pub(super) unsafe fn draw_owner_item(dis: &DRAWITEMSTRUCT) {
             };
 
             let off = if pressed && !disabled { sd(2) } else { 0 };
-            let sh = if pressed || disabled || sub_active {
+            let sh = if pressed || disabled || sub_active || pose_active {
                 0
             } else {
                 sd(2).max(2)
@@ -818,7 +839,14 @@ pub(super) unsafe fn draw_owner_item(dis: &DRAWITEMSTRUCT) {
                 s.pomodoro_paused,
                 is_rec,
             );
-            let prev_f = SelectObject(mem_dc, theme.font_ui_bold);
+            let prev_f = SelectObject(
+                mem_dc,
+                if is_spec_pose {
+                    theme.font_tag
+                } else {
+                    theme.font_ui_bold
+                },
+            );
             SetBkMode(mem_dc, TRANSPARENT);
             SetTextColor(mem_dc, txt_col);
             let mut tr = RECT {

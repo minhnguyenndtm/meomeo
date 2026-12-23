@@ -465,3 +465,58 @@ fn unmapped_held_key_repeat_does_not_inflate_kpm() {
     });
     assert_eq!(kb.kpm.current_kpm(), 2);
 }
+
+#[test]
+fn petting_detector_rejects_non_finite_and_non_positive_dt() {
+    for dt in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 0.0, -0.05] {
+        let mut det = PettingDetector::new();
+        let out = det.update(dt, true, 10.0, 0.0, true);
+        assert!(out.intensity.is_finite(), "dt = {dt}");
+        assert!(!out.heart_trigger, "dt = {dt}");
+        assert!(!out.chime_trigger, "dt = {dt}");
+        assert!(!out.active, "dt = {dt}");
+    }
+
+    // Detector still works normally after bad dt frames.
+    let mut det = PettingDetector::new();
+    for dt in [f32::NAN, 0.0, -1.0] {
+        det.update(dt, true, 50.0, 0.0, true);
+    }
+    let mut triggered = false;
+    for _ in 0..64 {
+        let out = det.update(0.05, true, 10.0, 0.0, true);
+        triggered |= out.active;
+    }
+    assert!(triggered, "detector stuck after bad dt frames");
+
+    // NaN dx/dy must not poison stroke accumulation.
+    let mut det = PettingDetector::new();
+    det.update(0.05, true, f32::NAN, f32::INFINITY, true);
+    let out = det.update(0.05, true, 10.0, 0.0, true);
+    assert!(out.intensity.is_finite());
+}
+
+#[test]
+fn petting_detector_bad_dt_preserves_prior_accumulated_state() {
+    let mut det = PettingDetector::new();
+    let mut out = det.update(0.05, true, 10.0, 0.0, true);
+    for _ in 0..100 {
+        out = det.update(0.05, true, 10.0, 0.0, true);
+        if out.active && out.intensity > 0.0 {
+            break;
+        }
+    }
+    assert!(out.active && out.intensity > 0.0, "warmup did not activate");
+    let prev_intensity = out.intensity;
+    for dt in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 0.0, -0.016] {
+        let bad = det.update(dt, true, 10.0, 0.0, true);
+        assert!(bad.active, "dt = {dt}");
+        assert!(!bad.heart_trigger, "dt = {dt}");
+        assert!(!bad.chime_trigger, "dt = {dt}");
+        assert!(
+            (bad.intensity - prev_intensity).abs() < 1e-6,
+            "dt = {dt}: {} vs {prev_intensity}",
+            bad.intensity
+        );
+    }
+}

@@ -154,7 +154,54 @@ fn show_msg(lang: Lang, title_key: Key, body: &str, style: MESSAGEBOX_STYLE) -> 
     }
 }
 
+// The sha256 digest comes from the same API response, so host pinning is the
+// only independent control here; asset signing is out of scope.
+const RELEASE_ASSET_HOSTS: [&str; 4] = [
+    "github.com",
+    "objects.githubusercontent.com",
+    "release-assets.githubusercontent.com",
+    "github-releases.githubusercontent.com",
+];
+
+/// Only project-controlled release hosts may be contacted for assets.
+pub(crate) fn validate_release_asset_url(url: &str) -> Result<(), String> {
+    if url
+        .chars()
+        .any(|c| c.is_whitespace() || c.is_control() || c == '\\')
+    {
+        return Err("invalid asset url characters".to_string());
+    }
+    let (scheme, rest) = url
+        .split_once("://")
+        .ok_or_else(|| "invalid asset url scheme".to_string())?;
+    if !scheme.eq_ignore_ascii_case("https") {
+        return Err("asset url must use TLS".to_string());
+    }
+    let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let authority = &rest[..authority_end];
+    let path = &rest[authority_end..];
+    let (host, port_ok) = match authority.rsplit_once(':') {
+        Some((h, p)) => (h, p == "443"),
+        None => (authority, true),
+    };
+    if host.is_empty() || host.contains('@') || host.starts_with('[') || !port_ok {
+        return Err("untrusted asset url host".to_string());
+    }
+    let host = host.to_ascii_lowercase();
+    if !RELEASE_ASSET_HOSTS.contains(&host.as_str()) {
+        return Err("untrusted asset url host".to_string());
+    }
+    if !path.starts_with('/') {
+        return Err("invalid asset url path".to_string());
+    }
+    if host == "github.com" && !path.starts_with(&format!("/{OWNER}/{REPO}/releases/download/")) {
+        return Err("asset url outside the project release path".to_string());
+    }
+    Ok(())
+}
+
 fn fetch_sha256_asset(agent: &ureq::Agent, url: &str) -> Result<String, String> {
+    validate_release_asset_url(url)?;
     let mut resp = agent
         .get(url)
         .header("User-Agent", &user_agent())
@@ -253,9 +300,12 @@ pub fn check_latest() -> Result<Option<UpdateInfo>, String> {
         }
     });
 
+    let download_url = exe_asset.browser_download_url.clone();
+    validate_release_asset_url(&download_url)?;
+
     Ok(Some(UpdateInfo {
         version: remote_ver,
-        download_url: exe_asset.browser_download_url.clone(),
+        download_url,
         expected_sha256,
         release_notes,
     }))
@@ -279,6 +329,7 @@ pub(crate) fn relaunch_args(launched_with_portable_flag: bool) -> Vec<&'static s
 }
 
 fn download_and_install(info: &UpdateInfo) -> Result<(), InstallError> {
+    validate_release_asset_url(&info.download_url).map_err(InstallError::Other)?;
     let temp_path = env::temp_dir().join("MeoMeo-update.exe");
     let _ = fs::remove_file(&temp_path);
 

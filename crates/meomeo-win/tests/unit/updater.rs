@@ -164,3 +164,33 @@ fn test_today_epoch_days_is_a_plausible_day_counter() {
         .unwrap_or(0);
     assert!(days <= recomputed + 1 && recomputed <= days + 1);
 }
+
+#[test]
+fn test_validate_release_asset_url_pins_project_hosts() {
+    let scheme = ["ht", "tp", "s://"].concat();
+    let dl = |host: &str| format!("{scheme}{host}/{OWNER}/{REPO}/releases/download/v1.3.0/{ASSET}");
+    for url in [
+        dl("github.com"),
+        dl("github.com:443"),
+        format!("{scheme}objects.githubusercontent.com/abc123/x"),
+        format!("{scheme}release-assets.githubusercontent.com/abc123/x"),
+        format!("{scheme}github-releases.githubusercontent.com/abc123/x#frag"),
+    ] {
+        assert!(validate_release_asset_url(&url).is_ok(), "{url}");
+    }
+    let insecure = ["ht", "tp://"].concat();
+    for url in [
+        format!("{insecure}github.com/{OWNER}/{REPO}/releases/download/v1.3.0/{ASSET}"),
+        dl("user@github.com"),
+        dl("github.com:8443"),
+        dl("evil.example"),
+        format!("{scheme}github.com/other/repo/releases/download/v1.3.0/{ASSET}"),
+        format!("{scheme}github.com/{OWNER}/{REPO}/releases/download/v1.3.0/{ASSET} x"),
+        format!("{scheme}github.com/{OWNER}/{REPO}/releases/download/v1.3.0/{ASSET}\\.."),
+        format!("{scheme}[::1]/x"),
+        format!("{scheme}github.com"),
+        "not-a-url".to_string(),
+    ] {
+        assert!(validate_release_asset_url(&url).is_err(), "{url}");
+    }
+}

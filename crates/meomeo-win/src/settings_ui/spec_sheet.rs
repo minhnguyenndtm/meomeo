@@ -1,6 +1,6 @@
 use meomeo_core::{
-    t, AudioSyncMode, BubbleKind, CustomPalette, DeskProp, HeadAccessory, Key, KeyboardTheme, Pose,
-    RgbLedMode, SkinId,
+    t, AudioSyncMode, BubbleKind, CustomPalette, DeskProp, DeskSubPose, Facing, HeadAccessory, Key,
+    KeyboardTheme, LeftPawMode, Pose, RgbLedMode, RightPawMode, RoamSubPose, SkinId, ViewMode,
 };
 use meomeo_render::{DeskRenderOpts, Renderer};
 use windows::Win32::Foundation::RECT;
@@ -16,6 +16,23 @@ use super::theme::{
 };
 use super::{SettingsSnapshot, SettingsWindowState, BUILTIN_SKINS};
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(super) enum PreviewPosePreset {
+    #[default]
+    Idle,
+    Typing,
+    Music,
+    Roam,
+}
+
+impl PreviewPosePreset {
+    pub(super) const ALL: [Self; 4] = [Self::Idle, Self::Typing, Self::Music, Self::Roam];
+
+    pub(super) fn from_index(idx: usize) -> Self {
+        Self::ALL.get(idx).copied().unwrap_or(Self::Idle)
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct PreviewVisualKey {
     skin: SkinId,
@@ -26,12 +43,14 @@ pub(super) struct PreviewVisualKey {
     rgb_led_mode: RgbLedMode,
     desk_flip_horizontal: bool,
     frame_pack_hash: u64,
+    pose_preset: PreviewPosePreset,
 }
 
 impl PreviewVisualKey {
     pub(super) fn from_snap_with_palette(
         snap: &SettingsSnapshot,
         palette_override: Option<CustomPalette>,
+        pose_preset: PreviewPosePreset,
     ) -> Self {
         Self {
             skin: snap.cfg.skin,
@@ -42,6 +61,7 @@ impl PreviewVisualKey {
             rgb_led_mode: snap.cfg.rgb_led_mode,
             desk_flip_horizontal: snap.cfg.desk_flip_horizontal,
             frame_pack_hash: snap.active_frame_pack.as_ref().map_or(0, |p| p.state_hash),
+            pose_preset,
         }
     }
 }
@@ -50,13 +70,11 @@ pub(super) fn render_cat_preview_bgra(
     renderer: &mut Renderer,
     snap: &SettingsSnapshot,
     palette_override: Option<CustomPalette>,
+    pose_preset: PreviewPosePreset,
 ) -> (Vec<u8>, u32, u32) {
     renderer.set_frame_pack(snap.active_frame_pack.clone());
     let frame_pack_hash = snap.active_frame_pack.as_ref().map_or(0, |p| p.state_hash);
-    let pose = Pose {
-        eye_open: 1.0,
-        ..Default::default()
-    };
+    let custom_palette = palette_override.or(snap.active_custom_palette);
     let opts = DeskRenderOpts {
         show_key_popups: false,
         show_kpm_badge: false,
@@ -67,20 +85,82 @@ pub(super) fn render_cat_preview_bgra(
         desk_flip_horizontal: snap.cfg.desk_flip_horizontal,
         head_accessory: snap.cfg.head_accessory,
         desk_prop: snap.cfg.desk_prop,
-        custom_palette: palette_override.or(snap.active_custom_palette),
+        custom_palette,
         pomodoro_hud: None,
         frame_pack_hash,
     };
-    let Some(pm) = renderer.render_desk_with_popups(
-        &pose,
-        &[],
-        snap.cfg.skin,
-        true,
-        BubbleKind::None,
-        0.0,
-        1.0,
-        &opts,
-    ) else {
+    let Some(pm) = (match pose_preset {
+        PreviewPosePreset::Idle => {
+            let pose = Pose {
+                eye_open: 1.0,
+                ..Default::default()
+            };
+            renderer.render_desk_with_popups(
+                &pose,
+                &[],
+                snap.cfg.skin,
+                true,
+                BubbleKind::None,
+                0.0,
+                1.0,
+                &opts,
+            )
+        }
+        PreviewPosePreset::Typing => {
+            let pose = Pose {
+                desk_sub: DeskSubPose::Typing,
+                left_paw_mode: LeftPawMode::SlapOuter,
+                right_paw_mode: RightPawMode::Raised,
+                eye_open: 1.0,
+                ..Default::default()
+            };
+            renderer.render_desk_with_popups(
+                &pose,
+                &[],
+                snap.cfg.skin,
+                true,
+                BubbleKind::None,
+                0.0,
+                1.0,
+                &opts,
+            )
+        }
+        PreviewPosePreset::Music => {
+            let pose = Pose {
+                desk_sub: DeskSubPose::ListeningMusic { beat_phase: 0.6 },
+                audio_beat_pulse: 0.8,
+                eye_open: 1.0,
+                ..Default::default()
+            };
+            renderer.render_desk_with_popups(
+                &pose,
+                &[],
+                snap.cfg.skin,
+                true,
+                BubbleKind::MusicNote,
+                0.0,
+                1.0,
+                &opts,
+            )
+        }
+        PreviewPosePreset::Roam => {
+            let pose = Pose {
+                view: ViewMode::Side(Facing::Right),
+                roam_sub: RoamSubPose::Walk,
+                walk_phase: 0.6,
+                ..Default::default()
+            };
+            renderer.render_roam(
+                &pose,
+                snap.cfg.skin,
+                custom_palette.as_ref(),
+                snap.cfg.head_accessory,
+                BubbleKind::None,
+                0.0,
+                1.0,
+            )
+        }
+    }) else {
         return (Vec::new(), 0, 0);
     };
     let w = pm.width();
@@ -198,12 +278,12 @@ pub(super) unsafe fn paint_spec_sheet(mem_dc: HDC, s: &SettingsWindowState, w: i
     };
     let _ = FillRect(mem_dc, &hr1, theme.br_ink);
 
-    // Live Cat Preview Box
+    // Live Cat Preview Box (leaves room below for the 4 pose preset buttons)
     let pv_rc = RECT {
         left: sheet.left + sd(14),
         top: sheet.top + sd(46),
         right: sheet.right - sd(14),
-        bottom: sheet.top + sd(218),
+        bottom: sheet.top + sd(188),
     };
     let _ = FillRect(mem_dc, &pv_rc, theme.br_preview_bg);
     if s.preview_w > 0
@@ -344,7 +424,7 @@ pub(super) unsafe fn paint_spec_sheet(mem_dc: HDC, s: &SettingsWindowState, w: i
         (t(lang, Key::SettingsSpecPomodoro), &pomo_val),
     ];
 
-    let mut ry = pv_rc.bottom + sd(12);
+    let mut ry = pv_rc.bottom + sd(40);
     let row_h = sd(26);
     let row_l = sheet.left + sd(14);
     let row_r = sheet.right - sd(14);

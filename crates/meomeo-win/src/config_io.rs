@@ -14,8 +14,9 @@ use meomeo_core::{
 use meomeo_render::sprites::{DESK_CELL_H, DESK_CELL_W, ROAM_CELL_H, ROAM_CELL_W};
 use meomeo_render::{
     cell_has_visible_pixels, compose_cells_into_sheet, cut_sheet_into_cells,
-    decode_and_normalize_png, decode_png_rgba, encode_rgba_png, premultiply_layer,
-    LoadedFrameLayer, LoadedFramePack, MAX_FRAME_PNG_BYTES,
+    decode_and_normalize_png, decode_png_rgba, decode_png_rgba_typed, detect_pack_source_scale,
+    encode_rgba_png, premultiply_layer, scale_rgba_nearest, FramePackImportError, LoadedFrameLayer,
+    LoadedFramePack, MAX_FRAME_PNG_BYTES,
 };
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::HWND;
@@ -346,19 +347,6 @@ fn read_png_bytes_guarded(path: &Path) -> Option<Vec<u8>> {
     fs::read(path).ok()
 }
 
-fn load_pack_sheet_layer(
-    path: &Path,
-    expected_w: u32,
-    expected_h: u32,
-    hash: &mut u64,
-) -> Option<(LoadedFrameLayer, Vec<u8>)> {
-    let bytes = read_png_bytes_guarded(path)?;
-    fnv1a_extend(hash, &bytes);
-    let rgba = decode_and_normalize_png(&bytes, expected_w, expected_h).ok()?;
-    let layer = premultiply_layer(&rgba, expected_w, expected_h);
-    Some((layer, rgba))
-}
-
 fn load_pack_accessories_layers(
     pack_dir: &Path,
     accs: &[FramePackAccessory],
@@ -404,40 +392,81 @@ pub fn load_frame_pack_assets(paths: &DataPaths, pack_id: &str) -> Option<Loaded
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     fnv1a_extend(&mut hash, pack_id.as_bytes());
 
-    let desk_w = DESK_CELL_W * DESK_PACK_COLS;
-    let (desk, has_desk_away) = if let Some(bytes) = read_png_bytes_guarded(&dir.join("desk.png")) {
-        let actual_rows = decode_png_rgba(&bytes)
-            .ok()
-            .filter(|(w, h, _)| *w == desk_w && *h == DESK_CELL_H * DESK_PACK_SMOOTH_ROWS)
-            .map(|_| DESK_PACK_SMOOTH_ROWS)
-            .unwrap_or(DESK_PACK_ROWS);
-        let desk_h = DESK_CELL_H * actual_rows;
-        fnv1a_extend(&mut hash, &bytes);
-        if let Ok(rgba) = decode_and_normalize_png(&bytes, desk_w, desk_h) {
-            let layer = premultiply_layer(&rgba, desk_w, desk_h);
-            let away_col = (DESK_PACK_AWAY_CELL as u32) % DESK_PACK_COLS;
-            let away_row = (DESK_PACK_AWAY_CELL as u32) / DESK_PACK_COLS;
-            let has_away = cell_has_visible_pixels(
-                &rgba,
-                desk_w,
-                away_col,
-                away_row,
-                DESK_CELL_W,
-                DESK_CELL_H,
-            );
-            (Some(layer), has_away)
+    let (desk, has_desk_away, desk_scale) =
+        if let Some(bytes) = read_png_bytes_guarded(&dir.join("desk.png")) {
+            fnv1a_extend(&mut hash, &bytes);
+            if let Ok((sw, sh, raw_rgba)) = decode_png_rgba(&bytes) {
+                let s4 = detect_pack_source_scale(
+                    sw,
+                    sh,
+                    DESK_PACK_COLS,
+                    DESK_PACK_SMOOTH_ROWS,
+                    DESK_CELL_W,
+                    DESK_CELL_H,
+                );
+                let s3 = detect_pack_source_scale(
+                    sw,
+                    sh,
+                    DESK_PACK_COLS,
+                    DESK_PACK_ROWS,
+                    DESK_CELL_W,
+                    DESK_CELL_H,
+                );
+                let is_smooth_sheet = s4 > 1
+                    || (sw == DESK_CELL_W * DESK_PACK_COLS
+                        && sh == DESK_CELL_H * DESK_PACK_SMOOTH_ROWS);
+                let (scale, actual_rows) = if is_smooth_sheet {
+                    (s4, DESK_PACK_SMOOTH_ROWS)
+                } else {
+                    (s3, DESK_PACK_ROWS)
+                };
+                let cw = DESK_CELL_W * u32::from(scale);
+                let ch = DESK_CELL_H * u32::from(scale);
+                let desk_w = cw * DESK_PACK_COLS;
+                let desk_h = ch * actual_rows;
+                let rgba = if sw == desk_w && sh == desk_h {
+                    raw_rgba
+                } else {
+                    scale_rgba_nearest(&raw_rgba, sw, sh, desk_w, desk_h)
+                };
+                let layer = premultiply_layer(&rgba, desk_w, desk_h);
+                let away_col = (DESK_PACK_AWAY_CELL as u32) % DESK_PACK_COLS;
+                let away_row = (DESK_PACK_AWAY_CELL as u32) / DESK_PACK_COLS;
+                let has_away = cell_has_visible_pixels(&rgba, desk_w, away_col, away_row, cw, ch);
+                (Some(layer), has_away, scale)
+            } else {
+                (None, false, 1)
+            }
         } else {
-            (None, false)
-        }
-    } else {
-        (None, false)
-    };
+            (None, false, 1)
+        };
     fnv1a_extend(&mut hash, &[u8::from(manifest.desk_smooth)]);
 
-    let roam_w = ROAM_CELL_W * ROAM_PACK_COLS;
-    let roam_h = ROAM_CELL_H * ROAM_PACK_ROWS;
-    let roam = load_pack_sheet_layer(&dir.join("roam.png"), roam_w, roam_h, &mut hash)
-        .map(|(layer, _)| layer);
+    let (roam, roam_scale) = if let Some(bytes) = read_png_bytes_guarded(&dir.join("roam.png")) {
+        fnv1a_extend(&mut hash, &bytes);
+        if let Ok((sw, sh, raw_rgba)) = decode_png_rgba(&bytes) {
+            let scale = detect_pack_source_scale(
+                sw,
+                sh,
+                ROAM_PACK_COLS,
+                ROAM_PACK_ROWS,
+                ROAM_CELL_W,
+                ROAM_CELL_H,
+            );
+            let roam_w = ROAM_CELL_W * ROAM_PACK_COLS * u32::from(scale);
+            let roam_h = ROAM_CELL_H * ROAM_PACK_ROWS * u32::from(scale);
+            let rgba = if sw == roam_w && sh == roam_h {
+                raw_rgba
+            } else {
+                scale_rgba_nearest(&raw_rgba, sw, sh, roam_w, roam_h)
+            };
+            (Some(premultiply_layer(&rgba, roam_w, roam_h)), scale)
+        } else {
+            (None, 1)
+        }
+    } else {
+        (None, 1)
+    };
 
     let desk_acc_rows = manifest.desk_rows();
     let desk_accessories = load_pack_accessories_layers(
@@ -472,6 +501,7 @@ pub fn load_frame_pack_assets(paths: &DataPaths, pack_id: &str) -> Option<Loaded
         desk_accessories,
         roam_accessories,
         state_hash: hash,
+        source_scale: desk_scale.max(roam_scale),
     })
 }
 
@@ -495,6 +525,82 @@ pub fn create_frame_pack(paths: &DataPaths, raw_name: &str) -> Result<FramePackM
     };
     save_pack_manifest(&dir, &manifest)?;
     Ok(manifest)
+}
+
+pub fn rename_frame_pack(
+    paths: &DataPaths,
+    pack_id: &str,
+    raw_new_name: &str,
+) -> Result<FramePackManifest, String> {
+    let dir = pack_dir_safe(paths, pack_id)?;
+    let mut manifest = load_pack_manifest(&dir, pack_id).ok_or("frame pack not found")?;
+    let existing = list_frame_packs(paths);
+    let other_ids: Vec<String> = existing
+        .iter()
+        .filter(|m| m.id != pack_id)
+        .map(|m| m.id.clone())
+        .collect();
+    let other_names: Vec<String> = existing
+        .iter()
+        .filter(|m| m.id != pack_id)
+        .map(|m| m.name.clone())
+        .collect();
+    let (_, clean_name) = validate_and_slugify_pack_name(raw_new_name, &other_ids, &other_names)
+        .map_err(|e| format!("invalid frame pack name: {e:?}"))?;
+    // Keep pack_id stable so config.toml references and Windows directory handles stay intact.
+    manifest.name = clean_name;
+    save_pack_manifest(&dir, &manifest)?;
+    Ok(manifest)
+}
+
+pub fn duplicate_frame_pack(
+    paths: &DataPaths,
+    pack_id: &str,
+    raw_new_name: &str,
+) -> Result<FramePackManifest, String> {
+    let src_dir = pack_dir_safe(paths, pack_id)?;
+    let src_manifest = load_pack_manifest(&src_dir, pack_id).ok_or("frame pack not found")?;
+    let existing = list_frame_packs(paths);
+    let ids: Vec<String> = existing.iter().map(|m| m.id.clone()).collect();
+    let names: Vec<String> = existing.iter().map(|m| m.name.clone()).collect();
+    let (new_id, clean_name) = validate_and_slugify_pack_name(raw_new_name, &ids, &names)
+        .map_err(|e| format!("invalid frame pack name: {e:?}"))?;
+    let dst_dir = pack_dir_safe(paths, &new_id)?;
+    if dst_dir.exists() {
+        return Err("frame pack directory already exists".to_string());
+    }
+    let tmp_dir = frame_packs_dir(paths).join(format!("_dup_{new_id}.tmp"));
+    if tmp_dir.exists() {
+        let _ = fs::remove_dir_all(&tmp_dir);
+    }
+    let res = (|| -> Result<FramePackManifest, String> {
+        fs::create_dir_all(&tmp_dir).map_err(|e| format!("create temp pack dir: {e}"))?;
+        let entries = fs::read_dir(&src_dir).map_err(|e| format!("read source pack dir: {e}"))?;
+        for entry in entries {
+            let entry = entry.map_err(|e| format!("read pack entry: {e}"))?;
+            let ft = entry
+                .file_type()
+                .map_err(|e| format!("stat pack entry: {e}"))?;
+            if !ft.is_file() {
+                continue;
+            }
+            let file_name = entry.file_name();
+            fs::copy(entry.path(), tmp_dir.join(file_name))
+                .map_err(|e| format!("copy pack file: {e}"))?;
+        }
+        let manifest = FramePackManifest {
+            id: new_id.clone(),
+            name: clean_name,
+            ..src_manifest
+        };
+        save_pack_manifest(&tmp_dir, &manifest)?;
+        fs::rename(&tmp_dir, &dst_dir).map_err(|e| format!("commit duplicated pack: {e}"))?;
+        Ok(manifest)
+    })();
+    if res.is_err() {
+        let _ = fs::remove_dir_all(&tmp_dir);
+    }
+    res
 }
 
 pub fn set_frame_pack_desk_smooth(
@@ -560,15 +666,19 @@ pub fn import_pack_sheet(
     pack_id: &str,
     mode: FramePackMode,
     png_bytes: &[u8],
-) -> Result<FramePackManifest, String> {
-    let dir = pack_dir_safe(paths, pack_id)?;
-    let mut manifest = load_pack_manifest(&dir, pack_id).ok_or("frame pack not found")?;
+) -> Result<FramePackManifest, FramePackImportError> {
+    let dir = pack_dir_safe(paths, pack_id).map_err(|_| FramePackImportError::InvalidPackName)?;
+    let mut manifest = load_pack_manifest(&dir, pack_id).ok_or(FramePackImportError::IoError)?;
     let (cols, rows, cw, ch, _, file_name) = pack_grid_dims(mode, manifest.desk_smooth);
-    let (sw, sh, raw_rgba) = decode_png_rgba(png_bytes)?;
-    let cells = cut_sheet_into_cells(&raw_rgba, sw, sh, cols, rows, cw, ch);
-    let sheet_rgba = compose_cells_into_sheet(&cells, cols, rows, cw, ch);
-    let out_png = encode_rgba_png(&sheet_rgba, cols * cw, rows * ch)?;
-    write_bytes_atomic(&dir.join(file_name), &out_png)?;
+    let (sw, sh, raw_rgba) = decode_png_rgba_typed(png_bytes)?;
+    let s = u32::from(detect_pack_source_scale(sw, sh, cols, rows, cw, ch));
+    let (scw, sch) = (cw * s, ch * s);
+    let cells = cut_sheet_into_cells(&raw_rgba, sw, sh, cols, rows, scw, sch);
+    let sheet_rgba = compose_cells_into_sheet(&cells, cols, rows, scw, sch);
+    let out_png = encode_rgba_png(&sheet_rgba, cols * scw, rows * sch)
+        .map_err(|_| FramePackImportError::InvalidPng)?;
+    write_bytes_atomic(&dir.join(file_name), &out_png)
+        .map_err(|_| FramePackImportError::IoError)?;
 
     match mode {
         FramePackMode::Desk => {
@@ -576,11 +686,11 @@ pub fn import_pack_sheet(
             let ac = (DESK_PACK_AWAY_CELL as u32) % DESK_PACK_COLS;
             let ar = (DESK_PACK_AWAY_CELL as u32) / DESK_PACK_COLS;
             manifest.has_desk_away =
-                cell_has_visible_pixels(&sheet_rgba, cols * cw, ac, ar, cw, ch);
+                cell_has_visible_pixels(&sheet_rgba, cols * scw, ac, ar, scw, sch);
         }
         FramePackMode::Roam => manifest.has_roam = true,
     }
-    save_pack_manifest(&dir, &manifest)?;
+    save_pack_manifest(&dir, &manifest).map_err(|_| FramePackImportError::IoError)?;
     Ok(manifest)
 }
 
@@ -590,15 +700,16 @@ pub fn import_pack_single_cell(
     mode: FramePackMode,
     cell_idx: usize,
     png_bytes: &[u8],
-) -> Result<FramePackManifest, String> {
-    let dir = pack_dir_safe(paths, pack_id)?;
-    let mut manifest = load_pack_manifest(&dir, pack_id).ok_or("frame pack not found")?;
+) -> Result<FramePackManifest, FramePackImportError> {
+    let dir = pack_dir_safe(paths, pack_id).map_err(|_| FramePackImportError::InvalidPackName)?;
+    let mut manifest = load_pack_manifest(&dir, pack_id).ok_or(FramePackImportError::IoError)?;
     let (cols, rows, cw, ch, max_cells, file_name) = pack_grid_dims(mode, manifest.desk_smooth);
     if cell_idx >= max_cells {
-        return Err("cell index out of range".to_string());
+        return Err(FramePackImportError::InvalidCellSize);
     }
 
-    let cell_rgba = decode_and_normalize_png(png_bytes, cw, ch)?;
+    let (cw_src, ch_src, raw_cell) = decode_png_rgba_typed(png_bytes)?;
+    let cell_rgba = scale_rgba_nearest(&raw_cell, cw_src, ch_src, cw, ch);
     let sheet_path = dir.join(file_name);
     let mut cells = if let Some(existing_bytes) = read_png_bytes_guarded(&sheet_path) {
         if let Ok((ew, eh, ergba)) = decode_png_rgba(&existing_bytes) {
@@ -627,8 +738,9 @@ pub fn import_pack_single_cell(
     cells[cell_idx] = cell_rgba;
 
     let sheet_rgba = compose_cells_into_sheet(&cells, cols, rows, cw, ch);
-    let out_png = encode_rgba_png(&sheet_rgba, cols * cw, rows * ch)?;
-    write_bytes_atomic(&sheet_path, &out_png)?;
+    let out_png = encode_rgba_png(&sheet_rgba, cols * cw, rows * ch)
+        .map_err(|_| FramePackImportError::InvalidPng)?;
+    write_bytes_atomic(&sheet_path, &out_png).map_err(|_| FramePackImportError::IoError)?;
 
     match mode {
         FramePackMode::Desk => {
@@ -640,7 +752,7 @@ pub fn import_pack_single_cell(
         }
         FramePackMode::Roam => manifest.has_roam = true,
     }
-    save_pack_manifest(&dir, &manifest)?;
+    save_pack_manifest(&dir, &manifest).map_err(|_| FramePackImportError::IoError)?;
     Ok(manifest)
 }
 
@@ -650,21 +762,22 @@ pub fn import_pack_accessory(
     mode: FramePackMode,
     raw_name: &str,
     png_bytes: &[u8],
-) -> Result<FramePackManifest, String> {
-    let dir = pack_dir_safe(paths, pack_id)?;
-    let mut manifest = load_pack_manifest(&dir, pack_id).ok_or("frame pack not found")?;
+) -> Result<FramePackManifest, FramePackImportError> {
+    let dir = pack_dir_safe(paths, pack_id).map_err(|_| FramePackImportError::InvalidPackName)?;
+    let mut manifest = load_pack_manifest(&dir, pack_id).ok_or(FramePackImportError::IoError)?;
     if manifest.accessories(mode).len() >= MAX_PACK_ACCESSORIES {
-        return Err("maximum accessories reached".to_string());
+        return Err(FramePackImportError::IoError);
     }
     let (cols, rows, cw, ch, _, _) = pack_grid_dims(mode, manifest.desk_smooth);
-    let (sw, sh, _) = decode_png_rgba(png_bytes)?;
+    let (sw, sh, raw_rgba) = decode_png_rgba_typed(png_bytes)?;
     let (tw, th) = if sw >= cw * 2 && sh >= ch * 2 {
         (cw * cols, ch * rows)
     } else {
         (cw, ch)
     };
-    let norm_rgba = decode_and_normalize_png(png_bytes, tw, th)?;
-    let out_png = encode_rgba_png(&norm_rgba, tw, th)?;
+    let norm_rgba = scale_rgba_nearest(&raw_rgba, sw, sh, tw, th);
+    let out_png =
+        encode_rgba_png(&norm_rgba, tw, th).map_err(|_| FramePackImportError::InvalidPng)?;
 
     let existing_ids: Vec<String> = manifest
         .accessories(mode)
@@ -697,9 +810,9 @@ pub fn import_pack_accessory(
     let file_name = format!("acc_{prefix}_{acc_id}.png");
     let dst = dir.join(&file_name);
     if dst.parent() != Some(dir.as_path()) {
-        return Err("accessory path escapes pack dir".to_string());
+        return Err(FramePackImportError::InvalidPackName);
     }
-    write_bytes_atomic(&dst, &out_png)?;
+    write_bytes_atomic(&dst, &out_png).map_err(|_| FramePackImportError::IoError)?;
 
     manifest.accessories_mut(mode).push(FramePackAccessory {
         id: acc_id,
@@ -707,7 +820,7 @@ pub fn import_pack_accessory(
         file: file_name,
         enabled: true,
     });
-    save_pack_manifest(&dir, &manifest)?;
+    save_pack_manifest(&dir, &manifest).map_err(|_| FramePackImportError::IoError)?;
     Ok(manifest)
 }
 
