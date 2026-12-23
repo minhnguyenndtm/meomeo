@@ -764,7 +764,7 @@ fn test_settings_frame_pack_subtab_bounds_and_zero_gdi_leak() {
         GetWindowRect(btn_sub_skin, &mut sub_skin_rect_before).unwrap();
         GetWindowRect(btn_sub_pack, &mut sub_pack_rect_before).unwrap();
 
-        for ctrl in [btn_del, btn_import, chk_smooth, btn_grid, btn_add_acc, chk0] {
+        for ctrl in [btn_del, btn_import, chk_smooth, btn_grid, btn_add_acc] {
             let mut r = RECT::default();
             GetWindowRect(ctrl, &mut r).unwrap();
             let mut pts = [
@@ -780,6 +780,25 @@ fn test_settings_frame_pack_subtab_bounds_and_zero_gdi_leak() {
             let _ = MapWindowPoints(HWND::default(), viewport, &mut pts);
             assert!(pts[0].x >= 0 && pts[0].y >= 0);
             assert!(pts[1].x <= rc_vp.right && pts[1].y <= rc_vp.bottom);
+        }
+        // chk0 sits in the scrollable Card C region (y=496..517 DIP) below the initial 506 DIP fold
+        {
+            let mut r = RECT::default();
+            GetWindowRect(chk0, &mut r).unwrap();
+            let mut pts = [
+                POINT {
+                    x: r.left,
+                    y: r.top,
+                },
+                POINT {
+                    x: r.right,
+                    y: r.bottom,
+                },
+            ];
+            let _ = MapWindowPoints(HWND::default(), viewport, &mut pts);
+            let max_content_h = rc_vp.bottom * 2;
+            assert!(pts[0].x >= 0 && pts[1].x <= rc_vp.right);
+            assert!(pts[0].y >= 0 && pts[1].y <= max_content_h);
         }
 
         // Helper to capture full settings client area via WM_PRINT

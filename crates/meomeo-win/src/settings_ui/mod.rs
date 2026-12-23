@@ -140,9 +140,10 @@ const ID_CB_PACK_ACC: i32 = 2253;
 const ID_BTN_PACK_DEL_ACC: i32 = 2254;
 const ID_CHK_PACK_SMOOTH: i32 = 2255;
 const ID_ED_PACK_GUIDE: i32 = 2256;
-const ID_BTN_PACK_RENAME: i32 = 2257;
-const ID_BTN_PACK_DUPLICATE: i32 = 2258;
+// 2257 and 2258 are reserved retired legacy Card D Copy button IDs.
 const ID_CHK_PACK_ACC_BASE: i32 = 2260;
+const ID_BTN_PACK_RENAME: i32 = 2265;
+const ID_BTN_PACK_DUPLICATE: i32 = 2266;
 const ID_BTN_SPEC_POSE_BASE: i32 = 2270;
 
 // Page 2 — Audio Sync
